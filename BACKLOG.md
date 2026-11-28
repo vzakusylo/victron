@@ -217,6 +217,8 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
+- **AUTO1-PICKER-TIER** — List the Herdr worker tiers in the picker prompt and record a `standard` fallback for invalid choices (#208, d#252 unchanged, i#78).
+
 - **SA1 meter offline health warning** — Treat `Device not connected` as WARN only for the SA1 meter (#207, d#252 unchanged, i#77).
 
 - **Windows dev loop token rotation** — Added the `loop-token` skill and token page helper (#206, d#252, i#76).
