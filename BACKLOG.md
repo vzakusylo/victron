@@ -124,6 +124,8 @@ scenarios cover frequency/current separately; combined and actual field protecti
 
 ### Process and repo (review 2026-11-21)
 
+- **AUTO1-PICKER-TIER** — Validate the dev-loop picker's Herdr worker tier; in progress: `loop-picker-tier`.
+
 | ID | Task | State | Notes |
 |---|---|---|---|
 | R1 | `CLAUDE.md` + `AGENTS.md`, `.claude/settings.json` (allowed commands, `flows.json` edit deny), `flows-check` hook, root cleanup (`config/`, `docs/archive/`) | Done: #91 | Phase 1, docs / config only. |

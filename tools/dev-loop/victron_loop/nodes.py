@@ -88,12 +88,6 @@ def _tier_model_effort(models_file: Path, tier: str) -> tuple[str, str]:
     return item["model"], item["effort"]
 
 
-def _tier_model_effort_from_text(models_json_text: str, tier: str) -> tuple[str, str]:
-    data = json.loads(models_json_text)
-    item = data["tiers"][tier]
-    return item["model"], item["effort"]
-
-
 def _enqueue_notification(state: dict[str, Any], condition: str, subject_id: str, message: str) -> None:
     state.setdefault("pending_notifications", []).append(
         {"condition": condition, "subject_id": subject_id, "message": message}
@@ -437,9 +431,12 @@ def _pick_llm(
     cfg: LoopConfig, row: dict[str, str], backlog_text: str, models_json_text: str,
     copilot_runner: Callable[..., Any], executable: str | None,
 ) -> dict[str, str]:
+    tiers = json.loads(models_json_text)["tiers"]
+    worker_tiers = {name: item.get("use", "") for name, item in tiers.items() if name != "review"}
     prompt = (
         "Return strict JSON object with keys row_id, branch, tier, brief.\n"
         "Reply with only the JSON object, no code fence, no other text.\n"
+        f"Choose tier from these worker tiers (tier name: purpose): {json.dumps(worker_tiers)}.\n"
         f"Backlog data: {json.dumps(backlog_text)}\n"
         f"Selected row: {json.dumps(row)}\n"
         "Brief must include: goal, files, tests, delivery "
@@ -449,9 +446,9 @@ def _pick_llm(
     if executable is None:
         data = _claude_json(cfg, prompt, copilot_runner)
     else:
-        model, effort = _tier_model_effort_from_text(models_json_text, cfg.picker_tier)
+        picker_tier = tiers[cfg.picker_tier]
         out = copilot_runner(
-            [executable, "-p", prompt, "--model", model, "--reasoning-effort", effort],
+            [executable, "-p", prompt, "--model", picker_tier["model"], "--reasoning-effort", picker_tier["effort"]],
             check=True,
             capture_output=True,
             encoding="utf-8",
@@ -461,9 +458,13 @@ def _pick_llm(
         data = _parse_picker_reply(out)
     if not isinstance(data, dict):
         raise ValueError("picker response is not an object")
-    for key in ("row_id", "branch", "tier", "brief"):
+    for key in ("row_id", "branch", "brief"):
         if key not in data or not isinstance(data[key], str) or not data[key].strip():
             raise ValueError(f"missing or invalid {key}")
+    tier = data.get("tier")
+    if not isinstance(tier, str) or tier not in worker_tiers:
+        data["tier_warning"] = f"Invalid worker tier {tier!r}; using standard"
+        data["tier"] = "standard"
     data["branch"] = _safe_branch(row["row_id"], data["branch"])
     return data
 
