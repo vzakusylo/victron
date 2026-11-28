@@ -124,8 +124,6 @@ scenarios cover frequency/current separately; combined and actual field protecti
 
 ### Process and repo (review 2026-11-21)
 
-- **AUTO1-PICKER-TIER** — Validate the dev-loop picker's Herdr worker tier; in progress: `loop-picker-tier`.
-
 | ID | Task | State | Notes |
 |---|---|---|---|
 | R1 | `CLAUDE.md` + `AGENTS.md`, `.claude/settings.json` (allowed commands, `flows.json` edit deny), `flows-check` hook, root cleanup (`config/`, `docs/archive/`) | Done: #91 | Phase 1, docs / config only. |
@@ -218,6 +216,8 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+- **AUTO1-PICKER-TIER** — List the Herdr worker tiers in the picker prompt and record a `standard` fallback for invalid choices (#208, d#252 unchanged, i#78).
 
 - **SA1 meter offline health warning** — Treat `Device not connected` as WARN only for the SA1 meter (#207, d#252 unchanged, i#77).
 
