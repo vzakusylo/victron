@@ -1,5 +1,5 @@
 {
-  "i": 77,
+  "i": 78,
   "changes": [
     {
       "i": 1,
@@ -462,6 +462,12 @@
       "date": "2026-11-28",
       "pr": null,
       "what": "SA1 meter offline errors are health warnings"
+    },
+    {
+      "i": 78,
+      "date": "2026-11-28",
+      "pr": null,
+      "what": "Dev loop picker returns a valid Herdr tier"
     }
   ]
 }

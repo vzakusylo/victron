@@ -13,7 +13,13 @@ def picker(monkeypatch, tmp_path):
     backlog = "| R4 | Process task | open | ready |"
     monkeypatch.setattr(nodes, "_git_show_origin_file", lambda cfg, path: (
         "### Process and repo\n| ID | Task | State | Notes |\n|---|---|---|---|\n" + backlog
-        if path == "BACKLOG.md" else '{"tiers":{"review":{"model":"m1","effort":"low"}}}'
+        if path == "BACKLOG.md" else json.dumps({"tiers": {
+            "small": {"use": "one-file fixes"},
+            "standard": {"use": "normal bug fixes"},
+            "code": {"use": "mechanical refactors"},
+            "hard": {"use": "live-control logic"},
+            "review": {"model": "m1", "effort": "low", "use": "review-only tasks"},
+        }})
     ))
     monkeypatch.setattr(nodes.shutil, "which", lambda name: name)
     cfg = nodes.LoopConfig(repo="owner/repo", dry_run=False, worker_backend="headless",
@@ -53,6 +59,30 @@ def test_copilot_picker_reply(picker, wrapper):
     cfg.picker_backend = "copilot"
     nodes.pick_task(state, cfg, path, lambda *_a, **_kw: SimpleNamespace(stdout=wrapper.format(reply())))
     assert state["pick"]["branch"] == "r4"
+
+
+@pytest.mark.parametrize(("tier", "expected"), [("low", "standard"), ("review", "standard"), ("code", "code")])
+def test_picker_worker_tiers(picker, tier, expected):
+    cfg, state, path = picker
+
+    def run(_command, **kwargs):
+        prompt = kwargs["input"]
+        for name, purpose in (
+            ("small", "one-file fixes"), ("standard", "normal bug fixes"),
+            ("code", "mechanical refactors"), ("hard", "live-control logic"),
+        ):
+            assert f'"{name}": "{purpose}"' in prompt
+        assert '"review"' not in prompt
+        data = json.loads(reply())
+        data["tier"] = tier
+        return SimpleNamespace(stdout=json.dumps({"result": json.dumps(data)}))
+
+    nodes.pick_task(state, cfg, path, run)
+    assert state["pick"]["tier"] == expected
+    if tier != expected:
+        assert state["pick"]["tier_warning"] == f"Invalid worker tier {tier!r}; using standard"
+    else:
+        assert "tier_warning" not in state["pick"]
 
 
 @pytest.mark.parametrize(("stdout", "message"), [
