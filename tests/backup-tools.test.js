@@ -45,7 +45,7 @@ const NOW = '2026-07-12T22:30:00Z'; // Monday 00:30 in Oslo
 const backupNode = '26 Manage backup dashboard.js';
 const action = (action, days) => ({ topic: 'backup-command', payload: { action, days } });
 
-function runArchive(t, entries, command, now = NOW, { withoutFlock = false, lockHeld = false, packingStub = '' } = {}) {
+function runArchive(t, entries, command, now = NOW, { withoutFlock = false, lockHeld = false, packingStub = '', expectedStatus = 0 } = {}) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'backup-mail-test-'));
     t.after(() => fs.promises.rm(root, { recursive: true, force: true, maxRetries: 5 }));
     for (const [file, content] of Object.entries(entries)) {
@@ -84,9 +84,8 @@ console.log('{"ok":true}');
         .replaceAll('/tmp/grid-data-', './grid-data-')
         .replace('/data/home/nodered/tools/send-mail.js', './fake-mail.js');
     assert.ok(!script.includes('/tmp/grid-data-') && !script.includes('node /data/home/nodered/'));
-    if (mailing) assert.match(script, /trap 'echo "@@ERROR Data archive interrupted \(stopped or timed out\)"; exit 1' HUP INT TERM/);
     if (withoutFlock) script = script.replace('command -v flock', 'false');
-    if (packingStub) script = script.replace('START=$(uptime_seconds)', packingStub + '\nSTART=$(uptime_seconds)')
+    if (packingStub) script = script.replace('START=$(uptime_seconds)', start => packingStub + '\n' + start)
         .replace('SZ=$(wc -c < "$T")', 'SZ=$(archive_size)');
     // another send holds the archive lock for a few seconds
     if (lockHeld) script = '( flock -x ./data/home/nodered/grid-control-logs sleep 4 ) & sleep 1\n' + script;
@@ -99,7 +98,7 @@ console.log('{"ok":true}');
         encoding: 'utf8', timeout: 60000
     });
     assert.ifError(shell.error);
-    assert.equal(shell.status, 0, shell.stderr);
+    assert.equal(shell.status, expectedStatus, shell.stderr + shell.stdout);
     const sentFile = path.join(home, 'sent.json');
     const sent = fs.existsSync(sentFile) ? JSON.parse(fs.readFileSync(sentFile, 'utf8')) : null;
     const remaining = fs.readdirSync(home).filter(file => file.startsWith('grid-data-'));
@@ -245,6 +244,20 @@ timeout() {
     assert.equal(packs, 1);
     assert.equal(sent, null);
     assert.match(stdout, /@@ERROR Data archive interrupted/);
+});
+
+test('26: a signal interrupting a mail command still lists existing backups', t => {
+    const backup = 'grid-backup-20260712-120000.tar.gz';
+    const { sent, stdout } = runArchive(t, {
+        [LOGS + 'energy-2026-07.csv']: 'core',
+        ['grid-control-backups/' + backup]: 'backup'
+    }, action('mail', 7), NOW, {
+        packingStub: 'timeout() { kill -TERM "$$"; }',
+        expectedStatus: 1
+    });
+    assert.equal(sent, null);
+    assert.match(stdout, /@@ERROR Data archive interrupted \(stopped or timed out\)/);
+    assert.ok(stdout.split(/\r?\n/).some(line => line.startsWith('@@B\t') && line.endsWith('\t' + backup)));
 });
 
 test('26: dated mail refuses oversized core, even with optional files', t => {
