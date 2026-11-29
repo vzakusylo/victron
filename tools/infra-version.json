@@ -1,5 +1,5 @@
 {
-  "i": 78,
+  "i": 79,
   "changes": [
     {
       "i": 1,
@@ -468,6 +468,12 @@
       "date": "2026-11-28",
       "pr": null,
       "what": "Dev loop picker returns a valid Herdr tier"
+    },
+    {
+      "i": 79,
+      "date": "2026-11-29",
+      "pr": null,
+      "what": "Bound dated archive mail packing time"
     }
   ]
 }

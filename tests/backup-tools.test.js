@@ -45,7 +45,7 @@ const NOW = '2026-07-12T22:30:00Z'; // Monday 00:30 in Oslo
 const backupNode = '26 Manage backup dashboard.js';
 const action = (action, days) => ({ topic: 'backup-command', payload: { action, days } });
 
-function runArchive(t, entries, command, now = NOW, { withoutFlock = false, lockHeld = false } = {}) {
+function runArchive(t, entries, command, now = NOW, { withoutFlock = false, lockHeld = false, packingStub = '' } = {}) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'backup-mail-test-'));
     t.after(() => fs.promises.rm(root, { recursive: true, force: true, maxRetries: 5 }));
     for (const [file, content] of Object.entries(entries)) {
@@ -86,12 +86,16 @@ console.log('{"ok":true}');
     assert.ok(!script.includes('/tmp/grid-data-') && !script.includes('node /data/home/nodered/'));
     if (mailing) assert.match(script, /trap 'echo "@@ERROR Data archive interrupted \(stopped or timed out\)"; exit 1' HUP INT TERM/);
     if (withoutFlock) script = script.replace('command -v flock', 'false');
+    if (packingStub) script = script.replace('START=$(uptime_seconds)', packingStub + '\nSTART=$(uptime_seconds)')
+        .replace('SZ=$(wc -c < "$T")', 'SZ=$(archive_size)');
     // another send holds the archive lock for a few seconds
     if (lockHeld) script = '( flock -x ./data/home/nodered/grid-control-logs sleep 4 ) & sleep 1\n' + script;
     const windows = process.platform === 'win32';
+    if (windows) script = script.replace('bounded node ', 'bounded node.exe ');
     const shell = spawnSync(windows ? 'wsl.exe' : 'sh', windows ? ['-e', 'sh', '-s'] : ['-s'], {
         cwd: root, input: (windows ? 'node() { node.exe "$@"; }\n' : '') +
-            'tar() { if [ "$1" = -czf ]; then echo "@@TEST_PACK"; fi; command tar "$@"; }\n' + script,
+            'tar() { if [ "$1" = -czf ]; then echo "@@TEST_PACK"; fi; command tar "$@"; }\n' +
+            'timeout() { case "$4" in tar) shift 4; tar "$@";; *) command timeout "$@";; esac; }\n' + script,
         encoding: 'utf8', timeout: 60000
     });
     assert.ifError(shell.error);
@@ -185,6 +189,62 @@ test('26: dated mail stops pruning as soon as the archive fits, retaining the sh
     assert.ok(sent.entries.includes(LOGS + 'temperatures/2026-07-12.jsonl'));
     assert.ok(sent.entries.includes(LOGS + 'temperatures/catalog.json'));
     assert.match(sent.mail.text, /Left out.*\n- temperatures\/2026-07-13\.jsonl$/);
+});
+
+for (const secondsPerPack of [20, 40]) {
+    test(`26: short estimates across all optional sets with ${secondsPerPack}s synthetic repacks`, t => {
+        const files = { [LOGS + 'energy-2026-07.csv']: 'core' };
+        const omitted = [];
+        for (const [set, ext] of [['sensor-events', 'jsonl'], ['temperatures', 'jsonl'], ['air', 'csv']]) {
+            for (let day = 12; day >= 8; day--) {
+                const file = `${set}/2026-07-${String(day).padStart(2, '0')}.${ext}`;
+                files[LOGS + file] = 'x'.repeat(day);
+                omitted.push(file);
+            }
+        }
+        const packingStub = `
+PACKS=0
+uptime_seconds() { echo $((PACKS * ${secondsPerPack})); }
+timeout() {
+    if [ "$4" = gzip ]; then printf '%0100d' 0; return; fi
+    if [ "$4" != tar ]; then command timeout "$@"; return; fi
+    shift 4
+    if [ "$1" = -czf ]; then PACKS=$((PACKS + 1)); fi
+    tar "$@"
+}
+archive_size() {
+    if [ "$PACKS" -gt 1 ] && [ "$PACKS" -lt 17 ]; then echo 18874369
+    else wc -c < "$T"; fi
+}`;
+        const { sent, stdout, packs } = runArchive(t, files, action('mail', 7), NOW, { packingStub });
+        if (secondsPerPack === 40) {
+            assert.equal(packs, 11);
+            assert.equal(sent, null);
+            assert.match(stdout, /@@ERROR Data archive interrupted/);
+        } else {
+            assert.equal(packs, 17);
+            assert.ok(sent.size <= 18 * MIB);
+            assert.deepEqual(sent.entries, [LOGS + 'energy-2026-07.csv']);
+            assert.deepEqual(sent.mail.text.split('\n\nLeft out')[1].split('\n- ').slice(1), omitted);
+        }
+    });
+}
+
+test('26: a pack that overruns its remaining time is stopped and staging is removed', t => {
+    const packingStub = `
+timeout() {
+    if [ "$4" = tar ] && [ "$5" = -czf ]; then
+        echo "@@TEST_PACK"
+        command timeout -k 1 1 sh -c 'sleep 30'
+    else
+        command timeout "$@"
+    fi
+}`;
+    const { sent, stdout, packs } = runArchive(t, { [LOGS + 'energy-2026-07.csv']: 'core' },
+        action('mail', 7), NOW, { packingStub });
+    assert.equal(packs, 1);
+    assert.equal(sent, null);
+    assert.match(stdout, /@@ERROR Data archive interrupted/);
 });
 
 test('26: dated mail refuses oversized core, even with optional files', t => {

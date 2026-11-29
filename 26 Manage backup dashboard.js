@@ -123,6 +123,8 @@ const MAIL_TRIES = 3;
 const MAIL_RETRY_MS = 60 * 60 * 1000;
 const MAIL_MAX_BYTES = 18 * 1024 * 1024;
 const DROP_RETRIES = 3;   // single-file repacks after a short size estimate, before the rest of a set is left out
+const MAIL_PACK_SECONDS = 420; // leave time for SMTP and cleanup before the 600 s exec timeout
+const MAIL_SEND_SECONDS = 540; // total dated-mail deadline, including SMTP
 
 // #include lib/backup/mail-schedule.js
 
