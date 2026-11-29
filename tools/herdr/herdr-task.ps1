@@ -38,12 +38,32 @@ if (-not $Effort) { $Effort = $tc.effort }
 
 function Invoke-Herdr {
   $out = & herdr @args 2>&1 | Out-String
-  if ($LASTEXITCODE -ne 0) { throw "herdr $($args -join ' ') failed:`n$out" }
+  if ($LASTEXITCODE -ne 0) {
+    $failure = [InvalidOperationException]::new("herdr $($args -join ' ') failed:`n$out")
+    $failure.Data['HerdrCode'] = ($out | ConvertFrom-Json -ErrorAction SilentlyContinue).error.code
+    throw $failure
+  }
   $out
 }
 function Get-AgentName([string]$t) {
   $n = ('w-' + $t.ToLower() -replace '[^a-z0-9_-]', '-')
   $n.Substring(0, [Math]::Min(32, $n.Length))
+}
+function Submit-StalledPrompt {
+  for ($attempt = 0; $attempt -lt 2; $attempt++) {
+    $target = (Invoke-Herdr agent list | ConvertFrom-Json).result.agents |
+      Where-Object { $_.name -eq $agent }
+    if (-not $target.pane_id) { throw "No pane found for Herdr agent '$agent'." }
+    if ($target.agent_status -in @('working', 'blocked', 'done')) { return }
+    if ($target.agent_status -ne 'idle') { throw "Herdr agent '$agent' is $($target.agent_status), not idle." }
+    Invoke-Herdr pane send-keys $target.pane_id Enter | Out-Null
+    try {
+      Invoke-Herdr agent wait $agent --until working --until blocked --until done --timeout 5000 | Out-Null
+      return
+    } catch {
+      if ($attempt -eq 1 -or $_.Exception.Data['HerdrCode'] -ne 'timeout') { throw }
+    }
+  }
 }
 function Get-TaskWorkspace([string]$t, [switch]$AllowMissing) {
   $ws = (Invoke-Herdr workspace list | ConvertFrom-Json).result.workspaces |
@@ -72,7 +92,13 @@ switch ($Action) {
   'send' {
     if (-not $Text) { throw "Prompt text required." }
     try {
-      Invoke-Herdr agent prompt $agent $Text --wait --until idle --until blocked --until done --timeout $timeoutMs
+      try {
+        Invoke-Herdr agent prompt $agent $Text --wait --until idle --until blocked --until done --timeout $timeoutMs
+      } catch {
+        if ($_.Exception.Data['HerdrCode'] -ne 'agent_prompt_stalled') { throw }
+        Submit-StalledPrompt
+        Invoke-Herdr agent wait $agent --until idle --until blocked --until done --timeout $timeoutMs
+      }
     } catch {
       if ($PromptFailureFile) { [IO.File]::WriteAllText($PromptFailureFile, 'failed') }
       throw

@@ -67,7 +67,9 @@ def start(repo: Path, branch: str, tier: str, brief: str, log: Path) -> dict:
         raise ValueError(f"Invalid Herdr launch reply: {exc}\n{_diagnostics(output, None)}".rstrip()) from exc
     name = f".copilot-brief-{branch}.md"
     (Path(result["worktree"]) / name).write_text(brief, encoding="utf-8")
-    send(repo, branch, f"Read {name} and do all of it.", log)
+    failure_file = log.with_suffix(".prompt-failed")
+    send(repo, branch, f"Read {name} and do all of it.", log, failure_file=failure_file)
+    worker["prompt_failure_file"] = str(failure_file)
     return worker
 
 

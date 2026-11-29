@@ -903,6 +903,15 @@ def _watch_pr(state: dict[str, Any], cfg: LoopConfig, gh: GhCli) -> dict[str, An
             state["phase"] = "done"
         return state
 
+    if (is_herdr and worker.get("status") in {"idle", "done"}
+            and (failure_file := worker.get("prompt_failure_file")) and Path(failure_file).exists()):
+        commits = subprocess.run(
+            ["git", "-C", worker["worktree"], "rev-list", "--count", "origin/master..HEAD"],
+            timeout=10, check=True, capture_output=True, text=True,
+        )
+        if commits.stdout.strip() == "0":
+            _enqueue_notification(state, "herdr-prompt-failed", worker["branch"],
+                                  f"Initial Herdr prompt failed for {worker['branch']}; check the worker log and pane")
     if worker.get("pid") and not _pid_alive(int(worker["pid"])):
         if int(worker.get("retry_count", 0)) == 0 and not cfg.dry_run:
             _retry_worker(state, cfg, worker, "Worker exited before opening PR. Continue.")
