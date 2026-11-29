@@ -41,10 +41,12 @@ def test_herdr_launch_commands_and_brief(tmp_path, monkeypatch):
     monkeypatch.setattr(herdr.subprocess, "Popen", detached)
     assert herdr.start(repo, "fix", "standard", "A brief", log) == {
         "agent": "w-fix", "worktree": str(worktree), "model": "gpt-x",
+        "prompt_failure_file": str(log.with_suffix(".prompt-failed")),
     }
     assert calls == [
         [*prefix, "new", "fix", "-Repo", str(repo), "-Base", "origin/master", "-Tier", "standard", "-Json"],
-        [*prefix, "send", "fix", "Read .copilot-brief-fix.md and do all of it."],
+        [*prefix, "send", "fix", "Read .copilot-brief-fix.md and do all of it.",
+         "-PromptFailureFile", str(log.with_suffix(".prompt-failed"))],
     ]
 
 
@@ -210,6 +212,80 @@ def test_herdr_reports_detached_retry_failure(tmp_path, monkeypatch):
     monkeypatch.setattr(herdr, "status", lambda _: "working")
     nodes.watch_pr(state, cfg, SimpleNamespace(list_prs=lambda *_args, **_kwargs: []))
     assert state["pending_notifications"][0]["condition"] == "herdr-retry-failed"
+
+
+@pytest.mark.parametrize(("status", "commits", "alert"), [
+    ("idle", "0", True), ("idle", "1", False), ("working", "0", False),
+])
+def test_herdr_reports_failed_initial_prompt_for_idle_worker_without_commits(
+    tmp_path, monkeypatch, status, commits, alert,
+):
+    failure_file = tmp_path / "fix.prompt-failed"
+    failure_file.write_text("failed", encoding="utf-8")
+    cfg = nodes.LoopConfig(repo="test/repo", dry_run=False)
+    worker = {"branch": "fix", "agent": "w-fix", "backend": "herdr", "worktree": str(tmp_path),
+              "prompt_failure_file": str(failure_file)}
+    state = {"active_worker": worker}
+    monkeypatch.setattr(herdr, "status", lambda _: status)
+    monkeypatch.setattr(nodes.subprocess, "run",
+                        lambda cmd, **_: subprocess.CompletedProcess(cmd, 0, f"{commits}\n", ""))
+    gh = SimpleNamespace(list_prs=lambda *_args, **_kwargs: [])
+    nodes.watch_pr(state, cfg, gh)
+    assert [n["condition"] for n in state.get("pending_notifications", [])] == (
+        ["herdr-prompt-failed"] if alert else []
+    )
+
+
+@pytest.mark.skipif(not shutil.which("pwsh"), reason="PowerShell is required")
+@pytest.mark.parametrize(("short_wait_failures", "code", "enters", "success"), [
+    (0, "agent_prompt_stalled", 1, True),
+    (1, "agent_prompt_stalled", 2, True),
+    (2, "agent_prompt_stalled", 2, False),
+    (0, "other_error", 0, False),
+])
+def test_herdr_task_submits_stalled_prompt_without_retyping(
+    tmp_path, monkeypatch, block_real_external_subprocesses, short_wait_failures, code, enters, success,
+):
+    script = Path(__file__).resolve().parents[3] / "tools" / "herdr" / "herdr-task.ps1"
+    marker = tmp_path / "failed"
+    monkeypatch.setenv("TASK_SCRIPT", str(script))
+    monkeypatch.setenv("FAILURE_MARKER", str(marker))
+    monkeypatch.setenv("PROMPT_ERROR", code)
+    monkeypatch.setenv("SHORT_WAIT_FAILURES", str(short_wait_failures))
+    command = ["pwsh", "-NoProfile", "-NonInteractive", "-Command", r"""
+$global:remaining = [int]$env:SHORT_WAIT_FAILURES
+function herdr {
+  [Console]::Error.WriteLine(($args -join ' '))
+  $global:LASTEXITCODE = 0
+  switch ("$($args[0]) $($args[1])") {
+    'agent prompt' {
+      $global:LASTEXITCODE = 1
+      '{"error":{"code":"' + $env:PROMPT_ERROR + '"}}'
+    }
+    'agent list' {
+      '{"result":{"agents":[{"name":"w-other","pane_id":"w1:p1","agent_status":"idle"},{"name":"w-fix","pane_id":"w2:p3","agent_status":"idle"}]}}'
+    }
+    'agent wait' {
+      if ($args -contains 'working' -and $global:remaining -gt 0) {
+        $global:remaining--
+        $global:LASTEXITCODE = 1
+        '{"error":{"code":"timeout"}}'
+      }
+    }
+  }
+}
+& $env:TASK_SCRIPT send fix 'do the task' -PromptFailureFile $env:FAILURE_MARKER
+"""]
+    block_real_external_subprocesses.add(tuple(command))
+    result = subprocess.run(command, capture_output=True, text=True, timeout=20)
+    calls = result.stderr.splitlines()
+    assert sum(line.startswith("agent prompt ") for line in calls) == 1, result.stderr
+    assert [line for line in calls if line.startswith("pane send-keys ")] == [
+        "pane send-keys w2:p3 Enter"
+    ] * enters, result.stderr
+    assert ("agent read w-fix --source recent-unwrapped --lines 120" in calls) == success
+    assert (result.returncode == 0) == success, result.stderr
+    assert marker.exists() != success
 
 
 def test_merged_worker_already_closed_by_owner_reaches_done(tmp_path, monkeypatch):
