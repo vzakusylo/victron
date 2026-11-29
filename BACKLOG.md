@@ -166,8 +166,6 @@ after on the GX (NR1 table). Grid control (energy controller) is the top priorit
 | From | Item |
 |---|---|
 | #61 | Hot water drawn while DHW is heating is not counted as a draw (by design; document if needed). |
-| #69 | An interrupted mail send clears the backups list on the card (trap exits without `list_backups`). In progress: `backup-mail-interrupt`. |
-| #69 | A signal right after `send-mail.js` succeeded is reported as a failure; an auto send could mail twice. |
 | #69 | Test nit at `tests/backup-tools.test.js:90`. |
 | #65 | Low: holds (DHW cycle, pump off) delay writing / removing the warm-up, as with the boost. |
 | #66 | Note: a hand edit of DP 121 while the band is on is overwritten by the band. |
@@ -214,6 +212,8 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+- **Keep backup mail results consistent on interruption** — #69 follow-ups (`backup-mail-interrupt`, PR pending, d#254, i#81). Refresh the backup list on interruption and suppress automatic retries when the sender already confirmed success.
 
 - **Dev loop UTCP manual** — Read-only status, progress, recent errors and logs using dashboard authentication (#211, d#253 unchanged, i#81).
 - **HERDR-PROMPT-STALL** — Retry submitting stalled Herdr prompts without retyping them, and notify on initial prompt failure for an idle worker with no commits. Landed via #209 (`e747093`, d#253, i#80).
