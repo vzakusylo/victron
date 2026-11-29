@@ -170,7 +170,9 @@ def test_http_page_status_and_write_guards(tmp_path, monkeypatch, with_token):
             if with_token:
                 import re
 
-                assert request("GET", "/api/status")[0] == 401
+                for path in ("/api/status", "/utcp", "/api/progress", "/api/errors", "/api/logs?source=decisions"):
+                    assert request("GET", path)[0] == 401
+                    assert request("GET", path, {"Authorization": "Bearer test-only-token-1234"})[0] == 200
                 status, page, _ = request("GET", "/login")
                 assert status == 200 and b"test-only-token-1234" not in page
                 csrf = re.search(rb'name="csrf" value="([^"]+)"', page)[1].decode()
@@ -197,6 +199,33 @@ def test_http_page_status_and_write_guards(tmp_path, monkeypatch, with_token):
             assert data["token_status"]["status"] == "ok" and b"demo-loop-scoped-token-only" not in body
             assert data["budget"] == {"used": 0, "cap": 3}
             assert data["worker"] is None and data["phase"] == "idle"
+            host = f"omarchy:{server.server_port}"
+            code, manual_body, _ = request("GET", "/utcp", {"Host": host})
+            assert code == 200 and b"test-only-token-1234" not in manual_body
+            manual = json.loads(manual_body)
+            assert manual["utcp_version"] == "1.0.1" and manual["manual_version"] == "1.0.0"
+            assert [(tool["name"], tool["tool_call_template"]["url"]) for tool in manual["tools"]] == [
+                (name, f"http://{host}{path}") for name, path in (
+                    ("loop_status", "/api/status"), ("loop_progress", "/api/progress"),
+                    ("loop_errors", "/api/errors"), ("loop_logs", "/api/logs"),
+                )
+            ]
+            for tool in manual["tools"]:
+                template = tool["tool_call_template"]
+                assert template["call_template_type"] == "http" and template["http_method"] == "GET"
+                assert ("auth" in template) == with_token
+                assert tool["inputs"]["type"] == tool["outputs"]["type"] == "object"
+            assert manual["tools"][-1]["inputs"]["required"] == ["source"]
+            code, body, _ = request("GET", "/api/progress")
+            assert code == 200 and json.loads(body) == {
+                "phase": "idle", "row_id": None, "worker": None, "pr": None,
+                "test_gx": {"databaseId": 2}, "deploy": None, "health": "pending",
+            }
+            code, body, _ = request("GET", "/api/errors")
+            assert code == 200 and json.loads(body) == {"errors": [
+                {"reason": "observation-error", "message": "deploy: HTTP 403", "ts": 2},
+            ]}
+            assert request("GET", "/utcp", {"Host": "invalid"})[0] == 403
             status, body, _ = request("GET", "/")
             assert status == 200 and b"Next task" in body and b"Save note" in body
             assert b"null" not in body and b"{" not in body
@@ -239,6 +268,37 @@ def test_web_rejects_non_tailnet_bind(tmp_path, host):
     cfg = LoopConfig(repo="test/repo", web_bind=f"{host}:0", token_file=None)
     with pytest.raises(ValueError, match="Tailscale IPv4 or loopback"):
         web.make_server(cfg, StateStore.open(tmp_path))
+
+
+def test_utcp_progress_and_error_summaries():
+    worker = {"row_id": "A", "branch": "worker-a", "status": "running", "last_output_age_seconds": 19}
+    data = {
+        "phase": "checks", "worker": worker, "test_gx": None, "deploy": None, "health": None,
+        "pr": {"number": 123, "statusCheckRollup": [
+            {"name": "tests", "status": "COMPLETED", "conclusion": "SUCCESS"},
+            {"context": "review", "state": "PENDING"},
+        ]},
+        "notifications": {f"notice-{i}": i for i in range(25)},
+        "decisions": [
+            {"ts": 26, "result": "herdr-start-failed", "errors": {"herdr": "Could not start"}},
+            {"ts": 27, "node": "peer-guard", "result": "peer-loop-active"},
+            {"ts": 28, "result": "idle"},
+        ],
+        "last_run": None, "errors": {},
+    }
+    summary = web.progress(data)
+    assert summary["row_id"] == "A" and summary["worker"] == worker
+    assert summary["pr"] == {"number": 123, "checks": [
+        {"name": "tests", "status": "SUCCESS"}, {"name": "review", "status": "PENDING"},
+    ]}
+    errors = web.recent_errors(data)["errors"]
+    assert len(errors) == 20
+    assert errors[:3] == [
+        {"ts": 27, "reason": "peer-loop-active", "message": "peer-loop-active"},
+        {"ts": 26, "reason": "herdr-start-failed", "message": "herdr: Could not start"},
+        {"ts": 24, "reason": "notification", "message": "notice-24"},
+    ]
+    assert errors[-1]["ts"] == 7
 
 
 def test_timer_times_reads_last_and_next(monkeypatch):
