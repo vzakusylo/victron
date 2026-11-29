@@ -169,7 +169,6 @@ after on the GX (NR1 table). Grid control (energy controller) is the top priorit
 | #69 | Test nit at `tests/backup-tools.test.js:90`. |
 | #65 | Low: holds (DHW cycle, pump off) delay writing / removing the warm-up, as with the boost. |
 | #66 | Note: a hand edit of DP 121 while the band is on is overwritten by the band. |
-| #68 | Nit: `startGap` is the only DHW input with HTML `min` / `max`. |
 | #55 | 2f charging follow-ups: CHG-1 `MaxChargeCurrent` integer type check; restore race in `scenario-controller.js` `restore()`. Check whether #72 / #74 covered them. |
 | #56 | 9f UI follow-ups: page inventory stores the deploy stamp; expected errors bound to `127.0.0.1:1881`. Check whether #72 covered them. |
 
@@ -214,6 +213,7 @@ scenarios to the CI job.
 
 - **Keep backup mail results consistent on interruption** — #69 follow-ups (`backup-mail-interrupt`, PR pending, d#254, i#81). Refresh the backup list on interruption and suppress automatic retries when the sender already confirmed success.
 - **Document the DHW P23 hard pin** — #67 follow-up (`backup-mail-interrupt`, PR pending, d#254). The `staleOutdoorCycle` alias is already absent; document why the regression test keeps `P23_START = 15`.
+- **Match DHW input bounds to the controller** — #68 follow-up (`backup-mail-interrupt`, PR pending, d#254). Add HTML minimums and maximums from the existing DHW validation without changing controller behavior.
 
 - **Dev loop UTCP manual** — Read-only status, progress, recent errors and logs using dashboard authentication (#211, d#253 unchanged, i#81).
 - **HERDR-PROMPT-STALL** — Retry submitting stalled Herdr prompts without retyping them, and notify on initial prompt failure for an idle worker with no commits. Landed via #209 (`e747093`, d#253, i#80).
