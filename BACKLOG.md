@@ -44,10 +44,6 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 
 ## 3. Production backlog
 
-| Task | Status |
-|---|---|
-| Bound dated archive mail repacks (#69) | In progress: `backup-repack-timeout`. Worst case: 2 initial packs + 3 × 5 repacks = 17 tar writes and validations. At an illustrative 40 s per pack, writes alone take 680 s (not measured on GX). Packing uses a shared 420 s budget; dated mail has 540 s total, plus up to 5 s signal grace. |
-
 ### Priority plan: test first, then split (decision 2026-11-21, [docs/test-first-performance-plan.md](docs/test-first-performance-plan.md))
 
 Priority: **grid control → heating → boiler**. A module is covered by green Test GX scenarios on master before it is
@@ -219,6 +215,7 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
+- **Bound dated archive mail repacks** — #69 follow-up (#209, d#253, i#79). Worst case: 2 initial packs + 3 × 5 repacks = 17 tar writes and validations. At an illustrative 40 s per pack, packing alone takes 680 s (not measured on GX). A 420 s packing deadline and 540 s total deadline, plus up to 5 s signal grace, leave room for cleanup before the 600 s exec timeout. Synthetic shell tests cover short estimates and interruption.
 - **AUTO1-PICKER-TIER** — List the Herdr worker tiers in the picker prompt and record a `standard` fallback for invalid choices (#208, d#252 unchanged, i#78).
 
 - **SA1 meter offline health warning** — Treat `Device not connected` as WARN only for the SA1 meter (#207, d#252 unchanged, i#77).
