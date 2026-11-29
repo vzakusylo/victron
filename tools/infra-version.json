@@ -1,5 +1,5 @@
 {
-  "i": 79,
+  "i": 80,
   "changes": [
     {
       "i": 1,
@@ -474,6 +474,12 @@
       "date": "2026-11-29",
       "pr": null,
       "what": "Submit stalled Herdr worker prompts"
+    },
+    {
+      "i": 80,
+      "date": "2026-11-29",
+      "pr": 209,
+      "what": "Bound dated archive mail packing time"
     }
   ]
 }

@@ -168,11 +168,9 @@ after on the GX (NR1 table). Grid control (energy controller) is the top priorit
 | From | Item |
 |---|---|
 | #61 | Hot water drawn while DHW is heating is not counted as a draw (by design; document if needed). |
-| #69 | Worst-case repacks (up to 5 per set) against the 600 s exec timeout. |
 | #69 | An interrupted mail send clears the backups list on the card (trap exits without `list_backups`). |
 | #69 | A signal right after `send-mail.js` succeeded is reported as a failure; an auto send could mail twice. |
-| #69 | Nit: JS comment shows the literal `' + DROP_RETRIES + '`; test nit at `tests/backup-tools.test.js:90`. |
-| P5g | No shell test for the short-estimate path of `drop_until_fits` (needs ~18 MiB synthetic data). |
+| #69 | Test nit at `tests/backup-tools.test.js:90`. |
 | #65 | Low: holds (DHW cycle, pump off) delay writing / removing the warm-up, as with the boost. |
 | #66 | Note: a hand edit of DP 121 while the band is on is overwritten by the band. |
 | #67 | Cosmetic: inline the `staleOutdoorCycle` alias; `P23_START = 15` is a deliberate hard pin. |
@@ -219,6 +217,7 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
+- **Bound dated archive mail repacks** — #69 follow-up (#209, d#253, i#79). Worst case: 2 initial packs + 3 × 5 repacks = 17 tar writes and validations. At an illustrative 40 s per pack, packing alone takes 680 s (not measured on GX). A 420 s packing deadline and 540 s total deadline, plus up to 5 s signal grace, leave room for cleanup before the 600 s exec timeout. Synthetic shell tests cover short estimates and interruption.
 - **AUTO1-PICKER-TIER** — List the Herdr worker tiers in the picker prompt and record a `standard` fallback for invalid choices (#208, d#252 unchanged, i#78).
 
 - **SA1 meter offline health warning** — Treat `Device not connected` as WARN only for the SA1 meter (#207, d#252 unchanged, i#77).
@@ -485,7 +484,7 @@ Live or full-stack checks that no unit test or Test GX scenario covers yet. Mark
 | P5 | Dated archive trims optional logs to 18 MiB | Use synthetic incompressible files across all three optional sets | E-mail attachment fits; omissions are largest-first within events, then temperatures, then air; e-mail lists omitted paths and retains core | todo |
 | P5 | Oversized core is refused; all-history and full backup keep their existing behavior | Try dated mail with core alone over 18 MiB, then exercise all-history mail and full backup against synthetic data | No e-mail for oversized core; all-history mail keeps whole log tree or refuses it, full backup retains its normal paths | todo |
 | P5f | Dated archive near UTC midnight | Manually send at 23:30 UTC with synthetic sensor events at the UTC and Oslo day boundaries | Attachment includes the first UTC day's sensor-event file and excludes the next day's file | todo |
-| P5f | Mail staging cleanup and bounded repacks | Seed stale mail files, interrupt a send, then retry with oversized optional sets | Stale files are removed, the next send succeeds, final attachment stays within 18 MiB, and omitted paths are listed | todo |
+| P5f | Mail staging cleanup and bounded repacks | Seed stale mail files, exhaust the packing budget, then retry with oversized optional sets that fit after pruning | The first send reports `@@ERROR Data archive interrupted` and leaves no staging files; the retry sends at most 18 MiB and lists omitted paths | todo |
 | P3 | Warm-up raises the house heating for a set time | Heating controller On, supply on the owner curve; press "Warm up" +2 °C for 1 h | Raised P23/P24 written within a minute (not after a 10-min step); followed point = curve + 2; after 1 h P23/P24 back to the owner curve; `heatCurve` unchanged | done — `heat-warmup.test.js` |
 | P3 | Warm-up ends safely | Cancel mid-way; switch the heating controller Off; restart Node-RED during a warm-up; start a DHW cycle during it | Owner curve back after cancel / Off; warm-up resumes after restart until its end time; after the DHW cycle the raised curve is written again | done — `heat-warmup.test.js` |
 | P6 | Heating follows the curve point with a band | Heating controller On; enable band down 0 / up 2; let the supply cycle | DP 121 = 2 (owner value saved), pump curve = point + 2; compressor stops near point + 2 and restarts below the point; no mode / boost step while the supply is inside the band | done — `heat-band.test.js` (commanded behavior; physical cycling unverified) |
