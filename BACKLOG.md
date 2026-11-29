@@ -28,8 +28,6 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 
 ## 1. Open pull requests
 
-- **HERDR-PROMPT-STALL** — In progress on `herdr-prompt-stall`: submit stalled worker prompts and notify on initial prompt failure.
-
 | PR | Branch | Task | State / next step |
 |---|---|---|---|
 | #191 | `hp-l1-curve-change-log` | HP-L1, HP-P1, HP-R1, HP-G1, T1 heating/boiler, B1 | Await review and required checks; keep auto-merge paused until feedback is addressed. |
@@ -217,6 +215,7 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
+- **HERDR-PROMPT-STALL** — Retry submitting stalled Herdr prompts without retyping them, and notify on initial prompt failure for an idle worker with no commits. Landed via #209 (`e747093`, d#253, i#80).
 - **Bound dated archive mail repacks** — #69 follow-up (#209, d#253, i#79). Worst case: 2 initial packs + 3 × 5 repacks = 17 tar writes and validations. At an illustrative 40 s per pack, packing alone takes 680 s (not measured on GX). A 420 s packing deadline and 540 s total deadline, plus up to 5 s signal grace, leave room for cleanup before the 600 s exec timeout. Synthetic shell tests cover short estimates and interruption.
 - **AUTO1-PICKER-TIER** — List the Herdr worker tiers in the picker prompt and record a `standard` fallback for invalid choices (#208, d#252 unchanged, i#78).
 
