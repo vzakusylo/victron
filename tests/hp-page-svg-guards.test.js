@@ -242,6 +242,20 @@ const ALLOW = [
     [/^s\.segs$|^p$/, 'polyline point strings joined by the producer (may be empty, never null)']
 ];
 
+test('DHW dashboard number inputs mirror the controller bounds', () => {
+    const curves = fs.readFileSync(path.join(ROOT, 'lib', 'heat-pump', 'curves.js'), 'utf8');
+    const limits = vm.runInNewContext(curves + '\nDHW_LIMITS');
+    const inputs = parseElements(readSource(FILES[0])).filter(({ tag, attrs }) =>
+        tag === 'input' && attrs.type === 'number' && attrs['ng-model']?.startsWith('hp.dhw.'));
+    assert.ok(inputs.length > 0);
+    for (const { attrs } of inputs) {
+        const key = attrs['ng-model'].slice('hp.dhw.'.length);
+        const point = /^curve\[\d+\]\[([01])\]$/.exec(key);
+        const bounds = point ? (point[1] === '0' ? [-30, 20] : [30, 55]) : limits[key];
+        assert.deepStrictEqual([attrs.min, attrs.max], bounds ? Array.from(bounds, String) : [undefined, undefined], key);
+    }
+});
+
 function parseElements(html) {
     const out = [];
     const stack = [];
