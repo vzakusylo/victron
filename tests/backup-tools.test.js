@@ -104,7 +104,7 @@ console.log('{"ok":true}');
     const remaining = fs.readdirSync(home).filter(file => file.startsWith('grid-data-'));
     assert.deepEqual(remaining, withoutFlock || lockHeld ? ['grid-data-mail.orphan', 'grid-data-old.tar.gz'] : [],
         'the current archive is always cleaned up; old files are swept only under lock');
-    return { sent, stdout: shell.stdout, packs: (shell.stdout.match(/@@TEST_PACK/g) || []).length, message, root };
+    return { sent, stdout: shell.stdout, packs: (shell.stdout.match(/@@TEST_PACK/g) || []).length, message, root, node };
 }
 
 test('26: a second send while the archive lock is held fails with a clear reason and sweeps nothing', t => {
@@ -258,6 +258,26 @@ test('26: a signal interrupting a mail command still lists existing backups', t 
     assert.equal(sent, null);
     assert.match(stdout, /@@ERROR Data archive interrupted \(stopped or timed out\)/);
     assert.ok(stdout.split(/\r?\n/).some(line => line.startsWith('@@B\t') && line.endsWith('\t' + backup)));
+});
+
+test('26: a signal after a successful weekly send does not schedule an hourly retry', t => {
+    const tick = { topic: 'backup-mail-tick' };
+    const now = '2026-07-13T05:00:00Z';
+    const { sent, stdout, message, node } = runArchive(t, { [LOGS + 'energy-2026-07.csv']: 'core' }, tick, now, {
+        packingStub: `archive_size() { wc -c < "$T"; }
+timeout() {
+    case "$4" in
+        node|node.exe) shift 3; "$@" && kill -TERM "$$";;
+        *) command timeout "$@";;
+    esac
+}`
+    });
+    assert.ok(sent);
+    assert.match(stdout, /@@MAIL \{"ok":true\}/);
+    assert.doesNotMatch(stdout, /@@ERROR/);
+    const result = node.run({ ...message, topic: 'backup-exec', payload: stdout }, { now }).result;
+    assert.equal(result[0].payload.result.ok, true);
+    assert.equal(node.run(tick, { now: '2026-07-13T06:15:00Z' }).result, null);
 });
 
 test('26: dated mail refuses oversized core, even with optional files', t => {
