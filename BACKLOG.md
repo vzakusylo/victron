@@ -115,7 +115,6 @@ selective replay on the synthetic Dashboard; controller node `01` was unchanged.
 Remaining gaps: software tests verify commanded limits, not the physical compressor stop/restart temperatures,
 post-defrost water/tank response, or pump firmware's rounding and response to relay/DP timing. Synthetic protection
 scenarios cover frequency/current separately; combined and actual field protection behavior are not proven.
-| B6 | Temperatures page: all sensors, day-by-day paging, motion sensor | 0–1 | Check first: a temperatures page with motion exists since `a4af86d`. |
 | B8 | Battery round-trip efficiency | 0.5–1 | |
 | B4 | Automation log page: main system events + audit of page usage | 1–1.5 | |
 | B5 | Docs: the victron-gx MCP connector (what, how to create, how it works, how to use) | 0.5 | |
@@ -207,6 +206,7 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
+- **Temperatures page (B6)** — Room-sensor history, day paging, and toilet motion already exist. Distinguish missing archives and unidentified sensors from a real zero-report day (`b6-temperatures-page`, PR pending).
 - **Keep backup mail results consistent on interruption** — #69 follow-ups (#212, d#254, i#82). Refresh the backup list on interruption and suppress automatic retries when the sender already confirmed success.
 - **Explain DHW draw estimates** — #61 follow-up (#212, d#254). Explain when the dashboard can miss draws without changing the estimator.
 - **Explain warm-up curve hold delays** — #65 follow-up (#212, d#254). Note beside the controls that a DHW cycle or pump-off hold can delay applying or removing the warm-up curve.
