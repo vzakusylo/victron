@@ -385,7 +385,8 @@
             Last {{msg.payload.dhwChart.shower.usage.days}} day(s): {{msg.payload.dhwChart.shower.usage.visitsPerDay}} toilet visits/day ·
             {{msg.payload.dhwChart.shower.usage.drawsPerDay}} hot-water draws/day ({{msg.payload.dhwChart.shower.usage.dropCPerDay}} °C/day)<span ng-if="msg.payload.dhwChart.shower.usage.motionShare !== null"> ·
             {{msg.payload.dhwChart.shower.usage.motionShare}}% of draws after motion</span><span ng-if="msg.payload.dhwChart.shower.usage.peakHour !== null"> ·
-            busiest hour {{msg.payload.dhwChart.shower.usage.peakHour}}:00</span>
+            busiest hour {{msg.payload.dhwChart.shower.usage.peakHour}}:00</span>.
+            Counts are estimates from stable tank readings, not total use. Draws can be missed while the tank is heating, during defrost, or within five minutes of a valve switch.
           </span>
           <span class="lbl" style="flex-basis:100%">Early starts require at least {{msg.payload.dhwChart.shower.minDeficitC}} °C below target. They may bypass the cycle interval and ordinary hysteresis, not the target, defrost, faults or heating priority. DHW controller On and local control On are still required.</span>
           <span class="lbl" style="flex-basis:100%">Stopping a forced cycle keeps ordinary DHW enabled; its normal interval still applies after the cycle ends. Missing measurements stop only the forced cycle, without a manual DHW reset.</span>
