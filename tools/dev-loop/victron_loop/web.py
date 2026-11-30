@@ -211,6 +211,90 @@ def snapshot(cfg: LoopConfig, store: StateStore, node: str = "") -> dict:
     }
 
 
+def utcp_manual(host: str, authenticated: bool) -> dict:
+    def schema(properties, required=()):
+        return {"type": "object", "properties": properties, "required": list(required)}
+
+    text = {"type": "string"}
+    tools = [
+        ("loop_status", "/api/status", "Read the loop phase, last run, next timer and token expiry.",
+         schema({"node": text}), schema({"phase": text, "last_run": {}, "timer_next": text, "token_status": {"type": "object"}})),
+        ("loop_progress", "/api/progress", "Read the current task, worker, PR checks, Test GX, deploy and health.",
+         schema({}), schema({
+             "phase": text, "row_id": {"type": ["string", "null"]},
+             "worker": {"type": ["object", "null"], "properties": {
+                 "branch": text, "status": {"type": ["string", "null"]},
+                 "last_output_age_seconds": {"type": ["integer", "null"]},
+             }},
+             "pr": {"type": ["object", "null"], "properties": {
+                 "number": {"type": ["integer", "null"]},
+                 "checks": {"type": "array", "items": schema({
+                     "name": {"type": ["string", "null"]}, "status": {"type": ["string", "null"]},
+                 })},
+             }},
+             "test_gx": {"type": ["object", "null"]}, "deploy": {"type": ["object", "null"]},
+             "health": {"type": ["string", "null"]},
+         })),
+        ("loop_errors", "/api/errors", "Read up to 20 recent blockers, errors and notifications, newest first.",
+         schema({}), schema({"errors": {"type": "array", "items": schema({
+             "reason": text, "message": text, "ts": {"type": "integer"},
+         }, ("reason", "message", "ts"))}}, ("errors",))),
+        ("loop_logs", "/api/logs", "Read recent matching lines from a dashboard log source.",
+         schema({"source": {"type": "string", "enum": [key for key in LOG_SOURCES if not WINDOWS or key not in JOURNALS]},
+                 "lines": {"type": "integer", "minimum": 1, "maximum": 500, "default": 500},
+                 "q": {"type": "string", "maxLength": 200}}, ("source",)),
+         schema({"lines": {"type": "array", "items": text}}, ("lines",))),
+    ]
+    return {
+        "utcp_version": "1.0.1", "manual_version": "1.0.0",
+        "tools": [{
+            "name": name, "description": description, "inputs": inputs, "outputs": outputs,
+            "tool_call_template": {
+                "call_template_type": "http", "url": f"http://{host}{path}", "http_method": "GET",
+                **({"auth": {"auth_type": "api_key", "api_key": "Bearer ${VICTRON_LOOP_WEB_TOKEN}",
+                             "var_name": "Authorization", "location": "header"}} if authenticated else {}),
+            },
+        } for name, path, description, inputs, outputs in tools],
+    }
+
+
+def progress(data: dict) -> dict:
+    worker = data["worker"]
+    pr = data["pr"]
+    return {
+        **{key: data[key] for key in ("phase", "worker", "test_gx", "deploy", "health")},
+        "row_id": worker.get("row_id") if worker else None,
+        "pr": {
+            "number": pr.get("number"),
+            "checks": [{
+                "name": check.get("name") or check.get("context"),
+                "status": check.get("conclusion") or check.get("status") or check.get("state"),
+            } for check in pr.get("statusCheckRollup") or []],
+        } if pr else None,
+    }
+
+
+def recent_errors(data: dict) -> dict:
+    entries = [
+        {"ts": ts, "reason": "notification", "message": key}
+        for key, ts in data["notifications"].items()
+    ]
+    for entry in data["decisions"]:
+        reason = entry.get("result") or entry.get("action") or "error"
+        details = event_details(entry)
+        if isinstance(entry.get("ts"), int) and (
+            details or entry.get("node") == "peer-guard"
+            or any(part in reason.split("-") for part in ("error", "failed", "blocked", "invalid", "missing"))
+        ):
+            entries.append({"ts": entry["ts"], "reason": reason, "message": details or reason})
+    last_run = data["last_run"] or {}
+    if data["errors"] and isinstance(last_run.get("at"), int):
+        message = event_details(data)
+        if not any(item["message"] == message for item in entries):
+            entries.append({"ts": last_run["at"], "reason": "observation-error", "message": message})
+    return {"errors": sorted(entries, key=lambda entry: entry["ts"], reverse=True)[:20]}
+
+
 DASHBOARD_STYLE = """
 body{font:16px system-ui;max-width:72rem;margin:2rem auto;padding:0 1rem}
 form{display:inline-block;margin:.2rem} pre{white-space:pre-wrap;overflow-wrap:anywhere}
@@ -562,6 +646,9 @@ def make_server(cfg: LoopConfig, store: StateStore) -> ThreadingHTTPServer:
                 self.reply(200, DASHBOARD_STYLE.encode(), "text/css")
                 return
             params = parse_qs(request.query)
+            if request.path == "/utcp":
+                self.reply(200, json.dumps(redact(utcp_manual(self.headers["Host"], bool(token)))).encode())
+                return
             if request.path == "/api/logs":
                 source = params.get("source", [""])[0]
                 query = params.get("q", [""])[0]
@@ -580,11 +667,16 @@ def make_server(cfg: LoopConfig, store: StateStore) -> ThreadingHTTPServer:
                 matches = [line for line in lines if query.casefold() in line.casefold()]
                 self.reply(200, json.dumps({"lines": matches[:limit]}).encode())
                 return
-            if request.path not in {"/", "/api/status"}:
+            if request.path not in {"/", "/api/status", "/api/progress", "/api/errors"}:
                 self.error(404, "Not found")
                 return
-            node = params.get("node", [""])[0]
-            data = redact(snapshot(cfg, store, node))
+            node = params.get("node", [""])[0] if request.path in {"/", "/api/status"} else ""
+            data = snapshot(cfg, store, node)
+            if request.path in {"/api/progress", "/api/errors"}:
+                result = progress(data) if request.path == "/api/progress" else recent_errors(data)
+                self.reply(200, json.dumps(redact(result)).encode())
+                return
+            data = redact(data)
             if request.path == "/api/status":
                 self.reply(200, json.dumps(data).encode(), headers=(("X-CSRF-Token", csrf),))
             else:
