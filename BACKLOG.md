@@ -208,12 +208,12 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
-- **Keep backup mail results consistent on interruption** — #69 follow-ups (`backup-mail-interrupt`, PR pending, d#254, i#82). Refresh the backup list on interruption and suppress automatic retries when the sender already confirmed success.
-- **Explain DHW draw estimates** — #61 follow-up (`backup-mail-interrupt`, PR pending, d#254). Explain when the dashboard can miss draws without changing the estimator.
-- **Document the DHW P23 hard pin** — #67 follow-up (`backup-mail-interrupt`, PR pending, d#254). The `staleOutdoorCycle` alias is already absent; document why the regression test keeps `P23_START = 15`.
-- **Match DHW input bounds to the controller** — #68 follow-up (`backup-mail-interrupt`, PR pending, d#254). Add HTML minimums and maximums from the existing DHW validation without changing controller behavior.
-- **Explain band ownership of DP 121** — #66 follow-up (`backup-mail-interrupt`, PR pending, d#254). Show the hand-edit warning beside the band setting when enabled; the page has no direct DP 121 input.
-- **Make the backup mail lock test deterministic** — #69 follow-up (`backup-mail-interrupt`, PR pending, i#82). Acquire the competing lock synchronously and skip the contention test when `flock` is unavailable.
+- **Keep backup mail results consistent on interruption** — #69 follow-ups (#212, d#254, i#82). Refresh the backup list on interruption and suppress automatic retries when the sender already confirmed success.
+- **Explain DHW draw estimates** — #61 follow-up (#212, d#254). Explain when the dashboard can miss draws without changing the estimator.
+- **Document the DHW P23 hard pin** — #67 follow-up (#212, d#254). The `staleOutdoorCycle` alias is already absent; document why the regression test keeps `P23_START = 15`.
+- **Match DHW input bounds to the controller** — #68 follow-up (#212, d#254). Add HTML minimums and maximums from the existing DHW validation without changing controller behavior.
+- **Explain band ownership of DP 121** — #66 follow-up (#212, d#254). Show the hand-edit warning beside the band setting when enabled; the page has no direct DP 121 input.
+- **Make the backup mail lock test deterministic** — #69 follow-up (#212, i#82). Acquire the competing lock synchronously and skip the contention test when `flock` is unavailable.
 
 - **Dev loop UTCP manual** — Read-only status, progress, recent errors and logs using dashboard authentication (#211, d#253 unchanged, i#81).
 - **HERDR-PROMPT-STALL** — Retry submitting stalled Herdr prompts without retyping them, and notify on initial prompt failure for an idle worker with no commits. Landed via #209 (`e747093`, d#253, i#80).
