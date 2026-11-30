@@ -205,7 +205,7 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
-- **Document the `victron-gx` MCP connector (B5)** — Explain setup, discovery, and a read-only smoke check in `docs/agent-mcp.md` (PR pending).
+- **Document the `victron-gx` MCP connector (B5)** — Explain setup, discovery, and a read-only smoke check in `docs/agent-mcp.md` (#214, d#255 unchanged, i#84).
 - **Temperatures page (B6)** — Room-sensor history, day paging, and toilet motion already exist. Distinguish missing archives and unidentified sensors from a real zero-report day (#213, d#255, i#83).
 - **Keep backup mail results consistent on interruption** — #69 follow-ups (#212, d#254, i#82). Refresh the backup list on interruption and suppress automatic retries when the sender already confirmed success.
 - **Explain DHW draw estimates** — #61 follow-up (#212, d#254). Explain when the dashboard can miss draws without changing the estimator.
