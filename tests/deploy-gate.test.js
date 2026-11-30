@@ -124,6 +124,19 @@ const root = path.join(__dirname, '..', '.github', 'workflows');
 const deploy = fs.readFileSync(path.join(root, 'deploy-gx-code.yml'), 'utf8').replace(/\r\n/g, '\n');
 const testGx = fs.readFileSync(path.join(root, 'test-gx.yml'), 'utf8');
 
+test('Test GX Venus prepare, cache and build steps parse in order', () => {
+    const { parseYaml } = require('../tools/test-gx/run-scenarios.js');
+    const steps = testGx.replace(/\r\n/g, '\n').match(
+        /^      - name: Prepare pinned Venus simulator source\n[\s\S]*?(?=^      - name: Load cached Venus simulator image)/m
+    )[0];
+    // The scenario parser does not support block scalars; remove only their indented bodies.
+    const parsed = parseYaml(steps.replace(/^        run: \|\n(?: {10}[^\n]*\n|\n)*/gm, '        run: script\n')
+        .replace(/^ {6}/gm, ''));
+    assert.deepEqual(parsed.map(step => step.name), [
+        'Prepare pinned Venus simulator source', 'Restore Venus build layers', 'Build Venus simulator image'
+    ]);
+});
+
 test('Test GX only restores Venus build layers when the image cache misses', () => {
     const restore = testGx.split('- name: Restore Venus build layers')[1]?.split('\n      - name:')[0];
     assert.ok(restore);
