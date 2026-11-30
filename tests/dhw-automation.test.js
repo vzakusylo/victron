@@ -98,7 +98,7 @@ function valveCycle({ outAvg = -6, recentDefrost = true } = {}) {
     return { c, dps };
 }
 // water 32 + startGap 7 = 39 °C at −1 °C with P24 12: P23 = round(−1 + 19 / 1.2) = 15 (pump target 39.2 °C)
-const P23_START = 15;
+const P23_START = 15; // Deliberate hard pin for the first DHW P23 write.
 const curve = (p23, p24, x) => Math.max(20, Math.min(60, 20 + p24 / 10 * (p23 - x)));
 
 function silentRetryCycle() {

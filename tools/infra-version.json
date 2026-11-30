@@ -1,5 +1,5 @@
 {
-  "i": 81,
+  "i": 82,
   "changes": [
     {
       "i": 1,
@@ -486,6 +486,12 @@
       "date": "2026-11-29",
       "pr": null,
       "what": "UTCP manual for the dev loop dashboard"
+    },
+    {
+      "i": 82,
+      "date": "2026-11-30",
+      "pr": null,
+      "what": "Backup mail reliability and heat pump dashboard follow-ups"
     }
   ]
 }
