@@ -115,9 +115,8 @@ selective replay on the synthetic Dashboard; controller node `01` was unchanged.
 Remaining gaps: software tests verify commanded limits, not the physical compressor stop/restart temperatures,
 post-defrost water/tank response, or pump firmware's rounding and response to relay/DP timing. Synthetic protection
 scenarios cover frequency/current separately; combined and actual field protection behavior are not proven.
-| B8 | Battery round-trip efficiency | 0.5–1 | |
+| B8 | Battery round-trip efficiency | 0.5–1 | After B5, in a separate branch and PR. Use battery-side DC charged/discharged energy from the battery driver or integrate battery V × I. Report `eta = E_out / (E_in - dE_stored)`, where `dE_stored = (SoC_end - SoC_start) × usable capacity in kWh` and SoC is a fraction. If `E_in < usable capacity`, show “not enough cycling”. Optional system AC efficiency must be separate and clearly labelled. Unit-test the formula, SoC correction, and cycling threshold. |
 | B4 | Automation log page: main system events + audit of page usage | 1–1.5 | |
-| B5 | Docs: the victron-gx MCP connector (what, how to create, how it works, how to use) | 0.5 | |
 | B3 | Data Analytics: train on history to predict solar generation | 2+ | |
 | C1 | Move private hosts / IDs out of `flows.json` and `NN *.js` | 1 | Only if the repository becomes public; needs a `d#` deploy. |
 
@@ -206,6 +205,7 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
+- **Document the `victron-gx` MCP connector (B5)** — Explain setup, discovery, and a read-only smoke check in `docs/agent-mcp.md` (PR pending).
 - **Temperatures page (B6)** — Room-sensor history, day paging, and toilet motion already exist. Distinguish missing archives and unidentified sensors from a real zero-report day (#213, d#255, i#83).
 - **Keep backup mail results consistent on interruption** — #69 follow-ups (#212, d#254, i#82). Refresh the backup list on interruption and suppress automatic retries when the sender already confirmed success.
 - **Explain DHW draw estimates** — #61 follow-up (#212, d#254). Explain when the dashboard can miss draws without changing the estimator.
