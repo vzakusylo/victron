@@ -502,7 +502,7 @@
     {
       "i": 84,
       "date": "2026-11-30",
-      "pr": null,
+      "pr": 214,
       "what": "Test MCP connector discovery"
     }
   ]
