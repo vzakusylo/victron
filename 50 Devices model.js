@@ -378,7 +378,7 @@ function batteryEfficiency(v, baseline, capacity) {
     const sample = { charged: v['/History/ChargedEnergy'], discharged: v['/History/DischargedEnergy'], soc: v['/Soc'] };
     if (v['/Connected'] !== 1 || !Object.values(sample).every(Number.isFinite) ||
         sample.charged < 0 || sample.discharged < 0 || sample.soc < 0 || sample.soc > 100) {
-        return { text: 'DC energy counters or SoC unavailable' };
+        return { baseline, text: 'DC energy counters or SoC unavailable' };
     }
     if (!(Number.isFinite(capacity) && capacity > 0)) return { text: 'Usable capacity not configured' };
     if (!baseline || sample.charged < baseline.charged || sample.discharged < baseline.discharged) baseline = sample;

@@ -153,6 +153,7 @@ test('50: battery DC efficiency corrects for SoC and waits for one full cycle', 
     };
     assert.equal(read(100, 80, 40), 'Not enough cycling');
     assert.equal(read(109, 87, 40), 'Not enough cycling');
+    assert.equal(read(null, 87, 40), 'DC energy counters or SoC unavailable');
     assert.equal(read(110, 88, 40), '80.0 %');
     assert.equal(read(110, 88, 50), '88.9 %');
     assert.equal(read(110, 88, 30), '72.7 %');
