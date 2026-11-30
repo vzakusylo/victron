@@ -263,6 +263,11 @@ test('DP 121 hand-edit warning follows the confirmed band flag', () => {
     assert.match(hint[1], /\bng-if="msg\.payload\.heatCtl\.cfg\.band"/);
 });
 
+test('DHW usage summary explains that draws during tank heating can be missed', () => {
+    const html = readSource(FILES[0]);
+    assert.match(html, /usage\.drawsPerDay[\s\S]*?Counts are estimates from stable tank readings, not total use\. Draws can be missed while the tank is heating/);
+});
+
 function parseElements(html) {
     const out = [];
     const stack = [];
