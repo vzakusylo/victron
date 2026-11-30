@@ -268,6 +268,11 @@ test('DHW usage summary explains that draws during tank heating can be missed', 
     assert.match(html, /usage\.drawsPerDay[\s\S]*?Counts are estimates from stable tank readings, not total use\. Draws can be missed while the tank is heating/);
 });
 
+test('warm-up controls explain why applying or removing the curve can be delayed', () => {
+    const html = readSource(FILES[0]);
+    assert.match(html, /Stop warm-up<\/button>\s*<\/span>\s*<span class="hpw-note">A DHW cycle or a pump-off hold can delay applying or removing the warm-up curve/);
+});
+
 function parseElements(html) {
     const out = [];
     const stack = [];

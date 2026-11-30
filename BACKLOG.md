@@ -165,7 +165,6 @@ after on the GX (NR1 table). Grid control (energy controller) is the top priorit
 
 | From | Item |
 |---|---|
-| #65 | Low: holds (DHW cycle, pump off) delay writing / removing the warm-up, as with the boost. |
 | #55 | 2f charging follow-ups: CHG-1 `MaxChargeCurrent` integer type check; restore race in `scenario-controller.js` `restore()`. Check whether #72 / #74 covered them. |
 | #56 | 9f UI follow-ups: page inventory stores the deploy stamp; expected errors bound to `127.0.0.1:1881`. Check whether #72 covered them. |
 
@@ -210,6 +209,7 @@ scenarios to the CI job.
 
 - **Keep backup mail results consistent on interruption** — #69 follow-ups (#212, d#254, i#82). Refresh the backup list on interruption and suppress automatic retries when the sender already confirmed success.
 - **Explain DHW draw estimates** — #61 follow-up (#212, d#254). Explain when the dashboard can miss draws without changing the estimator.
+- **Explain warm-up curve hold delays** — #65 follow-up (#212, d#254). Note beside the controls that a DHW cycle or pump-off hold can delay applying or removing the warm-up curve.
 - **Document the DHW P23 hard pin** — #67 follow-up (#212, d#254). The `staleOutdoorCycle` alias is already absent; document why the regression test keeps `P23_START = 15`.
 - **Match DHW input bounds to the controller** — #68 follow-up (#212, d#254). Add HTML minimums and maximums from the existing DHW validation without changing controller behavior.
 - **Explain band ownership of DP 121** — #66 follow-up (#212, d#254). Show the hand-edit warning beside the band setting when enabled; the page has no direct DP 121 input.
