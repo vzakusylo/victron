@@ -141,6 +141,20 @@ test('33: disabling MCP leaves an empty token file, so a restart does not enable
     assert.equal(node.run({ topic: 'mcp-exec', mcpStep: 'load', payload: '@@TOKEN 0a1b2c\n' }).result[0].payload.enabled, true);
 });
 
+test('32: authenticated connector can initialize and discover the overview tool', () => {
+    const node = loadNode('32 MCP server.js');
+    node.flow.set('mcpToken', 'secret');
+    const call = (method, params) => node.run({
+        req: { method: 'POST', headers: { authorization: 'Bearer secret' } },
+        payload: { jsonrpc: '2.0', id: 1, method, params }
+    }).result[0];
+    const init = call('initialize', { protocolVersion: '2025-06-18' });
+    assert.equal(init.statusCode, 200);
+    assert.equal(init.payload.result.protocolVersion, '2025-06-18');
+    assert.equal(init.payload.result.capabilities.tools.listChanged, false);
+    assert.ok(call('tools/list', {}).payload.result.tools.some(tool => tool.name === 'get_system_overview'));
+});
+
 test('32: MCP server needs the token and serves get_heat_pump', () => {
     const node = loadNode('32 MCP server.js');
     const call = (headers, body) => node.run({ req: { method: 'POST', headers }, payload: body }).result[0];

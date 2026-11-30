@@ -13,9 +13,13 @@ Node-RED also serves a [Model Context Protocol](https://modelcontextprotocol.io)
 
 Example (Claude Code):
 
+Open the **Agent (MCP)** page in Node-RED and copy the connector command for an endpoint reachable from the client. Use a valid token from that page and configure certificate trust before connecting; keep the token out of shared configuration and logs. `victron-gx` below is the local connector name, not a separate service to install.
+
 ```
 claude mcp add --transport http victron-gx https://venus.local:1881/mcp --header "Authorization: Bearer <token>"
 ```
+
+The client sends `initialize` to discover the server capabilities, then `tools/list` to discover the available tools. To check the connection, ask the agent to call `get_system_overview` and report the current grid and battery readings. The connector is read-only: it cannot change settings or send control commands.
 
 Claude Code skill: `.claude/skills/victron-status/` (`SKILL.md` + `mcp-call.mjs`) reads the status through this server without registering it — it asks for the token every time, passes it only via `MCP_TOKEN`, and trusts the GX certificate from `~/.claude/victron-gx.pem` (issued to `venus.local`, so the URL is `https://venus.local:1881/mcp`).
 
