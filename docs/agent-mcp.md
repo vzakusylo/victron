@@ -11,15 +11,15 @@ Node-RED also serves a [Model Context Protocol](https://modelcontextprotocol.io)
 - tools (all read-only): `get_system_overview`, `get_capacity_tariff`, `get_energy_today`, `get_solar_forecast`, `get_battery_driver_status` (also triggers a fresh check), `get_device_status` (also triggers a fresh sample), `get_bms_watchdog`, `get_heat_pump` (heat pump temperatures, compressor, power, set points, valve / bypass, faults, device connections; d#154), `get_settings`, `list_backups`
 - the `Agent (MCP)` page shows the endpoints (`venus.local` first, the VRM link last and marked as not usable by agents), the token (show / copy / regenerate / disable), copy-ready `claude mcp add …`, `.mcp.json` and `curl` test commands, the tool list and the latest agent calls
 
-Example (Claude Code):
-
 Open the **Agent (MCP)** page in Node-RED and copy the connector command for an endpoint reachable from the client. Use a valid token from that page and configure certificate trust before connecting; keep the token out of shared configuration and logs. `victron-gx` below is the local connector name, not a separate service to install.
+
+Example (Claude Code):
 
 ```
 claude mcp add --transport http victron-gx https://venus.local:1881/mcp --header "Authorization: Bearer <token>"
 ```
 
-The client sends `initialize` to discover the server capabilities, then `tools/list` to discover the available tools. To check the connection, ask the agent to call `get_system_overview` and report the current grid and battery readings. The connector is read-only: it cannot change settings or send control commands.
+The client sends `initialize` to discover the server capabilities, then `tools/list` to discover the available tools. To check the connection, ask the agent to call `get_system_overview` and report the current grid and battery readings. The connector is read-only: it cannot change settings or send control commands. `get_battery_driver_status` and `get_device_status` also trigger a fresh read in the background; call them again after a few seconds to get the refreshed data.
 
 Claude Code skill: `.claude/skills/victron-status/` (`SKILL.md` + `mcp-call.mjs`) reads the status through this server without registering it — it asks for the token every time, passes it only via `MCP_TOKEN`, and trusts the GX certificate from `~/.claude/victron-gx.pem` (issued to `venus.local`, so the URL is `https://venus.local:1881/mcp`).
 
