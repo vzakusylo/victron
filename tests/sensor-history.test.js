@@ -108,6 +108,18 @@ test('history keeps empty sensors, averages measured buckets and does not connec
     assert.throws(()=>validateDay('../secrets'));
 });
 
+test('motion history distinguishes unavailable data from a zero-report day', () => {
+    const html = fs.readFileSync(path.join(__dirname, '..', '59 Temperatures page.html'), 'utf8');
+    const statuses = [...html.matchAll(/<p class="note" ng-if="([^"]+)">(No sensor event archive|Waiting for the local toilet sensor|\{\{s\.motion\.count\}\} motion reports)/g)];
+    assert.equal(statuses.length, 3);
+    const visible = s => statuses.filter(([, condition]) => new Function('s', `return ${condition}`)(s)).map(([, , label]) => label);
+    assert.deepEqual(visible({ motion: {} }), []);
+    const day = '2026-11-14';
+    assert.deepEqual(visible({ day, motion: { available: false } }), ['No sensor event archive']);
+    assert.deepEqual(visible({ day, motion: { available: true, targetKnown: false } }), ['Waiting for the local toilet sensor']);
+    assert.deepEqual(visible({ day, motion: { available: true, targetKnown: true, count: 0 } }), ['{{s.motion.count}} motion reports']);
+});
+
 test('day navigation ignores delayed or other-client responses for a different day', () => {
     const script = fs.readFileSync(path.join(__dirname,'..','59 Temperatures page.html'),'utf8').match(/<script>([\s\S]*)<\/script>/)[1];
     let watch;
