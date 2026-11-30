@@ -256,6 +256,13 @@ test('DHW dashboard number inputs mirror the controller bounds', () => {
     }
 });
 
+test('DP 121 hand-edit warning follows the confirmed band flag', () => {
+    const html = readSource(FILES[0]);
+    const hint = /<span\b([^>]+)>DP 121 is set by the band[^<]*hand edits are overwritten[^<]*<\/span>/.exec(html);
+    assert.ok(hint);
+    assert.match(hint[1], /\bng-if="msg\.payload\.heatCtl\.cfg\.band"/);
+});
+
 function parseElements(html) {
     const out = [];
     const stack = [];
