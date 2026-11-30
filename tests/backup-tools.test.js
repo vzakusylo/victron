@@ -289,19 +289,21 @@ timeout() {
     assert.equal(node.run(tick, { now: '2026-07-13T06:15:00Z' }).result, null);
 });
 
-test('26: a sender crash without a receipt reports its stderr and cleans up', t => {
+for (const [status, error] of [[1, 'sender diagnostic'], [124, 'Data archive interrupted (time budget exceeded)']]) {
+test(`26: a sender failure without a receipt reports the right error (status ${status})`, t => {
     const { sent, stdout } = runArchive(t, { [LOGS + 'energy-2026-07.csv']: 'core' }, action('mail', 7), NOW, {
         packingStub: `archive_size() { wc -c < "$T"; }
 timeout() {
     case "$4" in
-        node|node.exe) echo "sender crashed before writing a receipt" >&2; return 1;;
+        node|node.exe) echo "sender diagnostic" >&2; return ${status};;
         *) command timeout "$@";;
     esac
 }`
     });
     assert.equal(sent, null);
-    assert.match(stdout, /@@ERROR sender crashed before writing a receipt/);
+    assert.ok(stdout.split(/\r?\n/).includes('@@ERROR ' + error));
 });
+}
 
 test('26: dated mail refuses oversized core, even with optional files', t => {
     const { sent, stdout } = runArchive(t, {
