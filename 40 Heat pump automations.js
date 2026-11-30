@@ -151,8 +151,8 @@
 // HP-M2 stage 3: enforce the same priority for the ordered curve group and DP 121.
 // d#241 (H16): pump readback can initialize a missing owner curve, but only confirmed Apply replaces one.
 // d#246 (HP-B1): explain disabled warm-up before reporting curve limits.
-// d#254 (#67): no control change; the staleOutdoorCycle alias is absent and the DHW test pins the first P23 to 15.
 // d#245 (HP-B1): cap warm-up + band + boost against the owner's fixed slope; recover offsets from pump read-back.
+// d#254 (PR #212, #67 follow-up): no control change; the DHW test deliberately pins the first P23 to 15.
 // INIT — the node's On Start code is `40 Heat pump automations.init.js` (synced into `initialize`).
 // 20. d#161: default boiler curve = a straight line [[-20, 37], [1, 50]] (40 °C at -15, 50 °C at 1;
 //    owner). The page sets only the two ends; a saved curve of more points still works.
