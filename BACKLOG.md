@@ -115,7 +115,6 @@ selective replay on the synthetic Dashboard; controller node `01` was unchanged.
 Remaining gaps: software tests verify commanded limits, not the physical compressor stop/restart temperatures,
 post-defrost water/tank response, or pump firmware's rounding and response to relay/DP timing. Synthetic protection
 scenarios cover frequency/current separately; combined and actual field protection behavior are not proven.
-| B8 | Battery round-trip efficiency | 0.5–1 | After B5, in a separate branch and PR. Use battery-side DC charged/discharged energy from the battery driver or integrate battery V × I. Report `eta = E_out / (E_in - dE_stored)`, where `dE_stored = (SoC_end - SoC_start) × usable capacity in kWh` and SoC is a fraction. If `E_in < usable capacity`, show “not enough cycling”. Optional system AC efficiency must be separate and clearly labelled. Unit-test the formula, SoC correction, and cycling threshold. |
 | B4 | Automation log page: main system events + audit of page usage | 1–1.5 | |
 | B3 | Data Analytics: train on history to predict solar generation | 2+ | |
 | C1 | Move private hosts / IDs out of `flows.json` and `NN *.js` | 1 | Only if the repository becomes public; needs a `d#` deploy. |
@@ -193,7 +192,7 @@ expected gain:
 2. Fake time: scenarios wait real minutes for the quiet period, `stepMin` and the 15-min defrost recovery. Use faketime
    (`tools/test-gx/test-faketime.ps1` exists) or a test-only time scale read from the fixture, so 15 min runs in ~1 min.
    Real code paths stay unchanged; the scale exists only in the synthetic fixture.
-3. Docker layer cache: buildx with `cache-from` / `cache-to: type=gha` for the Venus image (pinned `VENUS_DOCKER_REV`).
+3. Docker layer cache: buildx with `cache-from` / `cache-to: type=gha` for the Venus image (pinned `VENUS_DOCKER_REV`). Queued after B8 in #214: measure build time using comparable cold and warm runs; keep stack reuse separate.
 4. Reuse one stack per scenario file; reset state between scenarios instead of restarting containers.
 5. Lower `timeout-minutes` back to 60 once runs are under 30 min.
 
@@ -205,6 +204,7 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
+- **Battery round-trip efficiency (B8)** — Devices reports DC efficiency from driver counter deltas, correcting input by the SoC change times usable capacity and waiting for at least one full equivalent charge (#214, d#256 · i#84).
 - **Document the `victron-gx` MCP connector (B5)** — Explain setup, discovery, and a read-only smoke check in `docs/agent-mcp.md` (#214, d#255 unchanged, i#84).
 - **Temperatures page (B6)** — Room-sensor history, day paging, and toilet motion already exist. Distinguish missing archives and unidentified sensors from a real zero-report day (#213, d#255, i#83).
 - **Keep backup mail results consistent on interruption** — #69 follow-ups (#212, d#254, i#82). Refresh the backup list on interruption and suppress automatic retries when the sender already confirmed success.

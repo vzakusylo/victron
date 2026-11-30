@@ -103,7 +103,7 @@ const PYTHON = [
     '    sys.exit(0)',
     'COMMON = ["/ProductName", "/CustomName", "/Connected", "/DeviceInstance", "/Mgmt/Connection", "/FirmwareVersion", "/Serial"]',
     'TYPE = ' + JSON.stringify({
-        battery: ['/Dc/0/Voltage', '/Dc/0/Current', '/Dc/0/Power', '/Soc', '/Dc/0/Temperature'],
+        battery: ['/Dc/0/Voltage', '/Dc/0/Current', '/Dc/0/Power', '/Soc', '/Dc/0/Temperature', '/History/ChargedEnergy', '/History/DischargedEnergy'],
         vebus: ['/State', '/Ac/ActiveIn/L1/P', '/Ac/Out/L1/P', '/Dc/0/Voltage', '/VebusError'],
         solarcharger: ['/Yield/Power', '/Dc/0/Voltage', '/Dc/0/Current'],
         system: ['/Ac/Grid/L1/Power', '/Ac/Consumption/L1/Power', '/Dc/Pv/Power', '/Dc/Battery/Soc'],
@@ -374,15 +374,39 @@ function airDevices(now) {
     });
 }
 
+function batteryEfficiency(v, baseline, capacity) {
+    const sample = { charged: v['/History/ChargedEnergy'], discharged: v['/History/DischargedEnergy'], soc: v['/Soc'] };
+    if (v['/Connected'] !== 1 || !Object.values(sample).every(Number.isFinite) ||
+        sample.charged < 0 || sample.discharged < 0 || sample.soc < 0 || sample.soc > 100) {
+        return { text: 'DC energy counters or SoC unavailable' };
+    }
+    if (!(Number.isFinite(capacity) && capacity > 0)) return { text: 'Usable capacity not configured' };
+    if (!baseline || sample.charged < baseline.charged || sample.discharged < baseline.discharged) baseline = sample;
+    const input = sample.charged - baseline.charged;
+    const output = sample.discharged - baseline.discharged;
+    const corrected = input - (sample.soc - baseline.soc) / 100 * capacity;
+    const text = input < capacity ? 'Not enough cycling' :
+        corrected <= 0 ? 'Stored-energy correction leaves no net input' :
+        (100 * output / corrected).toFixed(1) + ' %';
+    return { baseline, text };
+}
+
 function victronDevices(db) {
     if (!db || db.error) return [];
-    return (db.services || []).map((s) => {
+    const baselines = context.get('batteryEfficiencyBaselines') || {};
+    const nextBaselines = {};
+    const capacity = Number(env.get('BATTERY_USABLE_CAPACITY_KWH'));
+    const devices = (db.services || []).map((s) => {
         const v = s.v || {};
         const values = [];
         const add = (k, val, unit) => { if (val !== null && val !== undefined) values.push({ k, v: val + (unit ? ' ' + unit : '') }); };
         if (s.kind === 'battery') {
             add('Voltage', v['/Dc/0/Voltage'], 'V'); add('Current', v['/Dc/0/Current'], 'A'); add('SoC', v['/Soc'], '%');
             add('Temperature', v['/Dc/0/Temperature'], '°C');
+            const key = s.name + ':' + (v['/Serial'] || '') + ':' + capacity;
+            const efficiency = batteryEfficiency(v, baselines[key], capacity);
+            if (efficiency.baseline) nextBaselines[key] = efficiency.baseline;
+            add('DC round-trip efficiency (since monitoring started or counters reset)', efficiency.text);
         } else if (s.kind === 'vebus') {
             add('State', VEBUS_STATE[v['/State']] || v['/State']); add('AC in', v['/Ac/ActiveIn/L1/P'], 'W'); add('AC out', v['/Ac/Out/L1/P'], 'W');
             add('DC', v['/Dc/0/Voltage'], 'V'); if (v['/VebusError']) add('VE.Bus error', v['/VebusError']);
@@ -402,6 +426,8 @@ function victronDevices(db) {
             online: v['/Connected'] === 1, state: v['/Connected'] === 1 ? 'CONNECTED' : 'DISCONNECTED', values, battery: null, note: ''
         };
     });
+    context.set('batteryEfficiencyBaselines', nextBaselines);
+    return devices;
 }
 
 const now = Date.now();
