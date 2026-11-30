@@ -192,7 +192,7 @@ expected gain:
 2. Fake time: scenarios wait real minutes for the quiet period, `stepMin` and the 15-min defrost recovery. Use faketime
    (`tools/test-gx/test-faketime.ps1` exists) or a test-only time scale read from the fixture, so 15 min runs in ~1 min.
    Real code paths stay unchanged; the scale exists only in the synthetic fixture.
-3. Docker layer cache: buildx with `cache-from` / `cache-to: type=gha` for the Venus image (pinned `VENUS_DOCKER_REV`). Queued after B8 in #214: measure build time using comparable cold and warm runs; keep stack reuse separate.
+3. Docker layer cache — done in #214: Buildx imports/exports local layers backed by GitHub Actions cache on full-image cache misses. The workflow logs build time; a comparable warm-cache run is still needed. Stack reuse stays separate.
 4. Reuse one stack per scenario file; reset state between scenarios instead of restarting containers.
 5. Lower `timeout-minutes` back to 60 once runs are under 30 min.
 
@@ -204,6 +204,7 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
+- **Test GX Venus build layer cache (8p / T1 step 3)** — Reuse pinned-revision layers when the full-image archive misses (#214, d#256 · i#84).
 - **Battery round-trip efficiency (B8)** — Devices reports DC efficiency from driver counter deltas, correcting input by the SoC change times usable capacity and waiting for at least one full equivalent charge (#214, d#256 · i#84).
 - **Document the `victron-gx` MCP connector (B5)** — Explain setup, discovery, and a read-only smoke check in `docs/agent-mcp.md` (#214, d#255 unchanged, i#84).
 - **Temperatures page (B6)** — Room-sensor history, day paging, and toilet motion already exist. Distinguish missing archives and unidentified sensors from a real zero-report day (#213, d#255, i#83).
