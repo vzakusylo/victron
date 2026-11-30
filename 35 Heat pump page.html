@@ -275,6 +275,7 @@
               <span ng-if="msg.payload.heatCtl.warm.note" style="color:#da3633"> · {{msg.payload.heatCtl.warm.note}}</span>
               <button class="on" ng-click="hpWarm(false)">Stop warm-up</button>
             </span>
+            <span class="hpw-note">A DHW cycle or a pump-off hold can delay applying or removing the warm-up curve until the hold clears.</span>
           </span>
           <span class="lbl" ng-if="!msg.payload.heatCtl.fresh"> · controller data is old</span>
           <span class="lbl" style="flex-basis:100%">{{msg.payload.heatCtl.why}}</span>
