@@ -165,14 +165,6 @@ after on the GX (NR1 table). Grid control (energy controller) is the top priorit
 
 | From | Item |
 |---|---|
-| #61 | Hot water drawn while DHW is heating is not counted as a draw (by design; document if needed). |
-| #69 | An interrupted mail send clears the backups list on the card (trap exits without `list_backups`). |
-| #69 | A signal right after `send-mail.js` succeeded is reported as a failure; an auto send could mail twice. |
-| #69 | Test nit at `tests/backup-tools.test.js:90`. |
-| #65 | Low: holds (DHW cycle, pump off) delay writing / removing the warm-up, as with the boost. |
-| #66 | Note: a hand edit of DP 121 while the band is on is overwritten by the band. |
-| #67 | Cosmetic: inline the `staleOutdoorCycle` alias; `P23_START = 15` is a deliberate hard pin. |
-| #68 | Nit: `startGap` is the only DHW input with HTML `min` / `max`. |
 | #55 | 2f charging follow-ups: CHG-1 `MaxChargeCurrent` integer type check; restore race in `scenario-controller.js` `restore()`. Check whether #72 / #74 covered them. |
 | #56 | 9f UI follow-ups: page inventory stores the deploy stamp; expected errors bound to `127.0.0.1:1881`. Check whether #72 covered them. |
 
@@ -214,6 +206,14 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+- **Keep backup mail results consistent on interruption** — #69 follow-ups (#212, d#254, i#82). Refresh the backup list on interruption and suppress automatic retries when the sender already confirmed success.
+- **Explain DHW draw estimates** — #61 follow-up (#212, d#254). Explain when the dashboard can miss draws without changing the estimator.
+- **Explain warm-up curve hold delays** — #65 follow-up (#212, d#254). Note beside the controls that a DHW cycle or pump-off hold can delay applying or removing the warm-up curve.
+- **Document the DHW P23 hard pin** — #67 follow-up (#212, d#254). The `staleOutdoorCycle` alias is already absent; document why the regression test keeps `P23_START = 15`.
+- **Match DHW input bounds to the controller** — #68 follow-up (#212, d#254). Add HTML minimums and maximums from the existing DHW validation without changing controller behavior.
+- **Explain band ownership of DP 121** — #66 follow-up (#212, d#254). Show the hand-edit warning beside the band setting when enabled; the page has no direct DP 121 input.
+- **Make the backup mail lock test deterministic** — #69 follow-up (#212, i#82). Acquire the competing lock synchronously and skip the contention test when `flock` is unavailable.
 
 - **Dev loop UTCP manual** — Read-only status, progress, recent errors and logs using dashboard authentication (#211, d#253 unchanged, i#81).
 - **HERDR-PROMPT-STALL** — Retry submitting stalled Herdr prompts without retyping them, and notify on initial prompt failure for an idle worker with no commits. Landed via #209 (`e747093`, d#253, i#80).

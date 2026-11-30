@@ -45,7 +45,7 @@ const NOW = '2026-07-12T22:30:00Z'; // Monday 00:30 in Oslo
 const backupNode = '26 Manage backup dashboard.js';
 const action = (action, days) => ({ topic: 'backup-command', payload: { action, days } });
 
-function runArchive(t, entries, command, now = NOW, { withoutFlock = false, lockHeld = false, packingStub = '' } = {}) {
+function runArchive(t, entries, command, now = NOW, { withoutFlock = false, lockHeld = false, packingStub = '', expectedStatus = 0 } = {}) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'backup-mail-test-'));
     t.after(() => fs.promises.rm(root, { recursive: true, force: true, maxRetries: 5 }));
     for (const [file, content] of Object.entries(entries)) {
@@ -84,12 +84,15 @@ console.log('{"ok":true}');
         .replaceAll('/tmp/grid-data-', './grid-data-')
         .replace('/data/home/nodered/tools/send-mail.js', './fake-mail.js');
     assert.ok(!script.includes('/tmp/grid-data-') && !script.includes('node /data/home/nodered/'));
-    if (mailing) assert.match(script, /trap 'echo "@@ERROR Data archive interrupted \(stopped or timed out\)"; exit 1' HUP INT TERM/);
     if (withoutFlock) script = script.replace('command -v flock', 'false');
-    if (packingStub) script = script.replace('START=$(uptime_seconds)', packingStub + '\nSTART=$(uptime_seconds)')
+    if (packingStub) script = script.replace('START=$(uptime_seconds)', start => packingStub + '\n' + start)
         .replace('SZ=$(wc -c < "$T")', 'SZ=$(archive_size)');
-    // another send holds the archive lock for a few seconds
-    if (lockHeld) script = '( flock -x ./data/home/nodered/grid-control-logs sleep 4 ) & sleep 1\n' + script;
+    if (lockHeld) script = [
+        'command -v flock >/dev/null 2>&1 || exit 77',
+        'exec 8<"./data/home/nodered/grid-control-logs" || exit 1',
+        'flock -x 8 || exit 1',
+        script
+    ].join('\n');
     const windows = process.platform === 'win32';
     if (windows) script = script.replace('bounded node ', 'bounded node.exe ');
     const shell = spawnSync(windows ? 'wsl.exe' : 'sh', windows ? ['-e', 'sh', '-s'] : ['-s'], {
@@ -99,20 +102,25 @@ console.log('{"ok":true}');
         encoding: 'utf8', timeout: 60000
     });
     assert.ifError(shell.error);
-    assert.equal(shell.status, 0, shell.stderr);
+    if (lockHeld && shell.status === 77) {
+        t.skip('flock is unavailable in the test shell');
+        return null;
+    }
+    assert.equal(shell.status, expectedStatus, shell.stderr + shell.stdout);
     const sentFile = path.join(home, 'sent.json');
     const sent = fs.existsSync(sentFile) ? JSON.parse(fs.readFileSync(sentFile, 'utf8')) : null;
     const remaining = fs.readdirSync(home).filter(file => file.startsWith('grid-data-'));
     assert.deepEqual(remaining, withoutFlock || lockHeld ? ['grid-data-mail.orphan', 'grid-data-old.tar.gz'] : [],
         'the current archive is always cleaned up; old files are swept only under lock');
-    return { sent, stdout: shell.stdout, packs: (shell.stdout.match(/@@TEST_PACK/g) || []).length, message, root };
+    return { sent, stdout: shell.stdout, packs: (shell.stdout.match(/@@TEST_PACK/g) || []).length, message, root, node };
 }
 
 test('26: a second send while the archive lock is held fails with a clear reason and sweeps nothing', t => {
-    const { sent, stdout } = runArchive(t, { [LOGS + 'energy-2026-07.csv']: 'synthetic' },
+    const result = runArchive(t, { [LOGS + 'energy-2026-07.csv']: 'synthetic' },
         action('mail', 7), NOW, { lockHeld: true });
-    assert.equal(sent, null);
-    assert.match(stdout, /@@ERROR Another data archive mail is running/);
+    if (!result) return;
+    assert.equal(result.sent, null);
+    assert.match(result.stdout, /@@ERROR Another data archive mail is running/);
 });
 
 test('26: dated mail still sends without flock and does not sweep shared mail files', t => {
@@ -246,6 +254,56 @@ timeout() {
     assert.equal(sent, null);
     assert.match(stdout, /@@ERROR Data archive interrupted/);
 });
+
+test('26: a signal interrupting a mail command still lists existing backups', t => {
+    const backup = 'grid-backup-20260712-120000.tar.gz';
+    const { sent, stdout } = runArchive(t, {
+        [LOGS + 'energy-2026-07.csv']: 'core',
+        ['grid-control-backups/' + backup]: 'backup'
+    }, action('mail', 7), NOW, {
+        packingStub: 'timeout() { kill -TERM "$$"; }',
+        expectedStatus: 1
+    });
+    assert.equal(sent, null);
+    assert.match(stdout, /@@ERROR Data archive interrupted \(stopped or timed out\)/);
+    assert.ok(stdout.split(/\r?\n/).some(line => line.startsWith('@@B\t') && line.endsWith('\t' + backup)));
+});
+
+test('26: a signal after a successful weekly send does not schedule an hourly retry', t => {
+    const tick = { topic: 'backup-mail-tick' };
+    const now = '2026-07-13T05:00:00Z';
+    const { sent, stdout, message, node } = runArchive(t, { [LOGS + 'energy-2026-07.csv']: 'core' }, tick, now, {
+        packingStub: `archive_size() { wc -c < "$T"; }
+timeout() {
+    case "$4" in
+        node|node.exe) shift 3; "$@" && kill -TERM "$$";;
+        *) command timeout "$@";;
+    esac
+}`
+    });
+    assert.ok(sent);
+    assert.match(stdout, /@@MAIL \{"ok":true\}/);
+    assert.doesNotMatch(stdout, /@@ERROR/);
+    const result = node.run({ ...message, topic: 'backup-exec', payload: stdout }, { now }).result;
+    assert.equal(result[0].payload.result.ok, true);
+    assert.equal(node.run(tick, { now: '2026-07-13T06:15:00Z' }).result, null);
+});
+
+for (const [status, error] of [[1, 'sender diagnostic'], [124, 'Data archive interrupted (time budget exceeded)']]) {
+test(`26: a sender failure without a receipt reports the right error (status ${status})`, t => {
+    const { sent, stdout } = runArchive(t, { [LOGS + 'energy-2026-07.csv']: 'core' }, action('mail', 7), NOW, {
+        packingStub: `archive_size() { wc -c < "$T"; }
+timeout() {
+    case "$4" in
+        node|node.exe) echo "sender diagnostic" >&2; return ${status};;
+        *) command timeout "$@";;
+    esac
+}`
+    });
+    assert.equal(sent, null);
+    assert.ok(stdout.split(/\r?\n/).includes('@@ERROR ' + error));
+});
+}
 
 test('26: dated mail refuses oversized core, even with optional files', t => {
     const { sent, stdout } = runArchive(t, {

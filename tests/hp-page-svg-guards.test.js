@@ -227,6 +227,19 @@ test('boiler curve edits preview against the static frame after a live update', 
     assert.strictEqual(scope.hpDhwPreviewLine(), '10.0,40.0 100.0,43.0');
 });
 
+test('boiler curve save explains invalid endpoint bounds without sending settings', () => {
+    const html = readSource(FILES[0]);
+    const alerts = [];
+    const scope = { $watch() {}, $on() {}, send() { assert.fail('invalid curve was sent'); } };
+    vm.runInNewContext(html.match(/<script>([\s\S]+?)<\/script>/)[1], { scope, document: new EventTarget(), alert: text => alerts.push(text) });
+    for (const curve of [[[null, 50], [10, 40]], [[-31, 50], [10, 40]], [[0, 50], [10, 56]]]) {
+        scope.hp.dhw = { curve };
+        scope.hpDhwSave();
+    }
+    assert.equal(alerts.length, 3);
+    for (const text of alerts) assert.match(text, /outdoor values from −30 to 20 °C and tank targets from 30 to 55 °C/);
+});
+
 // Paths that can never be null/undefined once the element renders (regex on the dotted path -> reason).
 const ALLOW = [
     [/^[tepr]\.(x|y|w)$/, 'ng-repeat items built with numeric coordinates by the producer (ticks, events, motion points)'],
@@ -241,6 +254,37 @@ const ALLOW = [
     [/^(hpPreviewLine|hpDhwPreviewLine)$/, 'function returns a string'],
     [/^s\.segs$|^p$/, 'polyline point strings joined by the producer (may be empty, never null)']
 ];
+
+test('DHW dashboard number inputs mirror the controller bounds', () => {
+    const curves = fs.readFileSync(path.join(ROOT, 'lib', 'heat-pump', 'curves.js'), 'utf8');
+    const limits = vm.runInNewContext(curves + '\nDHW_LIMITS');
+    const inputs = parseElements(readSource(FILES[0])).filter(({ tag, attrs }) =>
+        tag === 'input' && attrs.type === 'number' && attrs['ng-model']?.startsWith('hp.dhw.'));
+    assert.ok(inputs.length > 0);
+    for (const { attrs } of inputs) {
+        const key = attrs['ng-model'].slice('hp.dhw.'.length);
+        const point = /^curve\[\d+\]\[([01])\]$/.exec(key);
+        const bounds = point ? (point[1] === '0' ? [-30, 20] : [30, 55]) : limits[key];
+        assert.deepStrictEqual([attrs.min, attrs.max], bounds ? Array.from(bounds, String) : [undefined, undefined], key);
+    }
+});
+
+test('DP 121 hand-edit warning follows the confirmed band flag', () => {
+    const html = readSource(FILES[0]);
+    const hint = /<span\b([^>]+)>DP 121 is set by the band[^<]*hand edits are overwritten[^<]*<\/span>/.exec(html);
+    assert.ok(hint);
+    assert.match(hint[1], /\bng-if="msg\.payload\.heatCtl\.cfg\.band"/);
+});
+
+test('DHW usage summary explains that draws during tank heating can be missed', () => {
+    const html = readSource(FILES[0]);
+    assert.match(html, /usage\.drawsPerDay[\s\S]*?Counts are estimates from stable tank readings, not total use\. Draws can be missed while the tank is heating/);
+});
+
+test('warm-up controls explain why applying or removing the curve can be delayed', () => {
+    const html = readSource(FILES[0]);
+    assert.match(html, /Stop warm-up<\/button>\s*<\/span>\s*<span class="hpw-note">A DHW cycle or a pump-off hold can delay applying or removing the warm-up curve/);
+});
 
 function parseElements(html) {
     const out = [];
