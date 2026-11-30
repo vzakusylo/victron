@@ -32,6 +32,18 @@ from your tailnet. The installer enables the service only on a fresh install; on
 an existing install, use `systemctl --user enable --now victron-loop-web.service`
 if you want it to start at login. See [the control page guide](../../docs/dev-loop.md#control-page-auto2).
 
+## Ask the loop (UTCP)
+
+Fetch the dashboard's read-only UTCP manual with `curl http://127.0.0.1:8790/utcp`.
+Register that URL as a GET HTTP manual named `victron_loop` in your UTCP client.
+It exposes `loop_status`, `loop_progress`, `loop_errors`, and `loop_logs`.
+
+If dashboard authentication is configured, set the client's `VICTRON_LOOP_WEB_TOKEN`
+variable to the dashboard access token (not the GitHub token). Configure the manual
+fetch with HTTP API-key auth in the `Authorization` header, using
+`Bearer ${VICTRON_LOOP_WEB_TOKEN}` as the value. The manual uses the same variable
+for tool calls and does not contain its value.
+
 ## CLI
 
 ```bash
