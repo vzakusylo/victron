@@ -87,8 +87,12 @@ console.log('{"ok":true}');
     if (withoutFlock) script = script.replace('command -v flock', 'false');
     if (packingStub) script = script.replace('START=$(uptime_seconds)', start => packingStub + '\n' + start)
         .replace('SZ=$(wc -c < "$T")', 'SZ=$(archive_size)');
-    // another send holds the archive lock for a few seconds
-    if (lockHeld) script = '( flock -x ./data/home/nodered/grid-control-logs sleep 4 ) & sleep 1\n' + script;
+    if (lockHeld) script = [
+        'command -v flock >/dev/null 2>&1 || exit 77',
+        'exec 8<"./data/home/nodered/grid-control-logs" || exit 1',
+        'flock -x 8 || exit 1',
+        script
+    ].join('\n');
     const windows = process.platform === 'win32';
     if (windows) script = script.replace('bounded node ', 'bounded node.exe ');
     const shell = spawnSync(windows ? 'wsl.exe' : 'sh', windows ? ['-e', 'sh', '-s'] : ['-s'], {
@@ -98,6 +102,10 @@ console.log('{"ok":true}');
         encoding: 'utf8', timeout: 60000
     });
     assert.ifError(shell.error);
+    if (lockHeld && shell.status === 77) {
+        t.skip('flock is unavailable in the test shell');
+        return null;
+    }
     assert.equal(shell.status, expectedStatus, shell.stderr + shell.stdout);
     const sentFile = path.join(home, 'sent.json');
     const sent = fs.existsSync(sentFile) ? JSON.parse(fs.readFileSync(sentFile, 'utf8')) : null;
@@ -108,10 +116,11 @@ console.log('{"ok":true}');
 }
 
 test('26: a second send while the archive lock is held fails with a clear reason and sweeps nothing', t => {
-    const { sent, stdout } = runArchive(t, { [LOGS + 'energy-2026-07.csv']: 'synthetic' },
+    const result = runArchive(t, { [LOGS + 'energy-2026-07.csv']: 'synthetic' },
         action('mail', 7), NOW, { lockHeld: true });
-    assert.equal(sent, null);
-    assert.match(stdout, /@@ERROR Another data archive mail is running/);
+    if (!result) return;
+    assert.equal(result.sent, null);
+    assert.match(result.stdout, /@@ERROR Another data archive mail is running/);
 });
 
 test('26: dated mail still sends without flock and does not sweep shared mail files', t => {
