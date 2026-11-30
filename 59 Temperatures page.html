@@ -29,9 +29,9 @@
     </g>
   </svg>
   <h4>Motion in front of the toilet</h4>
-  <p class="note" ng-if="!s.motion.available">No sensor event archive for this day.</p>
-  <p class="note" ng-if="!s.motion.targetKnown">Waiting for the local toilet sensor to identify itself.</p>
-  <p class="note">{{s.motion.count}} motion reports. Green: actual PIR; grey: actual clear. No report does not mean no motion.</p>
+  <p class="note" ng-if="s.day && !s.motion.available">No sensor event archive for this day.</p>
+  <p class="note" ng-if="s.day && s.motion.available && !s.motion.targetKnown">Waiting for the local toilet sensor to identify itself.</p>
+  <p class="note" ng-if="s.day && s.motion.available && s.motion.targetKnown">{{s.motion.count}} motion reports. Green: actual PIR; grey: actual clear. No report does not mean no motion.</p>
   <svg viewBox="0 0 760 85" role="img" aria-label="Toilet motion history">
     <g ng-repeat="t in s.hours"><line ng-attr-x1="{{t.x}}" ng-attr-x2="{{t.x}}" y1="10" y2="60" stroke="#8883"></line><text ng-attr-x="{{t.x}}" y="78" text-anchor="middle">{{t.label}}</text></g>
     <text x="2" y="24">PIR</text><text x="2" y="59">clear</text>
