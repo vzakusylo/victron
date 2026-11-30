@@ -98,12 +98,6 @@ jobs:
             echo "::error::Venus source revision does not match the pinned commit."
             exit 1
           fi
-      - name: Restore Venus build layers
-        if: steps.changes.outputs.relevant == 'true' && steps.venus-cache.outputs.cache-hit != 'true'
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ${{ runner.temp }}/venus-layers
-          key: test-gx-venus-layers-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.VENUS_DOCKER_REV }}
           git -C "$RUNNER_TEMP/venus-docker" -c core.autocrlf=false \
             submodule update --init --recursive --depth 1
           python3 <<'PY'
@@ -141,6 +135,12 @@ jobs:
               raise SystemExit('Pinned Venus Dockerfile Ubuntu stages or apt patterns not found')
           dockerfile.write_text(source)
           PY
+      - name: Restore Venus build layers
+        if: steps.changes.outputs.relevant == 'true' && steps.venus-cache.outputs.cache-hit != 'true'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/venus-layers
+          key: test-gx-venus-layers-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.VENUS_DOCKER_REV }}
       - name: Build Venus simulator image
         if: steps.changes.outputs.relevant == 'true' && steps.venus-cache.outputs.cache-hit != 'true'
         run: |
