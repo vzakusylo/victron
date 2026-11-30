@@ -531,8 +531,9 @@
     function dhwEnds() {
         var c = scope.hp.dhw && scope.hp.dhw.curve;
         if (!c || c.length !== 2) return null;
+        if (c.some(function (p) { return !p || p[0] == null || p[1] == null || p[0] === '' || p[1] === ''; })) return null;
         var a = [Number(c[0][0]), Number(c[0][1])], b = [Number(c[1][0]), Number(c[1][1])];
-        if (![a[0], a[1], b[0], b[1]].every(isFinite) || b[0] <= a[0]) return null;
+        if (![a, b].every(function (p) { return p[0] >= -30 && p[0] <= 20 && p[1] >= 30 && p[1] <= 55; }) || b[0] <= a[0]) return null;
         return [a, b];
     }
     scope.hpDhwAt = function (x, exact) {
@@ -543,7 +544,7 @@
     };
     scope.hpDhwFormula = function () {
         var e = dhwEnds();
-        if (!e) return 'the warm end must be warmer than the cold end';
+        if (!e) return 'enter outdoor values from −30 to 20 °C and tank targets from 30 to 55 °C; the warm end must be warmer than the cold end';
         var k = Math.round((e[1][1] - e[0][1]) / (e[1][0] - e[0][0]) * 100) / 100;
         return 'tank = ' + e[0][1] + ' + ' + k + ' × (outdoor ' + (e[0][0] < 0 ? '+ ' + (-e[0][0]) : '− ' + e[0][0]) + ')';
     };
@@ -567,7 +568,7 @@
         var c = scope.hp.dhw;
         if (!c) return;
         var ends = dhwEnds();
-        if (!ends) { alert('Boiler curve: the warm end must be warmer than the cold end.'); return; }
+        if (!ends) { alert('Boiler curve: ' + scope.hpDhwFormula() + '.'); return; }
         var cfg = { curve: ends, allowPowerful: !!c.allowPowerful, gapRamp: !!c.gapRamp, afterDefrost: !!c.afterDefrost, startAfterDefrost: !!c.startAfterDefrost };
                 ['hyst', 'gap', 'startGap', 'defrostLead', 'supplyReady', 'defrostEndPct', 'defrostNextMin', 'afterDefrostWinMin', 'showerLeadMin', 'supplyAdd', 'boilerP24', 'frostLimit', 'coldLimit', 'coldCap', 'coldIntervalH', 'minIntervalH', 'minGapH', 'maxMin', 'maxMinCold', 'maxSupply', 'protHz', 'protAmpPct', 'protDischarge'].forEach(function (k) { cfg[k] = Number(c[k]); });
         if (!confirm('Save the DHW controller settings?\nValues out of range are ignored.')) return;

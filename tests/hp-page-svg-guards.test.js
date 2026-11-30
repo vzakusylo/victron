@@ -227,6 +227,19 @@ test('boiler curve edits preview against the static frame after a live update', 
     assert.strictEqual(scope.hpDhwPreviewLine(), '10.0,40.0 100.0,43.0');
 });
 
+test('boiler curve save explains invalid endpoint bounds without sending settings', () => {
+    const html = readSource(FILES[0]);
+    const alerts = [];
+    const scope = { $watch() {}, $on() {}, send() { assert.fail('invalid curve was sent'); } };
+    vm.runInNewContext(html.match(/<script>([\s\S]+?)<\/script>/)[1], { scope, document: new EventTarget(), alert: text => alerts.push(text) });
+    for (const curve of [[[null, 50], [10, 40]], [[-31, 50], [10, 40]], [[0, 50], [10, 56]]]) {
+        scope.hp.dhw = { curve };
+        scope.hpDhwSave();
+    }
+    assert.equal(alerts.length, 3);
+    for (const text of alerts) assert.match(text, /outdoor values from −30 to 20 °C and tank targets from 30 to 55 °C/);
+});
+
 // Paths that can never be null/undefined once the element renders (regex on the dotted path -> reason).
 const ALLOW = [
     [/^[tepr]\.(x|y|w)$/, 'ng-repeat items built with numeric coordinates by the producer (ticks, events, motion points)'],
