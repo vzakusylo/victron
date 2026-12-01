@@ -532,7 +532,7 @@
     {
       "i": 89,
       "date": "2026-12-01",
-      "pr": null,
+      "pr": 219,
       "what": "Extract dashboard parsers and tariff view"
     }
   ]
