@@ -526,7 +526,7 @@
     {
       "i": 88,
       "date": "2026-12-01",
-      "pr": null,
+      "pr": 218,
       "what": "Extract Devices read parser and heat pump history statistics"
     }
   ]
