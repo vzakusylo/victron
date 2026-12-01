@@ -23,12 +23,18 @@ $limit = [TimeSpan]::FromHours($MaxHours)
 $pane = $null
 
 while ($clock.Elapsed -lt $limit) {
-    $json = gh pr list --head $Branch --state all --json number,state
+    $json = gh pr list --head $Branch --state all --json number,state,autoMergeRequest,statusCheckRollup
     if ($LASTEXITCODE -ne 0) { throw "gh pr list failed for $Branch (exit $LASTEXITCODE)." }
     $prs = @($json | ConvertFrom-Json | Where-Object { $_.number -and $_.state })
     $merged = $prs | Where-Object state -eq 'MERGED' | Select-Object -First 1
     if ($merged) {
         "RESULT merged: PR $($merged.number) MERGED"
+        return
+    }
+    $open = $prs | Where-Object state -eq 'OPEN' | Select-Object -First 1
+    $closed = $prs | Where-Object state -eq 'CLOSED' | Select-Object -First 1
+    if (-not $open -and $closed) {
+        "RESULT closed: PR #$($closed.number)"
         return
     }
 
@@ -47,8 +53,11 @@ while ($clock.Elapsed -lt $limit) {
     $prSummary = ($prs | ForEach-Object { "#$($_.number) $($_.state)" }) -join ', '
     "$(Get-Date -Format 'HH:mm') PR=[$prSummary] worker=$($worker.agent_status)"
 
-    if ($worker.agent_status -in 'idle', 'done', 'blocked') {
-        $open = $prs | Where-Object state -eq 'OPEN' | Select-Object -First 1
+    $failedChecks = $open.statusCheckRollup | Where-Object {
+        $_.conclusion -in 'FAILURE', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'STALE' -or
+        $_.state -in 'FAILURE', 'ERROR'
+    }
+    if ($worker.agent_status -in 'idle', 'done', 'blocked' -and (-not $open.autoMergeRequest -or $failedChecks)) {
         $text = if ($open) {
             "Progress check: PR #$($open.number) is open. Fix every failing check and review comment, resolve all threads, then enable auto-merge (gh pr merge $($open.number) --auto --merge). Keep watching until merged. If blocked, say exactly why."
         } else {
