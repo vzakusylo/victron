@@ -43,6 +43,16 @@ function heating({ heatMode = 'live', master = true, saved = {}, pump0 = {} } = 
     return { node, tick, ui, run, view, settings, writes, pump };
 }
 
+test('warm-up UI persists rounded input and rejects an out-of-range replacement', () => {
+    const c = heating();
+    const start = c.ui({ on: true, deltaC: '2.26', hours: '0.75' });
+    const warm = { at: NOW, until: NOW + 45 * MIN, deltaC: 2.5 };
+    assert.deepEqual(JSON.parse(start.result[2].payload).heatWarm, warm);
+    assert.equal(c.ui({ on: true, deltaC: 100 }).result, null);
+    assert.deepEqual(c.settings().heatWarm, warm);
+    assert.equal(JSON.parse(c.ui({ on: false }).result[2].payload).heatWarm, null);
+});
+
 test('warm-up raises the followed point and writes a raised curve at once', () => {
     const c = heating();
     c.run(NOW, NOW + 5 * MIN);
