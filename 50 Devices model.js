@@ -163,30 +163,7 @@ function readCmd() {
     ].join('\n'));
 }
 
-function parse(text) {
-    let dbusOut = null, mode = '';
-    const txt = { LAST: '', META: '', POLL: '', CLOUD: '', VISIBILITY: '', ROOM_EXCLUSIONS: '' };
-    for (const line of String(text || '').split(/\r?\n/)) {
-        if (line.startsWith('@@DBUSJSON ')) {
-            try { dbusOut = JSON.parse(line.slice(11)); } catch (e) { dbusOut = { error: 'bad D-Bus output' }; }
-            mode = '';
-            continue;
-        }
-        if (/^@@(LAST|META|POLL|CLOUD|VISIBILITY|ROOM_EXCLUSIONS)$/.test(line)) { mode = line.slice(2); continue; }
-        if (mode) txt[mode] += line;
-    }
-    const json = (s, invalid) => {
-        if (!s.trim()) return {};
-        try { return JSON.parse(s); } catch (e) {
-            if (invalid) node.warn(invalid);
-            return {};
-        }
-    };
-    const meta = json(txt.META, 'Devices: invalid Tuya device metadata; using independent sources') || {};
-    return { last: json(txt.LAST), meta, poll: json(txt.POLL), cloud: json(txt.CLOUD).devices || {},
-        visibility: json(txt.VISIBILITY)?.hidden, roomExclusions: json(txt.ROOM_EXCLUSIONS),
-        dbus: dbusOut || { error: 'no D-Bus output' } };
-}
+// #include lib/devices/read-parser.js
 
 function validHidden(list) {
     return Array.isArray(list) && list.every(entry => entry && typeof entry.id === 'string' && entry.id &&
@@ -470,7 +447,8 @@ if (msg.topic === 'ui' && ['hide', 'restore'].includes(msg.payload?.action)) {
     return [visibilityOnly(model), { topic: 'visibilitySaved', visibilityToken: token, payload: saveVisibility(next) }];
 }
 if (msg.topic === 'read') {
-    const p = parse(msg.payload);
+    const p = parseDeviceRead(msg.payload);
+    if (p.invalidMeta) node.warn('Devices: invalid Tuya device metadata; using independent sources');
     const reloadAfter = context.get('visibilityReloadAfter');
     if (!context.get('hiddenDevices') || (reloadAfter && msg.readAt >= reloadAfter)) {
         if (validHidden(p.visibility)) {

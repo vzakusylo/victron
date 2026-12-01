@@ -1,5 +1,5 @@
 {
-  "i": 87,
+  "i": 88,
   "changes": [
     {
       "i": 1,
@@ -522,6 +522,12 @@
       "date": "2026-12-01",
       "pr": 217,
       "what": "Characterize grid output planning and notices"
+    },
+    {
+      "i": 88,
+      "date": "2026-12-01",
+      "pr": 218,
+      "what": "Extract Devices read parser and heat pump history statistics"
     }
   ]
 }
