@@ -130,7 +130,6 @@ scenarios cover frequency/current separately; combined and actual field protecti
 | R5 | Split `40 Heat pump automations.js` (1.9k lines) and `01 Battery + Grid Controller.js` (1.2k): pure decisions into `lib/*.js` loaded by the node | Done: #93 | Build-time `#include`; 40 → 725 lines + 6 lib files, 01 → 900 + 2; flows.json byte-identical. |
 | AUTO1 | Autonomous dev loop on Omarchy (LangGraph + timer + CI/workflow + install path) | Done: #193 | `tools/dev-loop`, dry-run deploy workflow, blocker-only notifications, and test/CI coverage. |
 | AUTO1-PICKER | Use Claude Code Opus for the dev-loop picker | In progress: `auto1-claude-picker` / #203 | Tested with fake CLIs; workers remain Copilot (d#252 unchanged). |
-| HERDR-WATCH | Poll Herdr workers every five minutes and report merges to Claude | In progress: `herdr-watch-loop` | Watch script, operating rule, and static unit test. |
 
 ### Node-RED refactoring, grid control first (plan: [docs/node-red-refactoring-plan.md](docs/node-red-refactoring-plan.md))
 
@@ -217,6 +216,8 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+- **HERDR-WATCH** — Add the five-minute Herdr watcher, document the owner rule, and cover the watcher contract (#221, d#262 unchanged, i#91).
 
 - **NR7 heat-pump scene-step slice** — Extract node 40's pure command and delay descriptors to `lib/heat-pump/scene-steps.js`; leave dispatch and timers in place (#214, d#256 · i#84).
 - **Test GX Venus build layer cache (8p / T1 step 3)** — Reuse pinned-revision layers when the full-image archive misses (#214, d#256 · i#84).
