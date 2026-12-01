@@ -108,6 +108,22 @@ test('38: heat pump history does not count meter power while the meter is stale'
     assert.equal(day.runH, 1, 'heat pump values still count');
 });
 
+test('38: day statistics cap gaps and weight power and compressor frequency by covered time', () => {
+    const node = loadNode('38 Build heat pump history.js');
+    const day = '2026-11-11';
+    const { stats, hourly } = node.run({ topic: 'day', day, payload: [
+        '#day ' + day, '#hp1 ' + day + ' 10 cols=t,st,102,115,112,114,pw',
+        '0,CCCC,30,0,0,300,0', '60,,32,40,2,,600', '360,,34,60,3,,1200'
+    ].join('\n') }, { now: NOW }).result.payload;
+    const { coverageH, supply, starts, avgHz, runPct, kwh, compKwh } = stats;
+    assert.deepEqual({ coverageH, supply, starts, avgHz, runPct, kwh, compKwh }, {
+        coverageH: 0.1, supply: { min: 30, avg: 32, max: 34 }, starts: 1,
+        avgHz: 44, runPct: 71, kwh: 0.03, compKwh: 0.03
+    });
+    assert.equal(hourly[10].supply, supply.avg);
+    assert.equal(hourly[9].kwh, null);
+});
+
 test('33: the UTCP control switch is off by default, set only by its own actions and cleared by disable', () => {
     const node = loadNode('33 MCP page.js');
     const on = node.run({ topic: 'mcp-command', payload: { action: 'utcpControlOn' } }).result[1];
