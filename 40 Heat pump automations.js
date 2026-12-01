@@ -4,6 +4,7 @@
 // d#257: extract the Automations dashboard rule builder.
 // d#258: extract the Smart Life scene rules and Automations dashboard model.
 // d#262: extract pure dashboard commands and owner curve decisions.
+// d#263: log the first forced-boiler safety stop reason and input snapshot.
 // ==========================
 // LOGIC SUMMARY / CHANGE NOTES
 // ==========================

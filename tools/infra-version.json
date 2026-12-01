@@ -1,5 +1,5 @@
 {
-  "i": 91,
+  "i": 92,
   "changes": [
     {
       "i": 1,
@@ -546,6 +546,12 @@
       "date": "2026-12-01",
       "pr": 221,
       "what": "Herdr watch loop rule and script"
+    },
+    {
+      "i": 92,
+      "date": "2026-12-01",
+      "pr": null,
+      "what": "Test first-trigger forced boiler safety diagnostics"
     }
   ]
 }
