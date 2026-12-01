@@ -59,6 +59,8 @@ function runArchive(t, entries, command, now = NOW, { withoutFlock = false, lock
         const orphan = path.join(home, 'grid-data-mail.orphan');
         fs.mkdirSync(orphan, { recursive: true });
         fs.writeFileSync(path.join(orphan, 'mail.json'), '{}');
+        fs.writeFileSync(path.join(orphan, 'mail-result.json'), '{}');
+        fs.writeFileSync(path.join(orphan, 'mail-stderr'), 'interrupted');
         fs.writeFileSync(path.join(home, 'grid-data-old.tar.gz'), 'stale');
     }
     fs.writeFileSync(path.join(home, 'fake-mail.js'), `
@@ -289,7 +291,11 @@ timeout() {
     assert.equal(node.run(tick, { now: '2026-07-13T06:15:00Z' }).result, null);
 });
 
-for (const [status, error] of [[1, 'sender diagnostic'], [124, 'Data archive interrupted (time budget exceeded)']]) {
+for (const [status, error] of [
+    [1, 'Archive delivery returned no receipt (node)'],
+    [124, 'Data archive interrupted (time budget exceeded): archive delivery (node)'],
+    [137, 'Data archive interrupted (SIGKILL): archive delivery (node)']
+]) {
 test(`26: a sender failure without a receipt reports the right error (status ${status})`, t => {
     const { sent, stdout } = runArchive(t, { [LOGS + 'energy-2026-07.csv']: 'core' }, action('mail', 7), NOW, {
         packingStub: `archive_size() { wc -c < "$T"; }
@@ -301,9 +307,71 @@ timeout() {
 }`
     });
     assert.equal(sent, null);
-    assert.ok(stdout.split(/\r?\n/).includes('@@ERROR ' + error));
+    assert.ok(stdout.split(/\r?\n/).includes(`@@ERROR ${error} (exit ${status}): sender diagnostic`));
 });
 }
+
+for (const [status, diagnostic] of [
+    [125, 'timeout: invalid option'],
+    [126, 'timeout: cannot run tar: Permission denied'],
+    [127, 'timeout: not found'],
+    [1, 'timeout: unrecognized option: k'],
+    [2, 'tar: write error: No space left on device']
+]) {
+    test(`26: weekly archive packing reports the tool error (status ${status})`, t => {
+        const { sent, stdout, message, node } = runArchive(t, { [LOGS + 'energy-2026-07.csv']: 'core' },
+            { topic: 'backup-mail-tick' }, '2026-07-13T05:00:00Z', {
+                packingStub: `timeout() { printf '%s\\n' 'first line' '${diagnostic}' >&2; return ${status}; }`
+            });
+        assert.equal(sent, null);
+        const completed = node.run({ ...message, topic: 'backup-exec', payload: stdout }, {
+            now: '2026-07-13T07:42:00Z'
+        }).result[0].payload;
+        assert.equal(completed.result.ok, false);
+        assert.equal(completed.mail.lastAtText, 'Mon 2026-07-13 09:42');
+        assert.equal(node.run({ topic: 'backup-mail-tick' }, { now: '2026-07-13T08:41:00Z' }).result, null);
+        assert.match(completed.result.message, /archive packing/i);
+        assert.ok(completed.result.message.endsWith(`(exit ${status}): ${diagnostic}`));
+        assert.doesNotMatch(stdout, /first line/);
+    });
+}
+
+test('26: dated archive accepts a readable pack with only a recorder-change warning', t => {
+    const { sent } = runArchive(t, { [LOGS + 'energy-2026-07.csv']: 'core' }, action('mail', 7), NOW, {
+        packingStub: `archive_size() { wc -c < "$T"; }
+timeout() {
+    if [ "$4" = tar ] && [ "$5" = -czf ]; then
+        shift 3
+        "$@" || return
+        echo 'tar: grid-control-logs/energy-2026-07.csv: file changed as we read it' >&2
+        return 1
+    fi
+    command timeout "$@"
+}`
+    });
+    assert.ok(sent);
+});
+
+test('26: weekly archive can use the BusyBox applet when timeout is missing from PATH', t => {
+    const { sent, stdout } = runArchive(t, { [LOGS + 'energy-2026-07.csv']: 'core' },
+        { topic: 'backup-mail-tick' }, '2026-07-13T05:00:00Z', {
+            packingStub: `archive_size() { wc -c < "$T"; }
+command() {
+    case "$*" in
+        "-v timeout") return 1;;
+        "-v busybox") return 0;;
+        *) env "$@";;
+    esac
+}
+busybox() {
+    [ "$1" = timeout ] || return 127
+    shift 4
+    "$@"
+}`
+        });
+    assert.ok(sent);
+    assert.match(stdout, /@@MAIL \{"ok":true\}/);
+});
 
 test('26: dated mail refuses oversized core, even with optional files', t => {
     const { sent, stdout } = runArchive(t, {

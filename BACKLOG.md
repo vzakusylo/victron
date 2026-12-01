@@ -174,7 +174,6 @@ after on the GX (NR1 table). Grid control (energy controller) is the top priorit
 | F2-LOAD-TELEMETRY | Record CPU / memory load over time, with enough detail to see which flow or node causes the load | open | For later investigation. Start from the NR1 sampler (`tools/gx/`, refactoring plan section 5); add per-flow / per-node attribution (e.g. message counts and function-node run time), store bounded history on the GX and add a view. Read-only, low overhead. |
 | F3-ROOM-TEMPS | Rooms temperature control page: all room temperatures in one place, plus room heating control | open | Include every room sensor. Add the **Voksen sover** (adult bedroom) heater: Tuya local (Wi-Fi) `192.0.2.17`, protocol v3.5, device "4-433", four switches (Switch, Switch 2, Switch 3, Switch 4). |
 | F3-VOKSEN-RULE | Voksen heater rule by temperature | open | Below -10 °C: Switch 3; -9 to 0 °C: Switch 2; above 0 °C: Switch 1 (one switch on at a time). To confirm before building: which temperature (outdoor or room), the gap between -10 and -9 °C, hysteresis, and what Switch 4 is for. |
-| F4-WEEKLY-ARCHIVE | Fix the weekly archive mail (every Monday 07:00, last 7 days) | open | Last run Mon 2026-11-30 09:42 failed: "Could not run a bounded data archive command". Next scheduled: Mon 2026-12-07 07:00. Find why the bounded archive command did not start (exec time limit, missing tool or path, lock from an earlier run) and add a test for that case. |
 | F5-SEND-MAIL-BUTTON | "Send to mail" does nothing when clicked | open | Reproduce on the dashboard: check that the click reaches Node-RED, which flow handles it and what it logs; fix it and add a test or Test GX check for the button path. |
 | F6-COMPACT-DATA | Compact format for all stored data | open | GX disk now: 399.5 MB used of 1.11 GB (37 %), 666.3 MB free, Node-RED runs as `nodered`. Inventory every stored file (history, logs, context, archives), measure each, and move to a compact format (e.g. fewer repeated keys, rounded numbers, compressed old days) with readers kept compatible. Measure before and after. |
 | F7-MONTH-OFFLOAD | Offload the oldest full month, delete it from the GX only after confirmation | open | Pack the oldest complete month of data, send it by mail and copy it to the shared folder on Omarchy, then mail a confirmation link or button. Delete that month from the GX only after the owner clicks confirm, and only if both copies succeeded. No delete without the confirmation; log every step. Depends on the mail fixes (F4, F5). |
@@ -225,6 +224,8 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+- **F4-WEEKLY-ARCHIVE** (#224, d#265): Report the failing stage, exit status, and stderr tail; fall back to BusyBox when `timeout` is absent from `PATH`. The old error identified only status 125, 126 or 127, so the exact GX cause remains unconfirmed. Mon 2026-11-30 09:42 was completion, not start; overdue ticks wait until idle and failed attempts retry after an hour.
 
 - **G3-TRACKING** — Log physical import divergence separately from G3 command read-back. The 2-minute average must remain outside max(350 W, 8%) for 5 minutes. Log-only with billed-hour projection; no notices or control changes (#223, d#264 · i#93).
 
