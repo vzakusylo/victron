@@ -212,8 +212,7 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
-#223 G3-TRACKING (`g3-tracking`, d#264, i#93): log physical import divergence separately from G3 command read-back.
-The 2-minute average must remain outside max(350 W, 8%) for 5 minutes. Log-only with billed-hour projection; no notices or control changes.
+- **G3-TRACKING** — Log physical import divergence separately from G3 command read-back. The 2-minute average must remain outside max(350 W, 8%) for 5 minutes. Log-only with billed-hour projection; no notices or control changes (#223, d#264 · i#93).
 
 - **HERDR-WATCH** — Add the five-minute Herdr watcher, document the owner rule, and cover the watcher contract (#221, d#262 unchanged, i#91).
 
