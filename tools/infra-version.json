@@ -1,5 +1,5 @@
 {
-  "i": 89,
+  "i": 90,
   "changes": [
     {
       "i": 1,
@@ -534,6 +534,12 @@
       "date": "2026-12-01",
       "pr": 219,
       "what": "Extract dashboard parsers and tariff view"
+    },
+    {
+      "i": 90,
+      "date": "2026-12-01",
+      "pr": null,
+      "what": "Extract heat pump dashboard and owner curve decisions"
     }
   ]
 }
