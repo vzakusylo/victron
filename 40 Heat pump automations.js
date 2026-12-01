@@ -2,6 +2,7 @@
 // #no-template-replay ["Automations page"]
 // d#247: persistent curve history, timed standby, opt-in Er03 retries and gentle heating limits.
 // d#257: extract the Automations dashboard rule builder.
+// d#258: extract the Smart Life scene rules and Automations dashboard model.
 // ==========================
 // LOGIC SUMMARY / CHANGE NOTES
 // ==========================
