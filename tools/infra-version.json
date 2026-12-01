@@ -1,5 +1,5 @@
 {
-  "i": 93,
+  "i": 94,
   "changes": [
     {
       "i": 1,
@@ -558,6 +558,12 @@
       "date": "2026-12-01",
       "pr": 223,
       "what": "Log sustained physical grid tracking divergence"
+    },
+    {
+      "i": 94,
+      "date": "2026-12-01",
+      "pr": 224,
+      "what": "Diagnose bounded weekly archive failures"
     }
   ]
 }
