@@ -11,6 +11,19 @@ function read(node, hidden, policy = '[]') {
 const ui = (node, action, id) => node.run({ topic: 'ui', payload: { action, id } }, { now }).result;
 const ack = (node, output, payload = 'saved') => node.run({ ...output, payload }, { now }).result[0].payload;
 
+test('Devices read preserves independent visibility and D-Bus diagnostics when metadata is malformed', () => {
+    const node = loadNode('50 Devices model.js');
+    const output = node.run({ topic: 'read', payload: [
+        '@@META', '{bad', '@@VISIBILITY', '{', '"hidden":[{"id":"hp","name":"Heat pump"}]}',
+        '@@ROOM_EXCLUSIONS', '["hp"]', '@@DBUSJSON {bad'
+    ].join('\r\n') }, { now });
+    const model = output.result[0].payload;
+    assert.deepEqual(output.warnings, ['Devices: invalid Tuya device metadata; using independent sources']);
+    assert.deepEqual(model.hiddenDevices, [{ id: 'hp', name: 'Heat pump' }]);
+    assert.equal(model.dbusError, 'bad D-Bus output');
+    assert.ok(model.temperatureSensors.every(sensor => !sensor.key.startsWith('hp:')));
+});
+
 test('hide writes only dashboard settings and survives a restart; restore works for missing devices', () => {
     const node = loadNode('50 Devices model.js');
     const before = read(node, []);
