@@ -115,9 +115,7 @@ selective replay on the synthetic Dashboard; controller node `01` was unchanged.
 Remaining gaps: software tests verify commanded limits, not the physical compressor stop/restart temperatures,
 post-defrost water/tank response, or pump firmware's rounding and response to relay/DP timing. Synthetic protection
 scenarios cover frequency/current separately; combined and actual field protection behavior are not proven.
-| B8 | Battery round-trip efficiency | 0.5–1 | |
 | B4 | Automation log page: main system events + audit of page usage | 1–1.5 | |
-| B5 | Docs: the victron-gx MCP connector (what, how to create, how it works, how to use) | 0.5 | |
 | B3 | Data Analytics: train on history to predict solar generation | 2+ | |
 | C1 | Move private hosts / IDs out of `flows.json` and `NN *.js` | 1 | Only if the repository becomes public; needs a `d#` deploy. |
 
@@ -143,7 +141,7 @@ after on the GX (NR1 table). Grid control (energy controller) is the top priorit
 | G2-SAFE | Safe mode on stale critical inputs (Phase A expected_fails: grid-stale-inputs.yml ×3, grid-edges.yml midnight case). **Blocked 22 Nov:** the Victron input nodes repeat cached values every 5 s with no source timestamp, so "frozen" cannot be told from "healthy and constant". Design first: a real freshness signal per input (D-Bus `ItemsChanged` / value-change time, a device heartbeat path such as CT `/Ac/Energy/Forward` or a counter that always moves, battery `/Dc/0/Current` noise), then per-input limits and reactions | G2 design | blocked: needs freshness design | expected_fails stay until fixed; do not time the 5 s re-emits |
 | G3-DAILY | Reset the feedback notice count at the Oslo day boundary | G3 | in progress (`g3-daily` / #195) | The dashboard currently shows a cumulative context count, not the daily count in the G3 plan. |
 | G3-TRACKING | Detect sustained physical import divergence separately from command read-back | G3 | open | The current read-back confirms the command paths, not sustained physical tracking; define the detection threshold before enabling alarms. |
-| NR7 | Optional: tabs per area; more big nodes into `lib/` (backup 775, heat pump state 586, device status 523 lines) | NR6 | open | |
+| NR7 | Optional: tabs per area; more big nodes into `lib/` (backup 775, heat pump state 586, device status 523 lines) | NR6 | open | The node 40 scene-step extraction is done in #214; remaining optional splits are separate. |
 
 ### Heat pump batch H0–H12 (one PR, branch `heat-pump-ux-batch`, not started; P1 / P2 shipped in d#204)
 
@@ -194,7 +192,7 @@ expected gain:
 2. Fake time: scenarios wait real minutes for the quiet period, `stepMin` and the 15-min defrost recovery. Use faketime
    (`tools/test-gx/test-faketime.ps1` exists) or a test-only time scale read from the fixture, so 15 min runs in ~1 min.
    Real code paths stay unchanged; the scale exists only in the synthetic fixture.
-3. Docker layer cache: buildx with `cache-from` / `cache-to: type=gha` for the Venus image (pinned `VENUS_DOCKER_REV`).
+3. Docker layer cache — done in #214: Buildx imports/exports local layers backed by GitHub Actions cache on full-image cache misses. The workflow logs build time; a comparable warm-cache run is still needed. Stack reuse stays separate.
 4. Reuse one stack per scenario file; reset state between scenarios instead of restarting containers.
 5. Lower `timeout-minutes` back to 60 once runs are under 30 min.
 
@@ -206,6 +204,10 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
+- **NR7 heat-pump scene-step slice** — Extract node 40's pure command and delay descriptors to `lib/heat-pump/scene-steps.js`; leave dispatch and timers in place (#214, d#256 · i#84).
+- **Test GX Venus build layer cache (8p / T1 step 3)** — Reuse pinned-revision layers when the full-image archive misses (#214, d#256 · i#84).
+- **Battery round-trip efficiency (B8)** — Devices reports DC efficiency from driver counter deltas, correcting input by the SoC change times usable capacity and waiting for at least one full equivalent charge (#214, d#256 · i#84).
+- **Document the `victron-gx` MCP connector (B5)** — Explain setup, discovery, and a read-only smoke check in `docs/agent-mcp.md` (#214, d#255 unchanged, i#84).
 - **Temperatures page (B6)** — Room-sensor history, day paging, and toilet motion already exist. Distinguish missing archives and unidentified sensors from a real zero-report day (#213, d#255, i#83).
 - **Keep backup mail results consistent on interruption** — #69 follow-ups (#212, d#254, i#82). Refresh the backup list on interruption and suppress automatic retries when the sender already confirmed success.
 - **Explain DHW draw estimates** — #61 follow-up (#212, d#254). Explain when the dashboard can miss draws without changing the estimator.
