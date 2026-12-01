@@ -183,33 +183,7 @@ const between = (v, a, b) => n(v) >= a && n(v) <= b;
 const hpTxt = (h) => 'set ' + h['125'] + ', supply ' + h['102'] + ', tank ' + h['108'] + ', outdoor ' + h['103'] + ', fan ' + h['116'] + ', ' + h['115'] + ' Hz';
 const rel = (d) => (d['1'] === true ? 'ON' : 'OFF');
 
-// ---- rules = Smart Life scenes (read 2026-11-08) ---------------------------
-// c = { hp, valve, bypass, flag } (dps objects + internal flag boolean)
-const RULES = [
-    // Defrost handling (DF scenes) — they own the internal flag
-    { id: 'df_exchange_off', cloud: 'DF exchange off', group: 'Defrost',
-        name: 'Defrost starts during heating → bypass ON, flag ON',
-        when: 'fan 0, compressor > 30 Hz, bypass OFF, supply < 27 °C, outdoor < 14 °C, no DHW cycle running',
-        roles: ['hp', 'bypass'], cooldownMs: 3 * MIN,
-        check: ({ hp, bypass: b, dhwIdle }) => dhwIdle && defrostReading(hp) === true && b['1'] === false && dhwMeasurement(hp['102']) < 27 && dhwMeasurement(hp['103']) < 14,
-        steps: [bypass(true), flagStep(true)] },
-    { id: 'df_exchange_on', cloud: 'DF exchange on 31', group: 'Defrost',
-        name: 'Defrost over → bypass OFF, flag OFF after 7 min',
-        when: 'bypass ON, fan > 300, supply > 27 °C, set point < 45 °C, curve P22 on, no DHW cycle running',
-        roles: ['hp', 'bypass'], cooldownMs: 10 * MIN,
-        check: ({ hp, bypass: b, dhwIdle }) => dhwIdle && b['1'] === true && dhwMeasurement(hp['116']) > 300 && dhwMeasurement(hp['102']) > 27 && dhwMeasurement(hp['125']) < 45 && String(hp['132']) === '1',
-        steps: [bypass(false), wait(7 * MIN), flagStep(false)] },
-
-    // Heat pump (HP scenes)
-    { id: 'hp_er03_restart', cloud: 'HP Er03 restart', group: 'Heat pump', def: 'off',
-        name: 'Er03 water flow failure on DHW → valve back, restart the pump',
-        when: 'fault Er03 (water flow), valve ON',
-        roles: ['hp', 'valve'], cooldownMs: 30 * MIN,
-        check: ({ hp, valve: v }) => (n(hp['15']) & 1) === 1 && v['1'] === true,
-        // cloud also disables the scene "zz boiler 50 on <47 >1" (already off, not included)
-        // d#142: no set point 31 any more; the DHW controller ends its cycle and writes the heating curve back
-        steps: [valve(false), wait(30 * S), valve(false), power(false), wait(MIN), power(true), bypass(false), p22(true)] },
-];
+// #include lib/heat-pump/scene-rules.js
 const OUT = { hp: 1, bypass: 3, valve: 4 };
 const OUT_LOG = 5;
 
@@ -316,21 +290,13 @@ function armAfterDefrost() {
     if (!d.state || d.state === 'HEATING') context.set('afterDefrostAt', Date.now());
 }
 // #include lib/heat-pump/rule-view.js
+// #include lib/heat-pump/dashboard-model.js
 function model() {
-    const dev = (role) => { const d = st[role] || {}; return { state: d.state || 'UNKNOWN', age: d.lastData ? Math.round((now - d.lastData) / 1000) : null }; };
     const f = context.get('flag') || flag;
     const sq = context.get('seqs') || {};
     const shadow = flow.get(HP_SHADOW_KEY) || {};
     return {
-        updated: new Date(now).toISOString(),
-        updatedMs: now,
-        master: !!settings.master,
-        pauseStandby: !!settings.pauseStandby,
-        devices: { hp: dev('hp'), valve: dev('valve'), bypass: dev('bypass') },
-        flag: { on: f.on, since: f.since, by: f.by, maxMin: FLAG_MAX_MS / MIN },
-        hold: HOLD,
-        counts: { off: RULES.filter((r) => modeOf(r.id) === 'off').length, dry: RULES.filter((r) => modeOf(r.id) === 'dry').length, live: RULES.filter((r) => modeOf(r.id) === 'live').length },
-        rules: buildRuleViews(RULES, runtime, sq, modeOf, RUNS, RUNS_FAILED),
+        ...buildDashboardModel(now, settings, st, f, RULES, runtime, sq, modeOf, RUNS, RUNS_FAILED),
         dhw: dhwModel(),
         queue: (context.get('queue') || []).length,
         shadowDisagreements: shadow.disagreements || 0,
