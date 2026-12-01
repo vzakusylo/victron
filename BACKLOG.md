@@ -31,7 +31,6 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 | PR | Branch | Task | State / next step |
 |---|---|---|---|
 | #191 | `hp-l1-curve-change-log` | HP-L1, HP-P1, HP-R1, HP-G1, T1 heating/boiler, B1 | Await review and required checks; keep auto-merge paused until feedback is addressed. |
-| #195 | `g3-daily` | G3-DAILY | Rebased on master; checks pending. |
 
 ## 2. Deploy
 
@@ -129,7 +128,6 @@ scenarios cover frequency/current separately; combined and actual field protecti
 | R4 | Project skills: `deploy-gx` (dry run, compare, apply), `test-gx-local`, `ship-pr` (sync, bump, test, PR, auto-merge) | Done: #92 | Phase 2. |
 | R5 | Split `40 Heat pump automations.js` (1.9k lines) and `01 Battery + Grid Controller.js` (1.2k): pure decisions into `lib/*.js` loaded by the node | Done: #93 | Build-time `#include`; 40 → 725 lines + 6 lib files, 01 → 900 + 2; flows.json byte-identical. |
 | AUTO1 | Autonomous dev loop on Omarchy (LangGraph + timer + CI/workflow + install path) | Done: #193 | `tools/dev-loop`, dry-run deploy workflow, blocker-only notifications, and test/CI coverage. |
-| AUTO1-PICKER | Use Claude Code Opus for the dev-loop picker | In progress: `auto1-claude-picker` / #203 | Tested with fake CLIs; workers remain Copilot (d#252 unchanged). |
 
 ### Node-RED refactoring, grid control first (plan: [docs/node-red-refactoring-plan.md](docs/node-red-refactoring-plan.md))
 
@@ -139,7 +137,6 @@ after on the GX (NR1 table). Grid control (energy controller) is the top priorit
 | ID | Task | Depends on | State | Notes |
 |---|---|---|---|---|
 | G2-SAFE | Safe mode on stale critical inputs (Phase A expected_fails: grid-stale-inputs.yml ×3, grid-edges.yml midnight case). **Blocked 22 Nov:** the Victron input nodes repeat cached values every 5 s with no source timestamp, so "frozen" cannot be told from "healthy and constant". Design first: a real freshness signal per input (D-Bus `ItemsChanged` / value-change time, a device heartbeat path such as CT `/Ac/Energy/Forward` or a counter that always moves, battery `/Dc/0/Current` noise), then per-input limits and reactions | G2 design | blocked: needs freshness design | expected_fails stay until fixed; do not time the 5 s re-emits |
-| G3-DAILY | Reset the feedback notice count at the Oslo day boundary | G3 | in progress (`g3-daily` / #195) | The dashboard currently shows a cumulative context count, not the daily count in the G3 plan. |
 | G3-TRACKING | Detect sustained physical import divergence separately from command read-back | G3 | open | The current read-back confirms the command paths, not sustained physical tracking; define the detection threshold before enabling alarms. |
 | NR7-DEVICES-READ-PARSER | Extract node 50 read-output parser | NR7 | Done (#218, d#260) | Warnings and publication stay in the node. |
 | NR7-DRIVER-CHECK-PARSER | Extract node 31 check-output parser | NR7 | Done (#219, d#261) | Commands and status stay in the node. |
@@ -165,10 +162,10 @@ after on the GX (NR1 table). Grid control (energy controller) is the top priorit
 
 | ID | Task | State / notes |
 |---|---|---|
-| H16 | Heat pump idle follow-ups (found by H0) | (1) Done in #165. (2) Done in #187. (3) Blocked: the seven-minute stop warning does not identify the failing input; see below. (4) Most idle time (484 of 685 min in Nov 14–21) followed the pump's 3-min restart protection after defrost and waiting for the restart level (set − DP 121). Lowering DP 121 or raising the point would shorten the wait; owner decision. |
+| H16 | Heat pump idle follow-ups (found by H0) | (1) Done in #165. (2) Done in #187. (3) Diagnostics added in #222 (d#263); waiting for the next incident. (4) Most idle time (484 of 685 min in Nov 14–21) followed the pump's 3-min restart protection after defrost and waiting for the restart level (set − DP 121). Lowering DP 121 or raising the point would shorten the wait; owner decision. |
 | AI1 | Monitoring and curve control split by job: no AI model on the GX (owner question, 2026-11-25) | Open. The Cerbo GX (2-core Cortex-A7, ~1 GB RAM shared with Venus OS and Node-RED) cannot run even a ~0.5B model without starving the controller. **Spot problems:** GX, no AI; fixed rules in Node-RED (D-R14 health checks, #190). **Send email:** GX, no AI; existing deploy mail and alerts. **Control the curve:** GX, no AI; owner curve plus the heating controller within fixed limits (HP-B1 caps the uplift); an AI never writes P23/P24. **Explain issues / suggest changes:** off the GX; a scheduled job (PC, Pi or cloud) reads the D-R14 health results and the Node-RED log, mails a plain-language summary daily and after each deploy, and proposes curve changes for the owner to approve. Next: brief for that off-GX job once #190 is merged. |
 
-**H16(3), forced boiler stop:** `lib/heat-pump/dhw-tick.js` (`showerMeasurementsOk` and `showerSafetyStopRequested`) latches on one tick with an unavailable/stale HP, valve or bypass, or an invalid tank, cycle DP or relay reading. It cancels old-run writes immediately and waits for devices to become available before restoring heating. `lib/heat-pump/kick.js` yields to pending or active DHW and writes only DP 2, which this guard does not validate. A reported fan speed of zero is valid and does not by itself cause this stop. To identify the seven-minute incident, obtain the timestamped device connection states and `lastData`, raw HP DPs 15, 101–104, 108, 112, 115–116, 132–134, and valve/bypass DP 1 at the first warning tick. If that snapshot was not retained, add first-trigger diagnostics before changing the safety policy. No stop behavior was changed.
+**H16(3), forced boiler stop:** `lib/heat-pump/dhw-tick.js` latches on one tick with an unavailable/stale HP, valve or bypass, or an invalid tank, cycle DP or relay reading. It cancels old-run writes immediately and waits for devices to become available before restoring heating. `lib/heat-pump/kick.js` yields to pending or active DHW and writes only DP 2, which this guard does not validate. A reported fan speed of zero is valid and does not by itself cause this stop. The first warning per latch now records the reason and a compact snapshot in the existing Automation log: event timestamp, each device's state and `lastData` age in milliseconds, raw HP DPs 15, 101–104, 108, 112, 115–116, 132–134, and valve/bypass DP 1. Missing DPs are omitted. No stop behavior changed.
 
 ## 4. Review follow-ups (deferred Low / Nit)
 
@@ -237,6 +234,8 @@ scenarios to the CI job.
 - **HERDR-PROMPT-STALL** — Retry submitting stalled Herdr prompts without retyping them, and notify on initial prompt failure for an idle worker with no commits. Landed via #209 (`e747093`, d#253, i#80).
 - **Bound dated archive mail repacks** — #69 follow-up (#209, d#253, i#79). Worst case: 2 initial packs + 3 × 5 repacks = 17 tar writes and validations. At an illustrative 40 s per pack, packing alone takes 680 s (not measured on GX). A 420 s packing deadline and 540 s total deadline, plus up to 5 s signal grace, leave room for cleanup before the 600 s exec timeout. Synthetic shell tests cover short estimates and interruption.
 - **AUTO1-PICKER-TIER** — List the Herdr worker tiers in the picker prompt and record a `standard` fallback for invalid choices (#208, d#252 unchanged, i#78).
+- **AUTO1-PICKER** — Use Claude Code Opus for the dev-loop picker; workers remain Copilot (#203, d#252 unchanged).
+- **G3-DAILY** — Reset the feedback notice count at the Oslo day boundary (#195).
 
 - **SA1 meter offline health warning** — Treat `Device not connected` as WARN only for the SA1 meter (#207, d#252 unchanged, i#77).
 

@@ -210,6 +210,70 @@ test('an invalid relay reading stops an active forced cycle and preserves an unk
     }
 });
 
+function stopWarnings(node) {
+    return node.context.get('log').filter(e => e.text.startsWith('forced cycle safety stop pending: '));
+}
+
+test('forced-cycle guard preserves stop decisions and reports the first failing check', () => {
+    const cases = [
+        ...['hp', 'valve', 'bypass'].flatMap(role => [
+            [role + '-unavailable', devices => delete devices[role]],
+            [role + '-stale', devices => { devices[role].lastData = NOW - 10 * MIN; }]
+        ]),
+        ['tank-invalid', ({ hp }) => { hp.dps[108] = null; }],
+        ...[15, 101, 102, 103, 104, 112, 115, 116, 132, 133, 134].map(dp =>
+            ['cycle-dp-invalid', ({ hp }) => { hp.dps[dp] = null; }]),
+        ...['valve', 'bypass'].map(role => ['relay-invalid', devices => { devices[role].dps[1] = 'false'; }]),
+        [null, ({ hp }) => { hp.dps[116] = 0; hp.dps[115] = 20; }]
+    ];
+    for (const [reason, change] of cases) {
+        const { node, tick } = controller();
+        tick();
+        assert.ok(node.context.get('dhw').showerStart);
+        change(node.flow.get('heatPump'));
+        node.run({ topic: 'tick' }, { now: NOW + 1000 });
+        const warnings = stopWarnings(node);
+        assert.equal(warnings.length, reason ? 1 : 0, reason);
+        if (reason) assert.equal(warnings[0].text.split(' ')[5], reason);
+        else assert.ok(node.context.get('dhw').showerStart);
+    }
+});
+
+test('first safety snapshot is persisted once per latch and captured again after reset', () => {
+    const { node, tick } = controller();
+    tick();
+    const devices = node.flow.get('heatPump');
+    devices.valve.lastData = NOW - 10 * MIN;
+    devices.hp.dps[102] = '35';
+    const at = NOW + 1000;
+    const first = node.run({ topic: 'tick' }, { now: at });
+    const [warning] = stopWarnings(node);
+    assert.equal(warning.t, at);
+    assert.deepEqual(JSON.parse(warning.text.split(' valve-stale ')[1]), {
+        hp: { state: 'CONNECTED', ageMs: 1000, dp: {
+            15: 0, 101: 32, 102: '35', 103: 1, 104: 60, 108: 49, 112: 3, 115: 60, 116: 550, 132: '1', 133: 38, 134: 4
+        } },
+        valve: { state: 'CONNECTED', ageMs: 10 * MIN + 1000, dp: { 1: false } },
+        bypass: { state: 'CONNECTED', ageMs: 1000, dp: { 1: false } }
+    });
+    const persisted = first.sent.map(arr => arr?.[5]).find(msg => msg?.event === warning);
+    assert.deepEqual(JSON.parse(persisted.payload), warning);
+    devices.hp.state = 'DISCONNECTED';
+    node.run({ topic: 'tick' }, { now: at + 1000 });
+    assert.deepEqual(stopWarnings(node), [warning]);
+
+    tick(at + 2000);
+    const d = node.context.get('dhw');
+    assert.equal(d.showerSafetyStopRequested, false);
+    Object.assign(d, { showerStart: at + 2000, run: 'next-shower', state: 'RAMP' });
+    node.flow.get('heatPump').hp.state = 'DISCONNECTED';
+    node.run({ topic: 'tick' }, { now: at + 3000 });
+    const warnings = stopWarnings(node);
+    assert.equal(warnings.length, 2);
+    assert.equal(warnings[0].run, 'next-shower');
+    assert.match(warnings[0].text, /pending: hp-unavailable /);
+});
+
 test('a disconnected or stale forced cycle cancels queued writes and latches restoration until recovery', () => {
     for (const role of ['hp', 'valve', 'bypass']) {
         const { node, tick } = controller();
