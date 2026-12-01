@@ -153,6 +153,8 @@ after on the GX (NR1 table). Grid control (energy controller) is the top priorit
 | NR7-HP-RULE-VIEW | Extract node 40 dashboard rule builder | NR7 | Done (#215, d#257) | Rule order, modes and status fields are unchanged. |
 | NR7-HP-SCENE-RULES | Extract node 40 scene definitions | NR7 | Done (#216, d#258) | Scene evaluation, dispatch and timers stay in place. |
 | NR7-HP-DASHBOARD | Extract node 40 dashboard payload builder | NR7 | Done (#216, d#258) | Context and flow reads stay in the node. |
+| NR7-HP-UI | Extract node 40 dashboard command decisions | NR7 | Done (#220, d#262) | Persistence and publication stay in the node. |
+| NR7-HP-OWNER-CURVE | Extract node 40 owner curve decisions | NR7 | Done (#220, d#262) | The queue, dispatch and tick stay in the node. |
 
 ### Heat pump batch H0–H12 (one PR, branch `heat-pump-ux-batch`, not started; P1 / P2 shipped in d#204)
 

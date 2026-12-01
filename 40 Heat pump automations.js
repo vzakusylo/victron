@@ -3,6 +3,7 @@
 // d#247: persistent curve history, timed standby, opt-in Er03 retries and gentle heating limits.
 // d#257: extract the Automations dashboard rule builder.
 // d#258: extract the Smart Life scene rules and Automations dashboard model.
+// d#262: extract pure dashboard commands and owner curve decisions.
 // ==========================
 // LOGIC SUMMARY / CHANGE NOTES
 // ==========================
@@ -515,6 +516,9 @@ const FAULT_TEXT = { Er03: 'water flow failure' };
 
 // #include lib/heat-pump/idle.js
 
+// #include lib/heat-pump/ui-settings.js
+// #include lib/heat-pump/owner-curve.js
+
 function ownerCurveBlock(devices, at) {
     if (pauseRequested() || settings.pauseStandby) return 'resume the heat pump before editing the curve';
     const d = context.get('dhw') || {};
@@ -538,7 +542,7 @@ function finishOwnerCurve(request, reason) {
 function takeOwnerCurveGroup(q, at) {
     const request = context.get('ownerCurveRequest'), group = q[0];
     if (!request || group.run !== request.run) { q.shift(); return null; }
-    if (at - (context.get('lastHpWrite') || 0) < OWNER_CURVE_GAP_MS) return null;
+    if (!ownerCurveWriteReady(at, context.get('lastHpWrite'))) return null;
     const item = tagWriteGroup([group], 'owner', at, request.at + OWNER_CURVE_TIMEOUT_MS)[0];
     if (item.writeRejection) return null;
     q.shift();
@@ -557,10 +561,7 @@ function ownerCurveTick() {
         finishOwnerCurve(request, 'a higher-priority curve write took over');
         return;
     }
-    const H = st.hp.dps;
-    const seen = st.hp.dpObservedAt || {};
-    if (!request.sentAt || !(seen[133] > request.sentAt && seen[134] > request.sentAt) ||
-        dhwMeasurement(H['133']) !== request.p23 || dhwMeasurement(H['134']) !== request.p24) {
+    if (!ownerCurveConfirmed(request, st.hp)) {
         pump(true);
         return;
     }
@@ -634,15 +635,13 @@ if (msg.topic === 'ui') {
     const p = msg.payload || {};
     if (p.action === 'ownerCurve') {
         const requestId = typeof p.requestId === 'string' ? p.requestId.slice(0, 80) : null;
-        const reason = !validOwnerCurve(p.p23, p.p24) ? 'use whole numbers: P23 0–40, P24 1–30'
-            : context.get('ownerCurveRequest') ? 'a curve apply is already in progress'
-            : context.get('settingsLoaded') === false ? 'settings have not loaded yet' : ownerCurveBlock(st, now);
+        const reason = ownerCurveRequestBlock(p, context.get('ownerCurveRequest'), context.get('settingsLoaded'))
+            || ownerCurveBlock(st, now);
         if (reason) finishOwnerCurve({ requestId }, reason);
         else {
-            const run = now + ':owner_curve';
-            context.set('ownerCurveRequest', { requestId, run, p23: p.p23, p24: p.p24, at: now });
-            queue.push({ role: 'hp', dps: 133, curveGroup: { 133: p.p23, 134: p.p24 }, rule: 'owner_curve',
-                cloud: 'Owner heating curve', run, text: 'owner curve SET P23 ' + p.p23 + ' / P24 ' + p.p24 });
+            const request = { requestId, run: now + ':owner_curve', p23: p.p23, p24: p.p24, at: now };
+            context.set('ownerCurveRequest', request);
+            queue.push(ownerCurveGroup(request));
         }
         publishView();
         return null;
@@ -653,21 +652,9 @@ if (msg.topic === 'ui') {
         return null;
     }
     if (p.action === 'heatWarm') {
-        if (typeof p.on !== 'boolean') { node.warn('Heat pump automations: bad warm-up value'); return null; }
-        let text;
-        if (p.on) {
-            const deltaC = p.deltaC === undefined ? WARM_DEFAULTS.deltaC : Number(p.deltaC);
-            const hours = p.hours === undefined ? WARM_DEFAULTS.hours : Number(p.hours);
-            if (!Number.isFinite(deltaC) || deltaC < WARM_LIMITS.deltaC[0] || deltaC > WARM_LIMITS.deltaC[1]
-                || !Number.isFinite(hours) || hours < WARM_LIMITS.hours[0] || hours > WARM_LIMITS.hours[1]) {
-                node.warn('Heat pump automations: warm-up out of range'); return null;
-            }
-            settings.heatWarm = { at: now, until: now + Math.round(hours * 3600 * 1000), deltaC: Math.round(deltaC * 2) / 2 };
-            text = 'warm-up requested: heating point +' + settings.heatWarm.deltaC + ' °C for ' + hours + ' h';
-        } else {
-            settings.heatWarm = null;
-            text = 'warm-up cancelled: following your heating curve again';
-        }
+        const { warning, value, text } = warmUpCommand(p, now);
+        if (warning) { node.warn(warning); return null; }
+        settings.heatWarm = value;
         persist();
         logEvent({ kind: 'setting', rule: HEAT_ID, cloud: HEAT_NAME, text });
         publishView();
@@ -755,8 +742,7 @@ if (msg.topic === 'ui') {
             const h = heatState(); h.gentleHotSince = null; context.set('heat', h);
         }
         persist();
-        const after = JSON.stringify(settings.heat);
-        logEvent({ kind: 'setting', rule: HEAT_ID, cloud: HEAT_NAME, text: before === after ? 'settings unchanged (values out of range are ignored)' : 'settings saved: ' + after });
+        logEvent({ kind: 'setting', rule: HEAT_ID, cloud: HEAT_NAME, text: settingsChangeText(before, settings.heat) });
         publishView();
         return [{ payload: model() }, null, saveMsg(), null, null, null];
     }
@@ -771,9 +757,8 @@ if (msg.topic === 'ui') {
     }
     if (p.action === 'hpPause' || p.action === 'hpResume') {
         const duration = p.minutes;
-        if (p.action === 'hpPause' && (!Number.isInteger(duration) || duration < 1 || duration > 1440)) {
-            node.warn('Heat pump pause: duration must be 1–1440 whole minutes'); return null;
-        }
+        const warning = pauseDurationWarning(p.action, duration);
+        if (warning) { node.warn(warning); return null; }
         if (context.get('settingsLoaded') === false || (p.action === 'hpPause' && !settings.master)) {
             node.warn('Heat pump pause: load settings and enable local control first'); return null;
         }
@@ -796,8 +781,7 @@ if (msg.topic === 'ui') {
         const before = JSON.stringify(dhwCfgNow());
         settings.dhw = dhwCfg(p.cfg, dhwCfgNow());
         persist();
-        const after = JSON.stringify(settings.dhw);
-        logEvent({ kind: 'setting', rule: DHW_ID, cloud: DHW_NAME, text: before === after ? 'settings unchanged (values out of range are ignored)' : 'settings saved: ' + after });
+        logEvent({ kind: 'setting', rule: DHW_ID, cloud: DHW_NAME, text: settingsChangeText(before, settings.dhw) });
         publishView();
         return [{ payload: model() }, null, saveMsg(), null, null, null];
     }
