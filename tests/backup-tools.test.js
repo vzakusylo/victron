@@ -336,6 +336,22 @@ for (const [status, diagnostic] of [
     });
 }
 
+test('26: dated archive accepts a readable pack with only a recorder-change warning', t => {
+    const { sent } = runArchive(t, { [LOGS + 'energy-2026-07.csv']: 'core' }, action('mail', 7), NOW, {
+        packingStub: `archive_size() { wc -c < "$T"; }
+timeout() {
+    if [ "$4" = tar ] && [ "$5" = -czf ]; then
+        shift 3
+        "$@" || return
+        echo 'tar: grid-control-logs/energy-2026-07.csv: file changed as we read it' >&2
+        return 1
+    fi
+    command timeout "$@"
+}`
+    });
+    assert.ok(sent);
+});
+
 test('26: weekly archive can use the BusyBox applet when timeout is missing from PATH', t => {
     const { sent, stdout } = runArchive(t, { [LOGS + 'energy-2026-07.csv']: 'core' },
         { topic: 'backup-mail-tick' }, '2026-07-13T05:00:00Z', {

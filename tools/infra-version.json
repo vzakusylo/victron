@@ -562,7 +562,7 @@
     {
       "i": 94,
       "date": "2026-12-01",
-      "pr": null,
+      "pr": 224,
       "what": "Diagnose bounded weekly archive failures"
     }
   ]
