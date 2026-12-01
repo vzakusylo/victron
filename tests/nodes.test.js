@@ -141,6 +141,40 @@ test('33: disabling MCP leaves an empty token file, so a restart does not enable
     assert.equal(node.run({ topic: 'mcp-exec', mcpStep: 'load', payload: '@@TOKEN 0a1b2c\n' }).result[0].payload.enabled, true);
 });
 
+test('50: battery DC efficiency corrects for SoC and waits for one full cycle', () => {
+    const node = loadNode('50 Devices model.js');
+    const read = (charged, discharged, soc, present = true) => {
+        const services = present ? [{ kind: 'battery', name: 'battery.test', v: {
+            '/Connected': 1, '/History/ChargedEnergy': charged, '/History/DischargedEnergy': discharged, '/Soc': soc
+        } }] : [];
+        const result = node.run({ topic: 'read', payload: '@@DBUSJSON ' + JSON.stringify({ services }) },
+            { env: { BATTERY_USABLE_CAPACITY_KWH: '10' } }).result;
+        return result[0].payload.devices.find(d => d.kind === 'battery')?.values.find(v => v.k.startsWith('DC round-trip')).v;
+    };
+    assert.equal(read(100, 80, 40), 'Not enough cycling');
+    assert.equal(read(109, 87, 40), 'Not enough cycling');
+    assert.equal(read(null, 87, 40), 'DC energy counters or SoC unavailable');
+    assert.equal(read(109, 87, 40, false), undefined);
+    assert.equal(read(110, 88, 40), '80.0 %');
+    assert.equal(read(110, 88, 50), '88.9 %');
+    assert.equal(read(110, 88, 30), '72.7 %');
+    assert.equal(read(0, 0, 30), 'Not enough cycling');
+});
+
+test('32: authenticated connector can initialize and discover the overview tool', () => {
+    const node = loadNode('32 MCP server.js');
+    node.flow.set('mcpToken', 'secret');
+    const call = (method, params) => node.run({
+        req: { method: 'POST', headers: { authorization: 'Bearer secret' } },
+        payload: { jsonrpc: '2.0', id: 1, method, params }
+    }).result[0];
+    const init = call('initialize', { protocolVersion: '2025-06-18' });
+    assert.equal(init.statusCode, 200);
+    assert.equal(init.payload.result.protocolVersion, '2025-06-18');
+    assert.equal(init.payload.result.capabilities.tools.listChanged, false);
+    assert.ok(call('tools/list', {}).payload.result.tools.some(tool => tool.name === 'get_system_overview'));
+});
+
 test('32: MCP server needs the token and serves get_heat_pump', () => {
     const node = loadNode('32 MCP server.js');
     const call = (headers, body) => node.run({ req: { method: 'POST', headers }, payload: body }).result[0];

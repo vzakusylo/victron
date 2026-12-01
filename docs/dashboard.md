@@ -357,6 +357,8 @@ Behavior:
 - a value outside its range in the file is clamped by the controller (tiers, season mode and dates fall back to the default)
 - the status line shows `Ready — N override(s) active`
 
+Battery devices on the Devices page can show battery-side DC round-trip efficiency. Set the Node-RED environment variable `BATTERY_USABLE_CAPACITY_KWH` to the usable battery capacity in kWh. The calculation uses the driver's `/History/ChargedEnergy` and `/History/DischargedEnergy` counters and SoC, starting at the first valid reading after monitoring starts or a counter resets. It subtracts the change in stored energy from charged energy and shows “Not enough cycling” until charged energy reaches the usable capacity. No AC efficiency is included.
+
 ---
 
 ← [Grid tariffs in Norway](tariffs-norway.md) | [Device, battery driver & BMS watchdog](device-driver.md) →

@@ -1,5 +1,5 @@
 {
-  "i": 83,
+  "i": 84,
   "changes": [
     {
       "i": 1,
@@ -498,6 +498,12 @@
       "date": "2026-11-30",
       "pr": 213,
       "what": "Clarify Temperatures motion history availability"
+    },
+    {
+      "i": 84,
+      "date": "2026-11-30",
+      "pr": 214,
+      "what": "Test MCP connector discovery and cache Test GX Venus build layers"
     }
   ]
 }
