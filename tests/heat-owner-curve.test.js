@@ -72,6 +72,8 @@ test('Apply queues one low-priority batch; both fresh readbacks save the owner c
     const over = { 133: 40, 134: 9 };
     f.tick(sentAt + 1000, { over, seen: { 133: sentAt, 134: sentAt + 1 } });
     assert.deepEqual(f.settings(), OLD, 'matching cached values are insufficient');
+    f.tick(sentAt + 1500, { over: { ...over, 134: 8 }, seen: { 133: sentAt + 1, 134: sentAt + 1 } });
+    assert.deepEqual(f.settings(), OLD, 'fresh but mismatched readback is insufficient');
     const confirmedAt = sentAt + 2000;
     const confirmed = f.tick(confirmedAt, { over, seen: { 133: sentAt + 1, 134: sentAt + 1 } });
     assert.deepEqual(f.settings(), { p23: 40, p24: 9, at: confirmedAt });
