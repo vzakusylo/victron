@@ -179,6 +179,7 @@ after on the GX (NR1 table). Grid control (energy controller) is the top priorit
 | F5-SEND-MAIL-BUTTON | "Send to mail" does nothing when clicked | open | Reproduce on the dashboard: check that the click reaches Node-RED, which flow handles it and what it logs; fix it and add a test or Test GX check for the button path. |
 | F6-COMPACT-DATA | Compact format for all stored data | open | GX disk now: 399.5 MB used of 1.11 GB (37 %), 666.3 MB free, Node-RED runs as `nodered`. Inventory every stored file (history, logs, context, archives), measure each, and move to a compact format (e.g. fewer repeated keys, rounded numbers, compressed old days) with readers kept compatible. Measure before and after. |
 | F7-MONTH-OFFLOAD | Offload the oldest full month, delete it from the GX only after confirmation | open | Pack the oldest complete month of data, send it by mail and copy it to the shared folder on Omarchy, then mail a confirmation link or button. Delete that month from the GX only after the owner clicks confirm, and only if both copies succeeded. No delete without the confirmation; log every step. Depends on the mail fixes (F4, F5). |
+| F8-INFRA-BADGE | Show the infrastructure version in the dashboard's top-right version badge | open | Today the badge reads `d#263 · ade4325`; add `i#<n>` (e.g. `d#263 · i#92 · ade4325`) on every page. Stamp it at deploy time from `tools/infra-version.json` like `d#`; update the P1 version-badge test cases. |
 
 ## 4. Review follow-ups (deferred Low / Nit)
 
