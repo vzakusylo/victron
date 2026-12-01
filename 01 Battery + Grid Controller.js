@@ -16,6 +16,7 @@
 //   d#231: translate the adopted GX input names (and the unnamed voltage node's default topic) to these topics.
 //   d#232: move the decision stage and bookkeeping tick assembly into lib/grid includes.
 //   d#242: time the grid feedback notice cooldown with the monotonic clock.
+//   d#257: extract the output slot builder without changing the wiring.
 //
 // Logic:
 // - Restoration: the BMS consumed Ah is the deficit to refill, less the Ah today's solar forecast is
@@ -64,10 +65,4 @@ const nowTs = now.getTime();
 
 const legacy = gridBookkeepingSeed();
 const { commands, alarm, logMessage, dashboard } = gridOutputStage(decision, hourKey, waiting, now, nowTs);
-return [
-    ...commands,
-    alarm, null, null, null,
-    gridBookkeepingTick(),
-    logMessage,
-    dashboard
-];
+return gridOutputMessages(commands, alarm, gridBookkeepingTick(), logMessage, dashboard);

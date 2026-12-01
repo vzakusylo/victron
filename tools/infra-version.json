@@ -1,5 +1,5 @@
 {
-  "i": 84,
+  "i": 85,
   "changes": [
     {
       "i": 1,
@@ -504,6 +504,12 @@
       "date": "2026-11-30",
       "pr": 214,
       "what": "Test MCP connector discovery and cache Test GX Venus build layers"
+    },
+    {
+      "i": 85,
+      "date": "2026-12-01",
+      "pr": 215,
+      "what": "Pin NR7 controller output and dashboard contracts"
     }
   ]
 }

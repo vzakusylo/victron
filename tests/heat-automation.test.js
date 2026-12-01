@@ -334,6 +334,13 @@ test('steady automations tick writes node context once and still publishes the v
     assert.equal(writes.length, 1, 'context.set calls on a steady tick');
     assert.equal(c.node.flow.get('dhwView').at, at);
     assert.equal(call.result[0].payload.updatedMs, at);
+    const { counts, rules } = call.result[0].payload;
+    assert.deepEqual(counts, { off: 3, dry: 0, live: 0 });
+    assert.deepEqual(rules.map(({ id, mode, running }) => [id, mode, running]), [
+        ['df_exchange_off', 'off', null],
+        ['df_exchange_on', 'off', null],
+        ['hp_er03_restart', 'off', null]
+    ]);
 });
 
 test('steady automations tick does not serialize settings or working state', () => {
