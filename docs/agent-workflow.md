@@ -35,6 +35,7 @@ branch and worktree, so Claude talks to it directly:
 | Start | From the main checkout: `new <branch> -Repo (Get-Location).Path -Base origin/master -Tier <tier>` (worktree `~\.herdr\worktrees\victron\<branch>`, agent `w-<branch>`, Copilot started with `--allow-all`; without it, a prompt blocks each command) |
 | Check | first `read <branch>` after the brief: if it shows "Do you want to run this command?", the worker lacks `--allow-all`: `close` and `new` again |
 | Task | write `.copilot-brief-<branch>.md` in the worktree, then `send <branch> "Read .copilot-brief-<branch>.md and do all of it."` |
+| Watch | After `send`, run [`watch-worker.ps1`](../tools/herdr/watch-worker.ps1) with `-Branch <branch>` in a background shell to check every five minutes and wake Claude on merge. |
 | Corrections / progress | `send <branch> "<correction or: progress?>"` (waits for idle / blocked and prints the answer) |
 | Look | `read <branch> -Lines 150` (does not interrupt), `wait <branch>` |
 | Finish | after the PR merges: `close <branch>` (refuses with uncommitted changes) |

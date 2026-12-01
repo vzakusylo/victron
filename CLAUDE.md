@@ -107,7 +107,11 @@ progress instead of the owner relaying text:
 3. Write `.copilot-brief-<branch>.md` in that worktree (goal, context, steps, tests, delivery: PR, then auto-merge after review feedback is addressed and threads are resolved).
 4. `herdr-task.ps1 send <branch> "Read .copilot-brief-<branch>.md and do all of it."`; later `send` for corrections /
    "progress?", `read <branch>` to look without interrupting, `wait <branch>` until idle / blocked.
-5. After the PR merges: `herdr-task.ps1 close <branch>`.
+5. Right after `send`, start `pwsh -NoProfile -File tools/herdr/watch-worker.ps1 -Branch <branch>` as a background shell
+   command. It checks every five minutes and nudges idle, done, or blocked workers. When the PR merges, it exits and
+   wakes Claude in the same chat. Claude reports the result and briefs the next task to a new Herdr worker.
+   Stop and ask the owner when the next task is a judgment call.
+6. After the PR merges: `herdr-task.ps1 close <branch>`.
 The owner's `herdr-worker` skill (`~\.claude\skills\herdr-worker\`) also provides the launcher. A plain
 `copilot --allow-all --model gpt-6.2-sol --reasoning-effort low -i 'Read <brief> and do it'` in a terminal is the
 standard-tier fallback when Herdr is not available; then nobody can type into it except the owner.

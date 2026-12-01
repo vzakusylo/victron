@@ -141,7 +141,6 @@ after on the GX (NR1 table). Grid control (energy controller) is the top priorit
 | G2-SAFE | Safe mode on stale critical inputs (Phase A expected_fails: grid-stale-inputs.yml ×3, grid-edges.yml midnight case). **Blocked 22 Nov:** the Victron input nodes repeat cached values every 5 s with no source timestamp, so "frozen" cannot be told from "healthy and constant". Design first: a real freshness signal per input (D-Bus `ItemsChanged` / value-change time, a device heartbeat path such as CT `/Ac/Energy/Forward` or a counter that always moves, battery `/Dc/0/Current` noise), then per-input limits and reactions | G2 design | blocked: needs freshness design | expected_fails stay until fixed; do not time the 5 s re-emits |
 | G3-DAILY | Reset the feedback notice count at the Oslo day boundary | G3 | in progress (`g3-daily` / #195) | The dashboard currently shows a cumulative context count, not the daily count in the G3 plan. |
 | G3-TRACKING | Detect sustained physical import divergence separately from command read-back | G3 | open | The current read-back confirms the command paths, not sustained physical tracking; define the detection threshold before enabling alarms. |
-| NR7 | Optional: tabs per area; more big nodes into `lib/` (backup 775, heat pump state 586, device status 523 lines) | NR6 | open | The node 40 scene-step extraction is done in #214; remaining optional splits are separate. |
 | NR7-DEVICES-READ-PARSER | Extract node 50 read-output parser | NR7 | Done (#218, d#260) | Warnings and publication stay in the node. |
 | NR7-DRIVER-CHECK-PARSER | Extract node 31 check-output parser | NR7 | Done (#219, d#261) | Commands and status stay in the node. |
 | NR7-ROOT-FILES-DISK | Extract node 04 listing parser and disk view | NR7 | Done (#219, d#261) | File operations stay in the node. |
@@ -216,6 +215,10 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+- **HERDR-WATCH** — Add the five-minute Herdr watcher, document the owner rule, and cover the watcher contract (#221, d#262 unchanged, i#91).
+
+- **NR7** — Done (#214–#220, d#262); node 40 still 956 lines; whole-section splits (tick, pump) left as optional future work.
 
 - **NR7 heat-pump scene-step slice** — Extract node 40's pure command and delay descriptors to `lib/heat-pump/scene-steps.js`; leave dispatch and timers in place (#214, d#256 · i#84).
 - **Test GX Venus build layer cache (8p / T1 step 3)** — Reuse pinned-revision layers when the full-image archive misses (#214, d#256 · i#84).
