@@ -1,5 +1,5 @@
 {
-  "i": 92,
+  "i": 93,
   "changes": [
     {
       "i": 1,
@@ -552,6 +552,12 @@
       "date": "2026-12-01",
       "pr": null,
       "what": "Test first-trigger forced boiler safety diagnostics"
+    },
+    {
+      "i": 93,
+      "date": "2026-12-01",
+      "pr": null,
+      "what": "Log sustained physical grid tracking divergence"
     }
   ]
 }

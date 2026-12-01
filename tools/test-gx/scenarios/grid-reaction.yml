@@ -1,3 +1,30 @@
+- name: sustained physical over-import logs separately from a verified ESS target
+  faketime: '@2026-11-16 13:00:00 x2'
+  controller: {"protection":{"exportGuardEnabled":false}}
+  observe: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint"}]
+  initial: {"inputs":{"batt_v":53,"consumed_ah":-40,"grid_w":4950,"load_w":3500,"pv_w":0}}
+  steps:
+    - when: 0s
+      settle: 75s
+      expect:
+        outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","value":4950}]
+        grid: [{"path":"gridTrackingView.active","equals":null}]
+    - when: 80s
+      inputs: {"grid_w":5700}
+      settle: 120s
+      expect:
+        grid: [{"path":"gridTrackingView.active","equals":null}]
+    - when: 205s
+      settle: 330s
+      expect:
+        outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","value":4950}]
+        grid: [{"path":"gridFeedbackAlarm.text","equals":""},{"path":"gridTrackingView.active","equals":"over"},{"path":"gridTrackingView.lastEvent.phase","equals":"start"}]
+    - when: 540s
+      inputs: {"grid_w":4950}
+      settle: 130s
+      expect:
+        grid: [{"path":"gridTrackingView.active","equals":null},{"path":"gridTrackingView.lastEvent.phase","equals":"end"}]
+
 - name: grid import step moves the HV-limited ESS setpoint and returns
   # G2 decides within 2 s (immediately on a >1 kW CT step). The physical-write
   # ceiling is 16 real seconds: 2 s cadence + 10 s rate limit + 4 s fixture transport margin.
