@@ -48,6 +48,10 @@ stays out of the repository: it lives in the owner's local notes and in `.secret
 - Herdr transport: the CLI talks JSON over a local socket to the Herdr server; the server types into the worker's
   terminal and reads its screen; status is inferred (a prompt can report "stalled" for a few seconds after a restart
   although the text arrived).
+- Watch loop (owner rule, 1 Dec): right after `send`, start `pwsh -NoProfile -File tools/herdr/watch-worker.ps1 -Branch <branch>`
+  as a background shell command. It lives only as long as that Claude session and checks every five minutes, nudging
+  idle, done, or blocked workers. On merge it exits and wakes Claude in the same chat to report the result and brief
+  the next task to a new Herdr worker. Stop and ask the owner when the next task is a judgment call.
 
 
 ### 2a. Conflict check before every new task (and before pushing)
