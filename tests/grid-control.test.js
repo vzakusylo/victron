@@ -65,6 +65,8 @@ test('control still emits all actuator messages without running Grid bookkeeping
     assert.deepEqual(result.slice(0, 3).map(m => m.topic), ['charge-current-limit', 'grid-setpoint', 'ac-input-current-limit']);
     assert.deepEqual(result.slice(3, 7), [null, null, null, null]);
     assert.ok(result[7].tick.decision);
+    assert.equal(result.length, 10);
+    assert.equal(result[8], null);
     assert.match(control.run(cadence, { now }).status.text,
         /NIGHT 6440 W .*25 A DVCC .*31 A AC/);
 });
