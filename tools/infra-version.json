@@ -1,5 +1,5 @@
 {
-  "i": 86,
+  "i": 87,
   "changes": [
     {
       "i": 1,
@@ -516,6 +516,12 @@
       "date": "2026-12-01",
       "pr": 216,
       "what": "Extract heat pump scene rules and dashboard model"
+    },
+    {
+      "i": 87,
+      "date": "2026-12-01",
+      "pr": 217,
+      "what": "Characterize grid output planning and notices"
     }
   ]
 }
