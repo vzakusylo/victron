@@ -143,6 +143,8 @@ after on the GX (NR1 table). Grid control (energy controller) is the top priorit
 | G3-TRACKING | Detect sustained physical import divergence separately from command read-back | G3 | open | The current read-back confirms the command paths, not sustained physical tracking; define the detection threshold before enabling alarms. |
 | NR7 | Optional: tabs per area; more big nodes into `lib/` (backup 775, heat pump state 586, device status 523 lines) | NR6 | open | The node 40 scene-step extraction is done in #214; remaining optional splits are separate. |
 | NR7-GRID-OUTPUT | Extract node 01 output slot assembly | NR7 | Done (#215, d#257) | All ten output slots and their wiring are unchanged. |
+| NR7-GRID-WRITE-PLAN | Extract node 01 per-channel write planning | NR7 | in progress: nr-refactor-4 | Read-back dispatch stays in the output stage. |
+| NR7-GRID-NOTICE-MESSAGES | Extract node 01 feedback notification and log formatting | NR7 | in progress: nr-refactor-4 | Status, cooldown and publication stay in the output stage. |
 | NR7-HP-RULE-VIEW | Extract node 40 dashboard rule builder | NR7 | Done (#215, d#257) | Rule order, modes and status fields are unchanged. |
 | NR7-HP-SCENE-RULES | Extract node 40 scene definitions | NR7 | Done (#216, d#258) | Scene evaluation, dispatch and timers stay in place. |
 | NR7-HP-DASHBOARD | Extract node 40 dashboard payload builder | NR7 | Done (#216, d#258) | Context and flow reads stay in the node. |
