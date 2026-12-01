@@ -20,7 +20,7 @@ const AUTOMATIONS_NODE = 'hpa-fn-01';
 const AUTOMATIONS_FLOW = '995ac4ed6222a706';
 const BMS_VIEW = 'bmsWatchdogState';
 const GRID_BOOKKEEPING = 'grid-bookkeeping-01';
-const GRID_VIEWS = ['hourBudget', 'tariffDay', 'tariffMonth', 'gridFeedbackAlarm', 'gridLoopHealth'];
+const GRID_VIEWS = ['hourBudget', 'tariffDay', 'tariffMonth', 'gridFeedbackAlarm', 'gridTrackingView', 'gridLoopHealth'];
 
 class ScenarioTimeoutError extends Error {}
 
@@ -568,7 +568,11 @@ function createAdmin(baseUrl = DEFAULT_ADMIN, fetchImpl = globalThis.fetch,
                 if (!Object.hasOwn(inputs, input)) continue;
                 const encoded = await request('GET', `/context/node/e4766632305fb432/${key}`);
                 assert.equal(encoded?.format, 'number', `Controller has not received ${input}`);
-                assert.equal(Number(encoded.msg), normalize(inputs[input]), `Controller received stale ${input}`);
+                const actual = Number(encoded.msg);
+                const expected = normalize(inputs[input]);
+                const tolerance = input === 'grid_w' ? Math.abs(inputs.grid_sample_dither_w ?? 0) : 0;
+                assert.ok(Math.abs(actual - expected) <= tolerance,
+                    `Controller received stale ${input}: expected ${expected} ± ${tolerance}, received ${actual}`);
             }
         },
         // Node-RED returns a context value as a JSON string; a large value comes back cut off, which is an error here.
@@ -818,7 +822,7 @@ async function runScenario(scenario, options = {}) {
             if (step.expect.grid) {
                 const keys = [...new Set(step.expect.grid.map(item => item.path.split('.')[0]))];
                 const values = await Promise.all(keys.map(key => admin.readContext('node',
-                    key === 'gridFeedbackAlarm' ? 'e4766632305fb432' :
+                    ['gridFeedbackAlarm', 'gridTrackingView'].includes(key) ? 'e4766632305fb432' :
                         key === 'gridLoopHealth' ? 'grid-loop-health-01' : GRID_BOOKKEEPING, key)));
                 assertView(Object.fromEntries(keys.map((key, i) => [key, values[i]])), step.expect.grid, scenario.name, index + 1);
             }
