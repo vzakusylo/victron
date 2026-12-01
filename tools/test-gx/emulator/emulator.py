@@ -282,7 +282,7 @@ def tick():
     try:
         with lock:
             physics(dt)
-            # D-Bus only signals changed values; optionally keep a stable CT fixture fresh.
+            # D-Bus only signals changes; optionally dither both system and VE.Bus grid-power outputs.
             grid_sample_sign *= -1
             computed['grid_w'] += grid_sample_sign * state['grid_sample_dither_w']
             for name in SERVICES:

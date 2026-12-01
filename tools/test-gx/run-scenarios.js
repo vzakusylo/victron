@@ -568,7 +568,11 @@ function createAdmin(baseUrl = DEFAULT_ADMIN, fetchImpl = globalThis.fetch,
                 if (!Object.hasOwn(inputs, input)) continue;
                 const encoded = await request('GET', `/context/node/e4766632305fb432/${key}`);
                 assert.equal(encoded?.format, 'number', `Controller has not received ${input}`);
-                assert.equal(Number(encoded.msg), normalize(inputs[input]), `Controller received stale ${input}`);
+                const actual = Number(encoded.msg);
+                const expected = normalize(inputs[input]);
+                const tolerance = input === 'grid_w' ? Math.abs(inputs.grid_sample_dither_w ?? 0) : 0;
+                assert.ok(Math.abs(actual - expected) <= tolerance,
+                    `Controller received stale ${input}: expected ${expected} ± ${tolerance}, received ${actual}`);
             }
         },
         // Node-RED returns a context value as a JSON string; a large value comes back cut off, which is an error here.
