@@ -5,9 +5,9 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { readSource } = require('./harness');
 
-const { advanceGridTracking, getHourStartTs, getHourKey, getBillingFactor, getConstants } = new Function(
+const { advanceGridTracking, gridTrackingEss, getHourStartTs, getHourKey, getBillingFactor, getConstants } = new Function(
     `${readSource('lib/grid/constants.js')}\n${readSource('lib/grid/helpers.js')}\n${readSource('lib/grid/tracking.js')}
-    return { advanceGridTracking, getHourStartTs, getHourKey, getBillingFactor, getConstants };`)();
+    return { advanceGridTracking, gridTrackingEss, getHourStartTs, getHourKey, getBillingFactor, getConstants };`)();
 
 function simulation(start = Date.parse('2026-11-16T13:00:00+01:00')) {
     let state, next = 0;
@@ -79,4 +79,29 @@ test('night billing discounts import and the repeated Oslo hour starts a new ene
     const gap = sim.through(3620, { sampleAt: 0 });
     assert.equal(gap.projectedW, null);
     assert.equal(sim.through(3800).hourKnown, false);
+});
+
+test('small ESS and DVCC changes preserve settling until cumulative movement crosses the anchor', () => {
+    const sim = simulation();
+    sim.through(250);
+    sim.through(350, { targets: [5050, 0.5, 23.5] });
+    sim.through(480, { targets: [5149, 0.9, 23.5] });
+    assert.equal(sim.events[0].phase, 'start');
+    const state = sim.through(482, { targets: [5150, 0.9, 23.5] });
+    assert.equal(state.settleUntil, state.now + 60000);
+    assert.equal(sim.events[1].reason, 'settling');
+});
+
+test('ESS readiness survives a refresh but not a material change or mismatched read', () => {
+    const initial = gridTrackingEss(null, null, { phase: 'pending', value: 4950 }, 4950);
+    assert.equal(initial.ready, false);
+    const reading = { phase: 'reading', value: 4950, reading: { value: 4950 } };
+    const refresh = gridTrackingEss(initial.verified, reading, { phase: 'pending', value: 4950 }, 4950);
+    assert.deepEqual(refresh, { verified: 4950, ready: true });
+    assert.equal(gridTrackingEss(refresh.verified, null, { phase: 'reading', value: 5050 }, 5050).ready, true);
+    assert.equal(gridTrackingEss(refresh.verified, null, { phase: 'pending', value: 5150 }, 5150).ready, false);
+    const retry = gridTrackingEss(refresh.verified, { ...reading, reading: { value: 4800 } },
+        { phase: 'pending', value: 4950, retried: true }, 4950);
+    assert.deepEqual(retry, { verified: null, ready: false });
+    assert.equal(gridTrackingEss(retry.verified, reading, { phase: 'verified', value: 4950 }, 4950).ready, true);
 });
