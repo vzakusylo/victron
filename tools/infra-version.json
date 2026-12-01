@@ -1,5 +1,5 @@
 {
-  "i": 90,
+  "i": 91,
   "changes": [
     {
       "i": 1,
@@ -540,6 +540,12 @@
       "date": "2026-12-01",
       "pr": 220,
       "what": "Extract heat pump dashboard and owner curve decisions"
+    },
+    {
+      "i": 91,
+      "date": "2026-12-01",
+      "pr": null,
+      "what": "Herdr watch loop rule and script"
     }
   ]
 }
