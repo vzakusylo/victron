@@ -1,5 +1,5 @@
 {
-  "i": 85,
+  "i": 86,
   "changes": [
     {
       "i": 1,
@@ -510,6 +510,12 @@
       "date": "2026-12-01",
       "pr": 215,
       "what": "Pin NR7 controller output and dashboard contracts"
+    },
+    {
+      "i": 86,
+      "date": "2026-12-01",
+      "pr": 216,
+      "what": "Extract heat pump scene rules and dashboard model"
     }
   ]
 }

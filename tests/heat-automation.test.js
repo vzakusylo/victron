@@ -52,6 +52,33 @@ function heating({ dhw = 'off', dhwLastEnd = NOW - 5 * 3600000, cfg = GX_HEAT, m
     return { node, load, tick, heat, writes, restart };
 }
 
+test('dashboard reports absent devices and rounds ages for devices with readings', () => {
+    const c = heating({ modes: { df_exchange_off: 'dry' } });
+    const initial = c.load.result[0].payload;
+    assert.deepEqual(initial.devices, {
+        hp: { state: 'UNKNOWN', age: null },
+        valve: { state: 'UNKNOWN', age: null },
+        bypass: { state: 'UNKNOWN', age: null }
+    });
+    c.node.flow.set('heatPump', { hp: { state: 'CONNECTED', lastData: NOW } });
+    const view = c.node.run({ topic: 'tick' }, { now: NOW + 1500 }).result[0].payload;
+    assert.equal(view.updatedMs, NOW + 1500);
+    assert.deepEqual(view.devices.hp, { state: 'CONNECTED', age: 2 });
+    assert.deepEqual(view.counts, { off: 2, dry: 1, live: 0 });
+});
+
+test('defrost start scene requires three matching ticks and resets at the supply threshold', () => {
+    const c = heating({ modes: { df_exchange_off: 'dry' } });
+    const values = { 102: 26, 103: 13, 115: 31, 116: 0 };
+    const scene = (now, over = values) => c.tick(now, over).result[0].payload.rules.find(r => r.id === 'df_exchange_off');
+    assert.equal(scene(NOW).ok, true);
+    assert.equal(scene(NOW + S, { ...values, 102: 27 }).ok, false);
+    scene(NOW + 2 * S);
+    assert.equal(scene(NOW + 3 * S).lastFire, 0);
+    assert.equal(scene(NOW + 4 * S).lastFire, NOW + 4 * S);
+    assert.deepEqual(c.writes, []);
+});
+
 test('owner pause stands by, keeps the valve on heating, and restores after settings reload', () => {
     const c = heating({ dhw: 'live' });
     const conditions = { 103: 5, 108: 50 };
