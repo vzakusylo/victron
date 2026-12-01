@@ -394,7 +394,7 @@ function batteryEfficiency(v, baseline, capacity) {
 function victronDevices(db) {
     if (!db || db.error) return [];
     const baselines = context.get('batteryEfficiencyBaselines') || {};
-    const nextBaselines = {};
+    const nextBaselines = { ...baselines };
     const capacity = Number(env.get('BATTERY_USABLE_CAPACITY_KWH'));
     const devices = (db.services || []).map((s) => {
         const v = s.v || {};
@@ -403,9 +403,11 @@ function victronDevices(db) {
         if (s.kind === 'battery') {
             add('Voltage', v['/Dc/0/Voltage'], 'V'); add('Current', v['/Dc/0/Current'], 'A'); add('SoC', v['/Soc'], '%');
             add('Temperature', v['/Dc/0/Temperature'], '°C');
-            const key = s.name + ':' + (v['/Serial'] || '') + ':' + capacity;
-            const efficiency = batteryEfficiency(v, baselines[key], capacity);
-            if (efficiency.baseline) nextBaselines[key] = efficiency.baseline;
+            const serial = v['/Serial'] || '';
+            const previous = baselines[s.name];
+            const efficiency = batteryEfficiency(v,
+                previous?.serial === serial && previous.capacity === capacity ? previous.sample : undefined, capacity);
+            if (efficiency.baseline) nextBaselines[s.name] = { serial, capacity, sample: efficiency.baseline };
             add('DC round-trip efficiency (since monitoring started or counters reset)', efficiency.text);
         } else if (s.kind === 'vebus') {
             add('State', VEBUS_STATE[v['/State']] || v['/State']); add('AC in', v['/Ac/ActiveIn/L1/P'], 'W'); add('AC out', v['/Ac/Out/L1/P'], 'W');
