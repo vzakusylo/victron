@@ -137,7 +137,6 @@ after on the GX (NR1 table). Grid control (energy controller) is the top priorit
 | ID | Task | Depends on | State | Notes |
 |---|---|---|---|---|
 | G2-SAFE | Safe mode on stale critical inputs (Phase A expected_fails: grid-stale-inputs.yml ×3, grid-edges.yml midnight case). **Blocked 22 Nov:** the Victron input nodes repeat cached values every 5 s with no source timestamp, so "frozen" cannot be told from "healthy and constant". Design first: a real freshness signal per input (D-Bus `ItemsChanged` / value-change time, a device heartbeat path such as CT `/Ac/Energy/Forward` or a counter that always moves, battery `/Dc/0/Current` noise), then per-input limits and reactions | G2 design | blocked: needs freshness design | expected_fails stay until fixed; do not time the 5 s re-emits |
-| G3-TRACKING | Detect sustained physical import divergence separately from command read-back | G3 | open | The current read-back confirms the command paths, not sustained physical tracking; define the detection threshold before enabling alarms. |
 | NR7-DEVICES-READ-PARSER | Extract node 50 read-output parser | NR7 | Done (#218, d#260) | Warnings and publication stay in the node. |
 | NR7-DRIVER-CHECK-PARSER | Extract node 31 check-output parser | NR7 | Done (#219, d#261) | Commands and status stay in the node. |
 | NR7-ROOT-FILES-DISK | Extract node 04 listing parser and disk view | NR7 | Done (#219, d#261) | File operations stay in the node. |
@@ -226,6 +225,8 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+- **G3-TRACKING** — Log physical import divergence separately from G3 command read-back. The 2-minute average must remain outside max(350 W, 8%) for 5 minutes. Log-only with billed-hour projection; no notices or control changes (#223, d#264 · i#93).
 
 - **HERDR-WATCH** — Add the five-minute Herdr watcher, document the owner rule, and cover the watcher contract (#221, d#262 unchanged, i#91).
 

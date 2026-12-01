@@ -18,6 +18,7 @@
 //   d#242: time the grid feedback notice cooldown with the monotonic clock.
 //   d#257: extract the output slot builder without changing the wiring.
 //   d#259: extract per-channel write planning and feedback notice messages.
+//   d#264: log sustained physical grid tracking divergence without alerting or changing writes.
 //
 // Logic:
 // - Restoration: the BMS consumed Ah is the deficit to refill, less the Ah today's solar forecast is
@@ -55,6 +56,7 @@
 // #include lib/grid/readback.js
 // #include lib/grid/write-plan.js
 // #include lib/grid/notice-messages.js
+// #include lib/grid/tracking.js
 // #include lib/grid/output-stage.js
 // #include lib/grid/bookkeeping-handoff.js
 
