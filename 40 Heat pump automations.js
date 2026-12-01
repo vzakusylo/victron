@@ -1,6 +1,7 @@
 // #libs [{"var":"fs","module":"fs"}]
 // #no-template-replay ["Automations page"]
 // d#247: persistent curve history, timed standby, opt-in Er03 retries and gentle heating limits.
+// d#257: extract the Automations dashboard rule builder.
 // ==========================
 // LOGIC SUMMARY / CHANGE NOTES
 // ==========================
@@ -314,6 +315,7 @@ function armAfterDefrost() {
     const d = context.get('dhw') || {};
     if (!d.state || d.state === 'HEATING') context.set('afterDefrostAt', Date.now());
 }
+// #include lib/heat-pump/rule-view.js
 function model() {
     const dev = (role) => { const d = st[role] || {}; return { state: d.state || 'UNKNOWN', age: d.lastData ? Math.round((now - d.lastData) / 1000) : null }; };
     const f = context.get('flag') || flag;
@@ -328,14 +330,7 @@ function model() {
         flag: { on: f.on, since: f.since, by: f.by, maxMin: FLAG_MAX_MS / MIN },
         hold: HOLD,
         counts: { off: RULES.filter((r) => modeOf(r.id) === 'off').length, dry: RULES.filter((r) => modeOf(r.id) === 'dry').length, live: RULES.filter((r) => modeOf(r.id) === 'live').length },
-        rules: RULES.map((r) => {
-            const rt = runtime[r.id] || {}; const s = sq[r.id];
-            return { id: r.id, name: r.name, cloud: r.cloud, group: r.group, when: r.when,
-                then: r.steps.map((x) => x.text).join(' → '), mode: modeOf(r.id), ok: !!rt.ok, streak: rt.streak || 0,
-                detail: rt.detail || '', lastFire: rt.lastFire || 0, lastText: rt.lastText || '',
-                runs: RUNS[r.cloud] || 0, runsFailed: RUNS_FAILED[r.cloud] || 0,
-                running: s ? { idx: s.idx, total: s.total, live: s.live } : null };
-        }),
+        rules: buildRuleViews(RULES, runtime, sq, modeOf, RUNS, RUNS_FAILED),
         dhw: dhwModel(),
         queue: (context.get('queue') || []).length,
         shadowDisagreements: shadow.disagreements || 0,
