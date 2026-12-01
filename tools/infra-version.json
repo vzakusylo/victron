@@ -1,5 +1,5 @@
 {
-  "i": 88,
+  "i": 89,
   "changes": [
     {
       "i": 1,
@@ -528,6 +528,12 @@
       "date": "2026-12-01",
       "pr": 218,
       "what": "Extract Devices read parser and heat pump history statistics"
+    },
+    {
+      "i": 89,
+      "date": "2026-12-01",
+      "pr": null,
+      "what": "Extract dashboard parsers and tariff view"
     }
   ]
 }
