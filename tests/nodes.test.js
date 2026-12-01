@@ -143,17 +143,18 @@ test('33: disabling MCP leaves an empty token file, so a restart does not enable
 
 test('50: battery DC efficiency corrects for SoC and waits for one full cycle', () => {
     const node = loadNode('50 Devices model.js');
-    const read = (charged, discharged, soc) => {
-        const services = [{ kind: 'battery', name: 'battery.test', v: {
+    const read = (charged, discharged, soc, present = true) => {
+        const services = present ? [{ kind: 'battery', name: 'battery.test', v: {
             '/Connected': 1, '/History/ChargedEnergy': charged, '/History/DischargedEnergy': discharged, '/Soc': soc
-        } }];
+        } }] : [];
         const result = node.run({ topic: 'read', payload: '@@DBUSJSON ' + JSON.stringify({ services }) },
             { env: { BATTERY_USABLE_CAPACITY_KWH: '10' } }).result;
-        return result[0].payload.devices.find(d => d.kind === 'battery').values.find(v => v.k.startsWith('DC round-trip')).v;
+        return result[0].payload.devices.find(d => d.kind === 'battery')?.values.find(v => v.k.startsWith('DC round-trip')).v;
     };
     assert.equal(read(100, 80, 40), 'Not enough cycling');
     assert.equal(read(109, 87, 40), 'Not enough cycling');
     assert.equal(read(null, 87, 40), 'DC energy counters or SoC unavailable');
+    assert.equal(read(109, 87, 40, false), undefined);
     assert.equal(read(110, 88, 40), '80.0 %');
     assert.equal(read(110, 88, 50), '88.9 %');
     assert.equal(read(110, 88, 30), '72.7 %');
