@@ -37,7 +37,7 @@ threads_init()
 DBusGMainLoop(set_as_default=True)
 
 DEFAULTS = dict(pv_w=0.0, load_w=800.0, soc=60.0, cap_ah=280.0, bms_max_charge_a=100.0, bms_max_discharge_a=200.0,
-                grid_max_w=20000.0, time_scale=1.0)
+                grid_max_w=20000.0, time_scale=1.0, grid_sample_dither_w=0.0)
 FORCEABLE = ('grid_w', 'batt_v', 'batt_a', 'consumed_ah')
 SERVICES = ('system', 'vebus', 'battery')
 BMS_DEFAULTS = dict(present=False, connected=False, active=False, instance=-1, passthru=False)
@@ -272,12 +272,19 @@ def publish(name):
 last = [time.time()]
 
 
+grid_sample_sign = 1
+
+
 def tick():
+    global grid_sample_sign
     now = time.time()
     dt, last[0] = now - last[0], now
     try:
         with lock:
             physics(dt)
+            # D-Bus only signals changed values; optionally keep a stable CT fixture fresh.
+            grid_sample_sign *= -1
+            computed['grid_w'] += grid_sample_sign * state['grid_sample_dither_w']
             for name in SERVICES:
                 if failed.get(name) == 'offline':
                     drop(name)

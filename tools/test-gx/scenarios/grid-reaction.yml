@@ -2,7 +2,7 @@
   faketime: '@2026-11-16 13:00:00 x2'
   controller: {"protection":{"exportGuardEnabled":false}}
   observe: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint"}]
-  initial: {"inputs":{"batt_v":53,"consumed_ah":-40,"grid_w":4950,"load_w":3500,"pv_w":0}}
+  initial: {"inputs":{"batt_v":53,"consumed_ah":-40,"grid_w":4950,"grid_sample_dither_w":1,"load_w":3500,"pv_w":0}}
   steps:
     - when: 0s
       settle: 75s
