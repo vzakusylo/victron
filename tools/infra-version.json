@@ -538,7 +538,7 @@
     {
       "i": 90,
       "date": "2026-12-01",
-      "pr": null,
+      "pr": 220,
       "what": "Extract heat pump dashboard and owner curve decisions"
     }
   ]
