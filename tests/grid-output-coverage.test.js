@@ -181,6 +181,35 @@ function readingBus(callback) {
         cb => cb(null, ['com.victronenergy.vebus.test']));
 }
 
+test('initial commands use the configured topics and record the sent hour', () => {
+    const control = controller(undefined, false);
+    control.context.set('gridWriteFeedback', [
+        { phase: 'pending', value: 0, due: 0 }
+    ]);
+    assert.equal(control.tick(0).result[0], null, 'no target while awaiting inputs');
+    const ready = controller();
+    const result = ready.tick(0).result;
+    assert.deepEqual(result.slice(0, 3).map(command => command.topic),
+        ['charge-current-limit', 'grid-setpoint', 'ac-input-current-limit']);
+    assert.deepEqual(ready.context.get('gridWriteFeedback').map(state => state.hour),
+        ['2026-11-18 23', '2026-11-18 23', '2026-11-18 23']);
+});
+
+test('a feedback incident after midnight uses the local log date', () => {
+    const control = controller(undefined, false);
+    control.context.set('gridWriteFeedback', [
+        { phase: 'failed', value: 25, fault: 'unavailable', due: Infinity }
+    ]);
+    const result = control.tick(0, 20000).result;
+    const text = 'grid not following setpoint: DVCC: unavailable';
+    const event = { t: date + 20000, kind: 'fail', rule: 'grid_feedback', live: true, text };
+    assert.deepEqual(result[3], { notification: { title: 'Grid control', type: 'alarm', message: text }, payload: text });
+    assert.deepEqual(result[8], {
+        topic: 'log', filename: '/data/home/nodered/grid-control-logs/automations/2026-11-19.jsonl',
+        payload: JSON.stringify(event) + '\n', event
+    });
+});
+
 test('verified DVCC and ESS refresh on monotonic pacing, VE.Bus on a new hour only', async () => {
     const values = new Map();
     const control = controller(readingBus((path, cb) => cb(null, ['d', [values.get(path)]])));
