@@ -103,5 +103,15 @@ test('ESS readiness survives a refresh but not a material change or mismatched r
     const retry = gridTrackingEss(refresh.verified, { ...reading, reading: { value: 4800 } },
         { phase: 'pending', value: 4950, retried: true }, 4950);
     assert.deepEqual(retry, { verified: null, ready: false });
+    assert.deepEqual(gridTrackingEss(4950, null, { phase: 'pending', value: 4950, retried: true }, 4950),
+        { verified: null, ready: false });
     assert.equal(gridTrackingEss(retry.verified, reading, { phase: 'verified', value: 4950 }, 4950).ready, true);
+});
+
+test('a non-finite target prevents tracking even with fresh CT and verified ESS', () => {
+    const sim = simulation();
+    const state = sim.through(600, { targets: [5000, NaN, 23.5] });
+    assert.equal(state.eligible, false);
+    assert.equal(state.anchor, null);
+    assert.deepEqual(sim.events, []);
 });
