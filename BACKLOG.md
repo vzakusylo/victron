@@ -167,6 +167,15 @@ after on the GX (NR1 table). Grid control (energy controller) is the top priorit
 
 **H16(3), forced boiler stop:** `lib/heat-pump/dhw-tick.js` latches on one tick with an unavailable/stale HP, valve or bypass, or an invalid tank, cycle DP or relay reading. It cancels old-run writes immediately and waits for devices to become available before restoring heating. `lib/heat-pump/kick.js` yields to pending or active DHW and writes only DP 2, which this guard does not validate. A reported fan speed of zero is valid and does not by itself cause this stop. The first warning per latch now records the reason and a compact snapshot in the existing Automation log: event timestamp, each device's state and `lastData` age in milliseconds, raw HP DPs 15, 101–104, 108, 112, 115–116, 132–134, and valve/bypass DP 1. Missing DPs are omitted. No stop behavior changed.
 
+### Future tasks (owner, 2026-12-01; not started)
+
+| ID | Task | State | Notes |
+|---|---|---|---|
+| F1-DEPLOY-HEALTH | Store every post-deploy health result on the GX, so clicking an item in Deployment history shows its Post-deploy health later | open | Today the health check result lives only in the Deploy GX code run. Persist each result (time, `d#`, commit, checks and outcome) on the GX next to the deployment history, keep a bounded number of entries, and show it in the item's details. |
+| F2-LOAD-TELEMETRY | Record CPU / memory load over time, with enough detail to see which flow or node causes the load | open | For later investigation. Start from the NR1 sampler (`tools/gx/`, refactoring plan section 5); add per-flow / per-node attribution (e.g. message counts and function-node run time), store bounded history on the GX and add a view. Read-only, low overhead. |
+| F3-ROOM-TEMPS | Rooms temperature control page: all room temperatures in one place, plus room heating control | open | Include every room sensor. Add the **Voksen sover** (adult bedroom) heater: Tuya local (Wi-Fi) `192.0.2.17`, protocol v3.5, device "4-433", four switches (Switch, Switch 2, Switch 3, Switch 4). |
+| F3-VOKSEN-RULE | Voksen heater rule by temperature | open | Below -10 °C: Switch 3; -9 to 0 °C: Switch 2; above 0 °C: Switch 1 (one switch on at a time). To confirm before building: which temperature (outdoor or room), the gap between -10 and -9 °C, hysteresis, and what Switch 4 is for. |
+
 ## 4. Review follow-ups (deferred Low / Nit)
 
 | From | Item |
