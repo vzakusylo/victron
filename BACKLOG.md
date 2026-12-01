@@ -142,6 +142,8 @@ after on the GX (NR1 table). Grid control (energy controller) is the top priorit
 | G3-DAILY | Reset the feedback notice count at the Oslo day boundary | G3 | in progress (`g3-daily` / #195) | The dashboard currently shows a cumulative context count, not the daily count in the G3 plan. |
 | G3-TRACKING | Detect sustained physical import divergence separately from command read-back | G3 | open | The current read-back confirms the command paths, not sustained physical tracking; define the detection threshold before enabling alarms. |
 | NR7 | Optional: tabs per area; more big nodes into `lib/` (backup 775, heat pump state 586, device status 523 lines) | NR6 | open | The node 40 scene-step extraction is done in #214; remaining optional splits are separate. |
+| NR7-GRID-OUTPUT | Extract node 01 output slot assembly | NR7 | in progress (`nr-refactor-2`) | Keep all ten slots and their wiring unchanged. |
+| NR7-HP-RULE-VIEW | Extract node 40 dashboard rule builder | NR7 | in progress (`nr-refactor-2`) | Keep rule order, modes and status fields unchanged. |
 
 ### Heat pump batch H0–H12 (one PR, branch `heat-pump-ux-batch`, not started; P1 / P2 shipped in d#204)
 
