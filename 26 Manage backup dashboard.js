@@ -156,6 +156,8 @@ function formatBytes(bytes) {
 
 // #include lib/backup/mail-scripts.js
 
+// #include lib/backup/offload.js
+
 // #include lib/backup/view.js
 
 function startMail(state, days, auto) {
@@ -177,6 +179,14 @@ if (state.busy && nowTs - (Number(state.busySince) || 0) > BUSY_TIMEOUT_MS) {
 if (msg.topic === 'backup-exec') {
     const parsed = parseScriptOutput(msg.payload);
     const action = msg.backupAction || 'refresh';
+
+    if (action === 'offload' || action === 'offload-confirm') {
+        state.busy = '';
+        const receipt = /^@@OFFLOAD (.+)$/m.exec(String(msg.payload));
+        state.offloadMessage = parsed.error || (receipt && receipt[1]) || 'Offload returned no receipt.';
+        if (parsed.error || !receipt) node.warn(state.offloadMessage);
+        return emit(state, null, action);
+    }
 
     state.backups = parsed.backups;
     state.disk = parsed.disk || state.disk;
@@ -289,6 +299,10 @@ if (msg.topic === 'backup-command' && msg.payload && typeof msg.payload === 'obj
     }
 
     if (state.busy) {
+        if (action === 'offload' || action === 'offload-confirm') {
+            state.offloadMessage = 'Busy: ' + state.busy + ' is still running.';
+            return emit(state, null, action);
+        }
         if (action === 'mail') {
             state.mailNotice = 'Busy: ' + state.busy + ' is still running.';
             return emit(state, null, action);
@@ -298,6 +312,34 @@ if (msg.topic === 'backup-command' && msg.payload && typeof msg.payload === 'obj
     }
 
     delete state.mailNotice;
+    if (action === 'offload' || action === 'offload-confirm') {
+        const host = env.get('OFFLOAD_HOST');
+        const confirmUrl = env.get('OFFLOAD_CONFIRM_URL');
+        if (!host || !confirmUrl) {
+            state.offloadMessage = 'Offload target not configured.';
+            return emit(state, null, action);
+        }
+        let confirmation = null;
+        if (action === 'offload-confirm') {
+            const match = /^(\d{4}-\d{2})\.([a-f0-9]{64})\.([a-f0-9]{64})$/.exec(msg.payload.confirmation);
+            if (!match) {
+                state.offloadMessage = 'Invalid confirmation link.';
+                return emit(state, null, action);
+            }
+            confirmation = { month: match[1], sha256: match[2], token: match[3] };
+        }
+        state.busy = action;
+        state.busySince = nowTs;
+        state.offloadMessage = confirmation ? 'Checking deliveries and month contents...' : 'Packing and delivering the oldest closed month...';
+        const osloMonth = new Intl.DateTimeFormat('sv-SE', { timeZone: MAIL_TZ, year: 'numeric', month: '2-digit' }).format(nowTs);
+        const utcMonth = new Date(nowTs).toISOString().slice(0, 7);
+        const currentMonth = utcMonth < osloMonth ? utcMonth : osloMonth;
+        return emit(state, buildOffloadScript({
+            host, confirmUrl, confirmation, currentMonth, backupDir: BACKUP_DIR,
+            logs: LOGS_PARENT + '/grid-control-logs', mailTool: MAIL_TOOL, mailMaxBytes: MAIL_MAX_BYTES
+        }), action);
+    }
+
     if (action === 'create') {
         state.busy = 'backup';
         state.busySince = nowTs;

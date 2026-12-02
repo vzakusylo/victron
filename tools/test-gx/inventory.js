@@ -32,6 +32,7 @@ Object.assign(COVERAGE, {
   'exec:mail': { status: 'stub', by: 'send-mail.js stub (B-mail)' },
   'exec:dbus': { status: 'emulated', by: 'D-Bus emulator (service + path pairs)' },
   'exec:local': { status: 'emulated', by: 'shell/file work inside the image' },
+  'exec:offload': { status: 'planned', by: 'F7 offload requires an explicitly configured target; unit tests mock delivery' },
   'exec:unknown': { status: 'planned', by: 'NOT CLASSIFIED: add the script to the lists in inventory.js or emulate it' },
 });
 
@@ -132,8 +133,12 @@ function kinds(n) {
   if (/^victron-input-/.test(n.type)) return ['victron-input'];
   if (/^victron-output-/.test(n.type)) return ['victron-output'];
   if (n.type === 'exec') {
-    const t = withoutComments(execText(n));
+    let t = withoutComments(execText(n));
     const out = [];
+    if (n.id === 'backup-exec-01' && t.includes("'exec node -e '")) {
+      out.push('exec:offload');
+      t = t.replace("'exec node -e '", '');
+    }
     if (SENSOR_SCRIPT.test(t)) out.push('exec:sensor');
     if (MAIL_SCRIPT.test(t)) out.push('exec:mail');
     if (/dbus -y|dbus\.SystemBus|\bg com\.victronenergy/.test(t)) out.push('exec:dbus');
