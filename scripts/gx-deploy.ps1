@@ -55,7 +55,7 @@ $gxTools = @(
     $apiHelper, $flowHelper,
     'tools/gx/live-snapshot.js', 'tools/gx/deploy.js', 'tools/gx/verify.js', 'tools/gx/monitor.js', 'tools/gx/window.js',
     'tools/send-mail.js', 'tools/camera-mail-gate.js', 'tools/tuya-cloud-sensors.js', 'tools/tuya-cloud-status.js', 'tools/tuya-devices-setup.js',
-    'tools/tuya-local-poll.js', 'tools/tuya-local-sensors.js'
+    'tools/tuya-local-poll.js', 'tools/tuya-local-sensors.js', 'tools/sensor-history.js'
 )
 $ssh = @('-i', $SshKey, '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=15')
 $run = $RunDirectory ? [IO.Path]::GetFullPath($RunDirectory) :

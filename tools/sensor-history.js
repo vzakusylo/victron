@@ -112,7 +112,8 @@ function read(day, dir = DIR) {
         for (const s of catalog.sensors) s.online = false;
     }
     const diagnostics = { invalidRows: 0 };
-    const recorded = jsonLines(optional(path.join(dir, 'temperatures', day + '.jsonl')), diagnostics);
+    const recorded = jsonLines(optional(path.join(dir, 'temperatures', day + '.jsonl')), diagnostics)
+        .map(row => Array.isArray(row) && row.length === 3 ? { key: row[0], t: row[1], value: row[2] } : row);
     const samples = [];
     for (const line of (optional(path.join(dir, 'air', day + '.csv')) || '').split(/\r?\n/).filter(Boolean)) {
         const cols = line.split(','), parts = cols[0].split(':').map(Number);

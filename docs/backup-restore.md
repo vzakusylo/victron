@@ -49,6 +49,37 @@ The card **Data archive by e-mail** on the Backup tab sends the energy and heati
 - **Weekly**: every Monday 07:00 (Europe/Oslo), the last 7 days. The inject *Data archive mail tick* checks every 15 min; a send that fails is retried every hour, at most 3 times, then the next Monday. The card shows the next run and the last result (button or weekly, size, number of files, or the error).
 - Contents from `/data/home/nodered/grid-control-logs`, per UTC day of the period: `heatpump/<day>/` (heat pump recorder), `automations/<day>.jsonl` (automation log), `energy-<day>.log`, `grid-control-<day>.log`, `heatpump-<day>.log` where present; per month: `energy-<month>.csv`. "All history" packs the whole folder.
 - Dated archives also include `air/<day>.csv` and `sensor-events/<day>.jsonl` on the same UTC dates, plus `temperatures/<day>.jsonl` on Europe/Oslo dates and one `temperatures/catalog.json` if present. The date window includes both endpoints.
+
+### Stored data inventory
+
+Paths are relative to `grid-control-logs/` unless noted. Growth figures are sizing
+estimates, not measurements from the live GX. Test GX's synthetic fixture starts
+with empty history and memory-only Node-RED context. The sizing run used the
+fixture's Tuya emulator defaults for the pump and two synthetic room readings
+per Devices refresh (120 s); the fixture has no recorded room sensor days.
+
+| File(s) | Writer and format | Estimated growth | Readers |
+|---|---|---|---|
+| `heatpump/<day>/<hour>.csv[.gz]` | 36, 30 s delta CSV, closed hours gzip | 54,546 B/day plain, 15,378 B/day gzipped, with one changing pump DP | 38 history dashboard and UTCP, `heatpump-decode.js`, archives |
+| `temperatures/<day>.jsonl` | 58, legacy JSON objects or positional `[key,t,value]` JSON rows | 100,224 → 74,304 B/day for two sensors at 120 s; 18 B less per row (25.9%) | `sensor-history.js` → 57/59 dashboard; dated mail, full backups, raw Files dashboard |
+| `temperatures/catalog.json` | 58, JSON snapshot | Replaced at each refresh; no cumulative growth | `sensor-history.js`, archives |
+| `air/<day>.csv` | 52, local clock and six CSV values | Up to ~60 KB/day at one reading per minute | 54 air history, `sensor-history.js`, archives |
+| `sensor-events/<day>.jsonl` | `tuya-local-sensors.js`, `tuya-cloud-sensors.js`, JSON reports | ~150 B/report, e.g. ~15 KB/day per 100 reports; wake and motion dependent | 38 motion history/UTCP, `sensor-history.js`, archives |
+| `automations/<day>.jsonl` | 40, 64 init, `lib/grid/notice-messages.js`, JSON events | ~180 B/event, e.g. ~18 KB/day per 100 events; event driven, not every tick | 42/43 Automation log, 62 UTCP raw tail, `tools/gx/monitor.js`, archives |
+| `energy-<month>.csv` | 19, hourly integer CSV | ~1.2 KB/day at 24 rows | 18, 48, 68, 63 grid tariff history via 68, archives |
+| `grid-control-<day>.log` | 20, timestamp plus notification text | ~100 B/event, e.g. ~2.4 KB/day per 24 notifications | Files dashboard, archives |
+| `summary-<day>.log`, `energy-<day>.log`, `heatpump-<day>.log` | Legacy text; no current writer | Zero new data | 14/18/68 energy fallback, Files dashboard, archive selection where applicable |
+| `../heat-pump-curve-changes.jsonl[.1]` | `lib/heat-pump/curve-change-log.js`, JSONL | On change, ~200 B/event; rotates at 1,000 rows | Heat pump curve dashboard, backup selection |
+| `../grid-control-config/{files-dashboard-state,high-voltage-settings,controller-constants,heat-pump-automations,compressor-resource,payback}.json` | 04, 05/06, 25, 40, 45, 48; JSON snapshots | Replaced, not appended | Corresponding dashboard/load nodes, controller, full backups |
+| `../grid-control-config/tuya-{devices-last,devices-ver,devices-cloud,local-sensors-last}.json` | Local polling/listener and cloud sensor tools; JSON snapshots | Replaced, not appended | 44/46/50, Tuya tools, full backups |
+| Node-RED context | Function nodes, Node-RED runtime | No disk growth in synthetic fixture; live persistence settings not inspected | Function nodes, runtime, backup if store resides within a selected path |
+| `../grid-control-backups/*.tar.gz`, dated mail staging, `/tmp/hp-alert-mail.json`, `/tmp/tuya-cloud-{token,spec-*}.json` | 26/28 archive scripts and uploads; 47 alerts and Tuya cloud status tool | Backups grow by compressed payload per create/upload; staging and caches are temporary or replaced | Backup download and restore, mail sender, Tuya cloud tool |
+
+New temperature days use positional rows without rounding. Existing object days
+continue appending objects; the history tool accepts both formats (including a
+day containing both). Dated mail and backups carry the files unchanged. Keep a
+reader at least as new as this change when restoring or rolling back flows
+without rolling back the recorded data.
 - The archive is staged in `/tmp` and removed on exit, including on HUP, INT, or TERM. Where `flock` is available, the next send locks the log directory and cleans up leftover staging files. Otherwise mail still sends from its own staging directory and logs that it skipped the leftover sweep. If a dated archive exceeds 18 MiB, it drops sensor-event, then temperature, then air files (largest first within each set). It estimates omissions using compressed file sizes, verifies the full archive size, and drops the rest of the set if the estimate falls short. The e-mail lists omitted paths. The temperature catalogue stays with retained temperature days. Core logs are never dropped: if core alone exceeds 18 MiB, or if an all-history archive exceeds 18 MiB, the send is refused. Use a shorter period or a full backup download instead.
 - Sent with `tools/send-mail.js --attach` (installed on the GX in `/data/home/nodered/tools/`). The inject *Mail data archive now (7 days)* in the flow does the same as the button.
 

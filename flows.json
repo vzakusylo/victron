@@ -2,7 +2,7 @@
   {
     "id": "995ac4ed6222a706",
     "type": "tab",
-    "label": "d#266 Day / Night Grid Control",
+    "label": "d#267 Day / Night Grid Control",
     "disabled": false,
     "info": ""
   },
@@ -6196,13 +6196,18 @@
     "type": "function",
     "z": "995ac4ed6222a706",
     "name": "Record sensor temperatures",
-    "func": "// Record real, fresh Devices readings, not synthetic samples of sleeping sensors.\nconst model = msg.payload;\nif (!model || !Array.isArray(model.temperatureSensors)) return null;\nconst dir = '/data/home/nodered/grid-control-logs/temperatures';\nconst logged = context.get('logged') || {};\nconst rows = {};\nconst clock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Oslo', year: 'numeric', month: '2-digit', day: '2-digit' });\nconst dayOf = (t) => {\n    const p = Object.fromEntries(clock.formatToParts(t).map((p) => [p.type, p.value]));\n    return p.year + '-' + p.month + '-' + p.day;\n};\nfor (const s of model.temperatureSensors) {\n    if (!s || typeof s.key !== 'string' || !s.online || !Number.isFinite(s.value) || !Number.isFinite(s.t) || s.t <= 0 || s.t > Date.now() + 5000) continue;\n    if (s.key.startsWith('hp:') || s.key.startsWith('air-monitor:') || ['acc:Temperature', 'plate:Temperature'].includes(s.key)) continue;\n    const key = s.t + ':' + s.value;\n    if (logged[s.key] === key) continue;\n    const day = dayOf(s.t);\n    (rows[day] = rows[day] || []).push(JSON.stringify({ key: s.key, t: s.t, value: s.value }));\n    logged[s.key] = key;\n}\ncontext.set('logged', logged);\nconst today = dayOf(Date.now());\nconst cleanup = context.get('pruneDay') === today ? null : { topic: 'prune', payload: '--prune' };\nif (cleanup) context.set('pruneDay', today);\nreturn [Object.entries(rows).map(([day, lines]) => ({ filename: dir + '/' + day + '.jsonl', payload: lines.join('\\n') + '\\n' })),\n    { filename: dir + '/catalog.json', payload: JSON.stringify({ updated: model.updated, sensors: model.temperatureSensors, motionId: model.motionSensorId || '' }) }, cleanup];",
+    "func": "// Record real, fresh Devices readings, not synthetic samples of sleeping sensors.\nconst model = msg.payload;\nif (!model || !Array.isArray(model.temperatureSensors)) return null;\nconst dir = '/data/home/nodered/grid-control-logs/temperatures';\nconst logged = { ...context.get('logged') };\nconst rows = {};\nfunction compactFile(filename) {\n    let fd;\n    try { fd = fs.openSync(filename, 'r'); }\n    catch (err) {\n        if (err.code === 'ENOENT') return true;\n        throw err;\n    }\n    try {\n        const first = Buffer.alloc(1);\n        return fs.readSync(fd, first, 0, 1, 0) === 1 && first.toString() === '[';\n    } finally {\n        fs.closeSync(fd);\n    }\n}\nconst clock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Oslo', year: 'numeric', month: '2-digit', day: '2-digit' });\nconst dayOf = (t) => {\n    const p = Object.fromEntries(clock.formatToParts(t).map((p) => [p.type, p.value]));\n    return p.year + '-' + p.month + '-' + p.day;\n};\nfor (const s of model.temperatureSensors) {\n    if (!s || typeof s.key !== 'string' || !s.online || !Number.isFinite(s.value) || !Number.isFinite(s.t) || s.t <= 0 || s.t > Date.now() + 5000) continue;\n    if (s.key.startsWith('hp:') || s.key.startsWith('air-monitor:') || ['acc:Temperature', 'plate:Temperature'].includes(s.key)) continue;\n    const key = s.t + ':' + s.value;\n    if (logged[s.key] === key) continue;\n    const day = dayOf(s.t);\n    (rows[day] = rows[day] || []).push({ key: s.key, t: s.t, value: s.value });\n    logged[s.key] = key;\n}\nconst writes = Object.entries(rows).map(([day, samples]) => {\n    const filename = dir + '/' + day + '.jsonl';\n    const compact = compactFile(filename);\n    const payload = samples.map(s => JSON.stringify(compact ? [s.key, s.t, s.value] : s)).join('\\n') + '\\n';\n    return { filename, payload };\n});\ncontext.set('logged', logged);\nconst today = dayOf(Date.now());\nconst cleanup = context.get('pruneDay') === today ? null : { topic: 'prune', payload: '--prune' };\nif (cleanup) context.set('pruneDay', today);\nreturn [writes,\n    { filename: dir + '/catalog.json', payload: JSON.stringify({ updated: model.updated, sensors: model.temperatureSensors, motionId: model.motionSensorId || '' }) }, cleanup];",
     "outputs": 3,
     "timeout": 0,
     "noerr": 0,
     "initialize": "",
     "finalize": "",
-    "libs": [],
+    "libs": [
+      {
+        "var": "fs",
+        "module": "fs"
+      }
+    ],
     "x": 2900,
     "y": 2480,
     "wires": [
