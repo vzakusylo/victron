@@ -1,0 +1,239 @@
+<style>
+.bk-wrap { padding: 8px 4px; }
+.bk-title { font-size: 20px; font-weight: 700; margin-bottom: 4px; }
+.bk-sub { font-size: 12px; opacity: 0.7; margin-bottom: 12px; }
+.bk-card { border: 1px solid rgba(0,0,0,0.1); border-radius: 12px; padding: 12px; margin-bottom: 12px; }
+.bk-card h3 { margin: 0 0 8px 0; font-size: 15px; }
+.bk-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
+.bk-btn { border: 0; border-radius: 999px; padding: 7px 14px; background: #0094ce; color: #fff; cursor: pointer; font-size: 13px; font-weight: 600; }
+.bk-btn[disabled] { opacity: 0.45; cursor: default; }
+.bk-btn.danger { background: #d9534f; }
+.bk-btn.small { padding: 4px 10px; font-size: 12px; text-decoration: none; display: inline-block; }
+.bk-status { padding: 8px 12px; border-radius: 10px; font-size: 13px; font-weight: 600; margin-bottom: 12px; background: rgba(0,148,206,0.12); color: #005f86; }
+.bk-status.ok { background: rgba(91,184,93,0.15); color: #2b8a3e; }
+.bk-status.error { background: rgba(217,83,79,0.15); color: #b52b27; }
+.bk-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.bk-table th, .bk-table td { padding: 6px 8px; border-bottom: 1px solid rgba(0,0,0,0.08); text-align: left; }
+.bk-table tr.selected { background: rgba(0,148,206,0.12); font-weight: 600; }
+.bk-tag { font-size: 10px; padding: 1px 6px; border-radius: 999px; background: rgba(0,0,0,0.08); margin-left: 4px; }
+.bk-tag.safety { background: #fff3cd; color: #8a6d1d; }
+.bk-tag.uploaded { background: #d8e8fb; color: #0f5ca8; }
+.bk-list { margin: 4px 0 0 18px; padding: 0; font-size: 12px; }
+.bk-list code { font-size: 11px; opacity: 0.75; }
+.bk-input { padding: 6px 8px; border: 1px solid rgba(0,0,0,0.2); border-radius: 8px; font-size: 13px; }
+.bk-warn { font-size: 12px; color: #b52b27; margin: 6px 0; }
+.bk-log { font-family: monospace; font-size: 11px; white-space: pre-wrap; max-height: 160px; overflow: auto; background: rgba(0,0,0,0.04); padding: 6px; border-radius: 8px; }
+.bk-root { font-size: 12px; margin: 8px 0; padding: 8px; border-radius: 8px; background: rgba(240,173,78,0.12); }
+.bk-cmd { font-family: monospace; font-size: 11px; white-space: pre-wrap; word-break: break-all; background: rgba(0,0,0,0.06); padding: 6px; border-radius: 6px; margin: 6px 0; }
+.bk-bar { height: 8px; border-radius: 999px; background: rgba(0,0,0,0.08); overflow: hidden; margin: 6px 0; }
+.bk-fill { height: 100%; background: #5cb85c; }
+</style>
+<div class="bk-wrap">
+  <div class="bk-title">Backup &amp; Restore</div>
+  <div class="bk-sub">One file with the full history and all setup of this device. Restore it on this or a new GX device.</div>
+
+  <div class="bk-status" ng-class="{'ok': st.result && st.result.ok && !st.busy, 'error': st.result && !st.result.ok}" ng-if="st.result || st.busy || uploadMessage">
+    <span ng-if="st.busy">⏳ {{st.result.message || ('Running ' + st.busy + '...')}}</span>
+    <span ng-if="!st.busy && st.result">{{st.result.message}}</span>
+    <div ng-if="uploadMessage" style="margin-top:4px;">{{uploadMessage}}</div>
+  </div>
+
+  <div class="bk-card">
+    <h3>1. Create backup</h3>
+    <div class="bk-row">
+      <button class="bk-btn" ng-click="create()" ng-disabled="st.busy">Create backup now</button>
+      <button class="bk-btn small" ng-click="refresh()" ng-disabled="st.busy">Refresh list</button>
+    </div>
+    <div ng-if="st.disk">
+      <div class="bk-bar"><div class="bk-fill" ng-style="{width: st.disk.usePct + '%'}"></div></div>
+      <div style="font-size:12px;">Disk: used {{st.disk.usedText}} of {{st.disk.totalText}} ({{st.disk.usePct}}%), free {{st.disk.availableText}} &nbsp;|&nbsp; running as <b>{{st.user || '?'}}</b></div>
+    </div>
+    <div style="font-size:12px; margin-top:6px;">Included when present on the device:</div>
+    <ul class="bk-list">
+      <li ng-repeat="item in st.contents track by item.path">{{item.label}} <code>{{item.path}}</code></li>
+    </ul>
+  </div>
+
+  <div class="bk-card">
+    <h3>Data archive by e-mail</h3>
+    <div style="font-size:12px;">Energy and heating data (energy CSV, heat pump recorder, automation log, daily logs) as one <code>.tar.gz</code> attachment, sent to the alert e-mail address. Settings and flows are not included, use a full backup for those.</div>
+    <div class="bk-row">
+      <select class="bk-input" ng-model="mailForm.days" ng-options="o.v as o.t for o in mailPeriods"></select>
+      <button class="bk-btn" ng-click="mailNow()">Send by e-mail now</button>
+    </div>
+    <div role="status" aria-atomic="true">{{st.mailNotice || (st.result.action === 'mail' ? st.result.message : '')}}</div>
+    <div style="font-size:12px;">Weekly: every Monday 07:00, last 7 days.<span ng-if="st.mail && st.mail.nextText"> Next: <b>{{st.mail.nextText}}</b></span></div>
+    <div style="font-size:12px;" ng-if="st.mail && st.mail.lastAt" ng-style="{color: st.mail.lastOk ? '#2b8a3e' : '#b52b27'}">Last ({{st.mail.lastAuto ? 'weekly' : 'button'}}, {{st.mail.lastAtText}}): {{st.mail.lastText}}</div>
+  </div>
+
+  <div class="bk-card">
+    <h3>2. Backups on this device</h3>
+    <div ng-if="!st.backups || !st.backups.length" style="font-size:13px; opacity:0.7;">No backups yet.</div>
+    <table class="bk-table" ng-if="st.backups && st.backups.length">
+      <thead><tr><th></th><th>Name</th><th>Date</th><th>Size</th><th></th></tr></thead>
+      <tbody>
+        <tr ng-repeat="b in st.backups track by b.name" ng-class="{'selected': b.name === form.name}">
+          <td><input type="radio" name="bk-select" ng-checked="b.name === form.name" ng-click="select(b.name)"></td>
+          <td>{{b.name}} <span class="bk-tag" ng-class="b.kind" ng-if="b.kind !== 'backup'">{{b.kind === 'safety' ? 'auto before restore' : 'uploaded'}}</span></td>
+          <td>{{b.date}}</td>
+          <td>{{b.sizeText}}</td>
+          <td style="white-space:nowrap;"><a class="bk-btn small" ng-href="{{downloadUrl(b.name)}}" target="_blank" download>Download</a> <button class="bk-btn small danger" ng-click="remove(b.name)" ng-disabled="st.busy">Delete</button></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="bk-card">
+    <h3>3. Upload a backup file</h3>
+    <div class="bk-row">
+      <input type="file" accept=".gz,.tar.gz,application/gzip" class="bk-input" id="bk-upload-file">
+      <button class="bk-btn" ng-click="upload()" ng-disabled="uploading || st.busy">{{uploading ? 'Uploading...' : 'Upload'}}</button>
+    </div>
+    <div style="font-size:12px; opacity:0.7;">Uploading only stores the file. Restore it in step 4.</div>
+  </div>
+
+  <div class="bk-card">
+    <h3>4. Restore</h3>
+    <div style="font-size:13px;">Selected: <b>{{form.name || 'none, select a backup in step 2'}}</b></div>
+    <div class="bk-row">
+      <label><input type="checkbox" ng-model="form.restartNodeRed"> Restart Node-RED after restore (loads restored flows)</label>
+    </div>
+    <div class="bk-row">
+      <label><input type="checkbox" ng-model="form.enableDrivers"> Re-enable restored drivers (runs <code>enable.sh</code> of e.g. dbus-serialbattery, then reboot the GX device)</label>
+    </div>
+    <div class="bk-row">
+      <label><input type="checkbox" ng-model="form.restoreVenusSettings"> Also restore Venus OS settings (<code>/data/conf/settings.xml</code>, needs reboot)</label>
+    </div>
+    <div class="bk-warn" ng-if="form.restoreVenusSettings">Venus OS settings include ESS, DVCC, device instances and network setup. On a different GX device check every setting after the reboot.</div>
+    <div class="bk-root" ng-if="st.user && st.user !== 'root'">
+      <b>Node-RED runs as {{st.user}}, not root.</b> The dashboard restore brings back the history, dashboard settings and Node-RED files,
+      but cannot write root-owned paths (<code>/data/apps</code> drivers, <code>/data/etc</code>, <code>rc.local</code>, <code>settings.xml</code>) or run <code>enable.sh</code>.
+      For a full restore (e.g. on a new device) run this over SSH as root instead:
+      <div class="bk-cmd">{{rootRestoreCommand()}}</div>
+      <button class="bk-btn small" ng-click="copyCommand()" ng-disabled="!form.name">Copy command</button> <span style="font-size:12px;">{{copyMessage}}</span>
+    </div>
+    <div class="bk-warn">Files from the backup overwrite files with the same name. A <b>pre-restore</b> backup of the current state is created first.</div>
+    <div class="bk-row">
+      <input class="bk-input" ng-model="form.confirm" placeholder="Type RESTORE to confirm">
+      <button class="bk-btn danger" ng-click="restore()" ng-disabled="st.busy || !form.name || form.confirm !== 'RESTORE'">Restore selected backup</button>
+    </div>
+  </div>
+
+  <div class="bk-card" ng-if="st.result && (st.result.included.length || st.result.restored.length || st.result.failed.length || st.result.skipped.length || st.result.log.length)">
+    <h3>Last operation details</h3>
+    <div ng-if="st.result.included.length" style="font-size:12px;">Included: {{st.result.included.length}} item(s)</div>
+    <div ng-if="st.result.restored.length" style="font-size:12px;">Restored: <span ng-repeat="p in st.result.restored">/{{p}}{{$last ? '' : ', '}}</span></div>
+    <div ng-if="st.result.failed.length" style="font-size:12px; color:#b52b27;">Failed: <span ng-repeat="p in st.result.failed">/{{p}}{{$last ? '' : ', '}}</span></div>
+    <div ng-if="st.result.skipped.length" style="font-size:12px;">Skipped: <span ng-repeat="p in st.result.skipped">{{p}}{{$last ? '' : ', '}}</span></div>
+    <div ng-if="st.result.log.length" style="font-size:12px; margin-top:6px;">Warnings (unreadable files are skipped, the archive is still valid):</div>
+    <div ng-if="st.result.log.length" class="bk-log">{{st.result.log.join('\n')}}</div>
+  </div>
+</div>
+<script>
+(function(scope) {
+    scope.st = scope.st || { backups: [], contents: [] };
+    scope.form = scope.form || { name: '', confirm: '', restartNodeRed: true, enableDrivers: true, restoreVenusSettings: false };
+    scope.uploading = false;
+    scope.uploadMessage = '';
+
+    // Node-RED http endpoints live next to the dashboard (`/ui`), also behind a proxy prefix.
+    function basePath() {
+        var path = window.location.pathname || '/';
+        var index = path.indexOf('/ui');
+        return (index >= 0 ? path.substring(0, index) : '') + '/';
+    }
+
+    scope.downloadUrl = function(name) {
+        return basePath() + 'grid-backup/download?name=' + encodeURIComponent(name);
+    };
+    scope.refresh = function() {
+        scope.send({ topic: 'backup-command', payload: { action: 'refresh' } });
+    };
+    scope.create = function() {
+        scope.send({ topic: 'backup-command', payload: { action: 'create' } });
+    };
+    scope.mailPeriods = [{ v: 7, t: 'Last 7 days' }, { v: 31, t: 'Last 31 days' }, { v: 0, t: 'All history' }];
+    scope.mailForm = scope.mailForm || { days: 7 };
+    scope.mailNow = function() {
+        scope.send({ topic: 'backup-command', payload: { action: 'mail', days: scope.mailForm.days } });
+    };
+    scope.select = function(name) {
+        scope.form.name = name;
+        scope.form.confirm = '';
+    };
+    scope.remove = function(name) {
+        if (!window.confirm('Delete backup ' + name + ' from the device?\nThis cannot be undone. Download it first if you still need it.')) {
+            return;
+        }
+        if (scope.form.name === name) {
+            scope.form.name = '';
+        }
+        scope.send({ topic: 'backup-command', payload: { action: 'delete', name: name } });
+    };
+    scope.rootRestoreCommand = function() {
+        var file = '/data/home/nodered/grid-control-backups/' + (scope.form.name || '<select a backup>');
+        return 'tar -xzf ' + file + ' -C / --exclude=data/conf/settings.xml'
+            + ' && { [ ! -f /data/apps/dbus-serialbattery/enable.sh ] || bash /data/apps/dbus-serialbattery/enable.sh; }'
+            + ' && reboot';
+    };
+    scope.copyCommand = function() {
+        var text = scope.rootRestoreCommand();
+        var done = function(ok) { scope.$evalAsync(function() { scope.copyMessage = ok ? 'Copied' : 'Select the text and copy it manually'; }); };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(function() { done(true); }, function() { done(false); });
+        } else {
+            done(false);
+        }
+    };
+    scope.restore = function() {
+        scope.send({ topic: 'backup-command', payload: {
+            action: 'restore',
+            name: scope.form.name,
+            confirm: scope.form.confirm,
+            restartNodeRed: Boolean(scope.form.restartNodeRed),
+            enableDrivers: Boolean(scope.form.enableDrivers),
+            restoreVenusSettings: Boolean(scope.form.restoreVenusSettings)
+        } });
+        scope.form.confirm = '';
+    };
+    scope.upload = function() {
+        var input = document.getElementById('bk-upload-file');
+        var file = input && input.files && input.files[0];
+        if (!file) {
+            scope.uploadMessage = 'Choose a .tar.gz backup file first.';
+            return;
+        }
+        var data = new FormData();
+        data.append('backup', file, file.name);
+        scope.uploading = true;
+        scope.uploadMessage = 'Uploading ' + file.name + '...';
+        fetch(basePath() + 'grid-backup/upload', { method: 'POST', body: data, credentials: 'same-origin' })
+            .then(function(response) { return response.json().catch(function() { return { ok: false, error: 'HTTP ' + response.status }; }); })
+            .then(function(result) {
+                scope.$evalAsync(function() {
+                    scope.uploading = false;
+                    scope.uploadMessage = result.ok ? ('Uploaded as ' + result.name) : ('Upload failed: ' + result.error);
+                    if (result.ok) {
+                        scope.form.name = result.name;
+                        input.value = '';
+                    }
+                });
+            })
+            .catch(function(error) {
+                scope.$evalAsync(function() {
+                    scope.uploading = false;
+                    scope.uploadMessage = 'Upload failed: ' + error;
+                });
+            });
+    };
+
+    scope.$watch('msg', function(msg) {
+        if (msg && msg.topic === 'backup-state' && msg.payload) {
+            // The selection is validated on the server, so a list that is still refreshing
+            // (e.g. right after an upload) must not clear it.
+            scope.st = msg.payload;
+        }
+    });
+    scope.refresh();
+})(scope);
+</script>
