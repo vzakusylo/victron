@@ -174,7 +174,6 @@ after on the GX (NR1 table). Grid control (energy controller) is the top priorit
 | DHW-RESTORE-STATUS | Show safety stop separately from confirmed heating restoration | open | HEATING currently describes the controller mode, not confirmed valve, curve, or DP 2 restoration. Show the stop reason and pending, confirmed, or failed restore separately; reuse HP-M1 confirmation and HP-M2 ownership where applicable. Cover a stop below target, delayed or failed restore, reconnect, and preservation of the defrost bypass. |
 | ARCHIVE-TIMEOUT-COMPAT | Verify the timeout interface if dated archive packing still fails after F4 | superseded | B3-ARCHIVE-TIMEOUT-APPLET confirmed that the GX BusyBox has no `timeout` applet. |
 | B2-WARMUP-BUTTON | Bug: clicking "Warm up the house: +4 °C for 3 h" on the Heat Pump page does nothing | open | Owner report 3 Dec, live GX d#270. Trace the template click and payload through node 40 to the curve offset, including mode, DHW and defrost guards. Show a reason if rejected. Cover with the unit harness and an Edge dashboard click if possible. |
-| B3-ARCHIVE-TIMEOUT-APPLET | Backup page "Send by e-mail now" and the Monday 07:00 weekly run fail when BusyBox lacks `timeout` | in progress: `b3-archive-timeout` | Owner report 3 Dec, live GX d#270. Probe for a usable timeout applet and fall back to a Node process-group watchdog for dated mail and month offload. Owner verifies the button after deploy. |
 | T-RESTORE-GX | Restore a real GX backup into Docker Test GX and compare it with the live GX | open | Owner request 3 Dec. Restore the full archive, start Node-RED and compare read-only: flow version and code hash, settings, context keys, dashboard tabs, grid setpoint, tier and heat-pump curve. Report differences. Run locally or by manual dispatch only; real backups and keys stay outside CI, the repository and the image. |
 | F1-DEPLOY-HEALTH | Store every post-deploy health result on the GX, so clicking an item in Deployment history shows its Post-deploy health later | open | Today the health check result lives only in the Deploy GX code run. Persist each result (time, `d#`, commit, checks and outcome) on the GX next to the deployment history, keep a bounded number of entries, and show it in the item's details. |
 | F2-LOAD-TELEMETRY | Record CPU / memory load over time, with enough detail to see which flow or node causes the load | open | For later investigation. Start from the NR1 sampler (`tools/gx/`, refactoring plan section 5); add per-flow / per-node attribution (e.g. message counts and function-node run time), store bounded history on the GX and add a view. Read-only, low overhead. |
@@ -233,6 +232,8 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+**B3-ARCHIVE-TIMEOUT-APPLET (#232, d#273 · i#101):** Backup page "Send by e-mail now" and the Monday 07:00 weekly run failed on the GX because BusyBox lacks `timeout` (owner report 3 Dec, live d#270). Dated mail and month offload now probe for a usable timeout applet and fall back to a Node process-group watchdog. Owner verifies the button after deploy.
 
 ### PERF-MEMORY (#231, d#271 · i#100)
 
