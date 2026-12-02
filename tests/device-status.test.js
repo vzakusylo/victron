@@ -51,3 +51,15 @@ test('device-status refresh coalesces concurrent requests and retries after the 
     assert.deepEqual(refresh(NOW + 33000), [cached, exec]);
     assert.equal(gx.flow.get('deviceStatusState').busySince, NOW + 33000);
 });
+
+test('successive samples keep fresh timestamps and watchdog status without another exec', () => {
+    const gx = loadNode('29 Build device status.js');
+    const read = now => gx.run({ topic: 'device-status-exec', payload: sample }, { now }).result;
+    const [first] = read(NOW);
+    const watchdog = { state: 'warning' };
+    gx.flow.set('bmsWatchdogState', watchdog);
+    const [second, exec] = read(NOW + 1000);
+    assert.equal(exec, null);
+    assert.deepEqual(second, { ...first, payload: { ...first.payload,
+        updatedAt: new Date(NOW + 1000).toISOString(), bmsWatchdog: watchdog } });
+});

@@ -43,6 +43,31 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 
 ## 3. Production backlog
 
+| ID | Task | State |
+|---|---|---|
+| PERF-HOTPATH-2 | Measure and optimize remaining dashboard and device hot paths | In progress: `perf-hotpath-2` |
+
+PERF-HOTPATH-2 synthetic benchmark (Node 24.11.1 on Windows, 500 warmup and 1,000 measured ticks per path;
+retained heap delta after GC, not total allocation). Direct dashboard payloads only; control and exec messages
+are excluded. Single-run figures are indicative, not GX timings; unchanged nodes are useful noise references.
+
+| Path | ms/tick before → after | Bytes/tick before → after | Retained KiB before → after |
+|---|---:|---:|---:|
+| 01 grid control | 0.0575 → 0.0380 | 0 → 0 | 210.2 → 191.9 |
+| 34 heat pump state | 0.0278 → 0.0274 | 0 → 0 | 59.3 → 40.8 |
+| 40 heat pump tick | 0.1375 → 0.1274 | 3268 → 3268 | 58.2 → -65.8 |
+| 29 device status sample result | 0.0440 → 0.0285 | 2096 → 2096 | 65.7 → 64.0 |
+| 29 device status refresh | 0.0057 → 0.0048 | 2096 → 2096 | 30.5 → 48.0 |
+| 14 hourly widgets | 0.0084 → 0.0089 | 2361 → 2361 | 24.7 → 9.9 |
+| 02 analytics | 0.0445 → 0.0192 | 2066 → 2066 | 67.9 → 15.3 |
+| 50 devices read result | 0.0353 → 0.0229 | 2429 → 2429 | 81.7 → 81.5 |
+| 50 devices refresh | 0.0140 → 0.0102 | 0 → 0 | 96.6 → 96.8 |
+| 57 temperature history request | 0.1674 → 0.0117 | 0 → 0 | 6.2 → 25.6 |
+| 57 temperature history result | 0.0044 → 0.0021 | 79 → 79 | 2.2 → 1.6 |
+
+Only 02, 29 and 57 changed. Kept publications intact: analytics refreshes templates without replay,
+device status includes fresh timestamps and watchdog readings, and node 50 also feeds temperature recording.
+
 ### Priority plan: test first, then split (decision 2026-11-21, [docs/test-first-performance-plan.md](docs/test-first-performance-plan.md))
 
 Priority: **grid control → heating → boiler**. A module is covered by green Test GX scenarios on master before it is

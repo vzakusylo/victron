@@ -1,5 +1,5 @@
 {
-  "i": 97,
+  "i": 98,
   "changes": [
     {
       "i": 1,
@@ -582,6 +582,12 @@
       "date": "2026-12-02",
       "pr": 228,
       "what": "Perf hot-path benchmark"
+    },
+    {
+      "i": 98,
+      "date": "2026-12-02",
+      "pr": null,
+      "what": "Perf hot-path round 2"
     }
   ]
 }

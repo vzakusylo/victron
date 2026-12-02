@@ -232,37 +232,30 @@ hourlyRows.forEach(row => {
         : null;
 });
 
-const allForecastHours = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, '0') + ':00');
-const forecastSurplusTodayWh = allForecastHours.reduce((sum, hourLabel) => {
-    const solarW = Object.prototype.hasOwnProperty.call(forecastHourlyMap, hourLabel)
-        ? forecastHourlyMap[hourLabel]
-        : 0;
-    const loadW = loadForecast.forecastMap[hourLabel] || 0;
-
-    return sum + Math.max(0, solarW - loadW);
-}, 0);
-const forecastPvToLoadTodayWh = allForecastHours.reduce((sum, hourLabel) => {
-    const solarW = Object.prototype.hasOwnProperty.call(forecastHourlyMap, hourLabel)
-        ? forecastHourlyMap[hourLabel]
-        : 0;
-    const loadW = loadForecast.forecastMap[hourLabel] || 0;
-
-    return sum + Math.min(solarW, loadW);
-}, 0);
+const allForecastHours = [];
+const solarSeries = [];
+const loadSeries = [];
+const surplusSeries = [];
+let forecastSurplusTodayWh = 0;
+let forecastPvToLoadTodayWh = 0;
+for (let hour = 0; hour < 24; hour++) {
+    const label = String(hour).padStart(2, '0') + ':00';
+    const solarW = Object.hasOwn(forecastHourlyMap, label) ? forecastHourlyMap[label] : 0;
+    const loadW = loadForecast.forecastMap[label] || 0;
+    const surplusW = Math.max(0, solarW - loadW);
+    allForecastHours.push(label);
+    solarSeries.push(solarW);
+    loadSeries.push(loadW);
+    surplusSeries.push(surplusW);
+    forecastSurplusTodayWh += surplusW;
+    forecastPvToLoadTodayWh += Math.min(solarW, loadW);
+}
 const forecastPvToBatteryTodayWh = forecastSurplusTodayWh;
 const forecastPvToGridTodayWh = 0;
 const forecastChart = {
     labels: allForecastHours,
     series: ['Adjusted solar forecast W', 'Forecast load W', 'Forecast surplus W'],
-    data: [
-        allForecastHours.map(hour => Object.prototype.hasOwnProperty.call(forecastHourlyMap, hour) ? forecastHourlyMap[hour] : 0),
-        allForecastHours.map(hour => loadForecast.forecastMap[hour] || 0),
-        allForecastHours.map(hour => {
-            const solarW = Object.prototype.hasOwnProperty.call(forecastHourlyMap, hour) ? forecastHourlyMap[hour] : 0;
-            const loadW = loadForecast.forecastMap[hour] || 0;
-            return Math.max(0, solarW - loadW);
-        })
-    ]
+    data: [solarSeries, loadSeries, surplusSeries]
 };
 
 const actualChart = {
@@ -362,7 +355,7 @@ const pendingPayload = {
 return [
     { payload: kpiPayload },
     { topic: 'analytics-actual-hourly', payload: [actualChart] },
-    allForecastHours.length ? { topic: 'analytics-forecast-solar', payload: [forecastChart] } : null,
+    { topic: 'analytics-forecast-solar', payload: [forecastChart] },
     { payload: diagnosticsPayload },
     { payload: { dateKey: todayKey, rows: hourlyRows } },
     { payload: pendingPayload }
