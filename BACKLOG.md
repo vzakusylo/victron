@@ -43,36 +43,6 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 
 ## 3. Production backlog
 
-### PERF-MEMORY — in progress (`perf-memory`)
-
-NR1, 15 minutes on the GX:
-
-| Metric | 22 Nov (d#207) | 2 Dec (d#269) |
-|---|---|---|
-| CPU | 20.5% | 18.5% |
-| RSS mean / max | 352 / 364 MiB | 375 / 395 MiB |
-| Spawns/h | ≥584 | 96 |
-
-`node --expose-gc tools/perf/heap-nodes.js [ref]`, Node v24.11.1, 24-hour synthetic runs
-(Payback loads 8,760 hours). Post-GC growth includes harness and JIT allocations; key release is
-the marginal heap drop when clearing the key, not an RSS estimate.
-
-| Node / key | Before, KiB | After, KiB |
-|---|---:|---:|
-| 42 Automation log, node growth | 313.2 | 282.5 |
-| 42 `days`, key release | 5.0 | 0.9 |
-| 46 Local sensors, node growth | 4080.7 | 4038.4 |
-| 46 `buf`, key release | 44.5 | <0.1 |
-| 48 Payback, node growth | 1275.2 | 981.3 |
-| 48 `hours` → `hourSeries`, key release | 1205.3 | 916.8 |
-
-The log retains at most 90 live day counts (the page shows 21); individual events and files are unchanged.
-Local sensors copy the incomplete line rather than pinning the completed chunk. Payback keeps all its inputs
-but discards the parsed row objects after packing them; read/save/reset outputs matched over 8,760 mixed hours.
-Reviewed bounded tracking, receipt and curve caches and checked template flags: four editor/navigator
-templates still have `storeOutMessages` enabled, with no NR4/NR8 replay regression found.
-These fixtures do not explain the GX's 23 MiB RSS increase. The owner re-runs NR1 on the GX after deployment.
-
 ### Priority plan: test first, then split (decision 2026-11-21, [docs/test-first-performance-plan.md](docs/test-first-performance-plan.md))
 
 Priority: **grid control → heating → boiler**. A module is covered by green Test GX scenarios on master before it is
@@ -260,6 +230,36 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+### PERF-MEMORY (#231, d#271 · i#100)
+
+NR1, 15 minutes on the GX:
+
+| Metric | 22 Nov (d#207) | 2 Dec (d#269) |
+|---|---|---|
+| CPU | 20.5% | 18.5% |
+| RSS mean / max | 352 / 364 MiB | 375 / 395 MiB |
+| Spawns/h | ≥584 | 96 |
+
+`node --expose-gc tools/perf/heap-nodes.js [ref]`, Node v24.11.1, 24-hour synthetic runs
+(Payback loads 8,760 hours). Post-GC growth includes harness and JIT allocations; key release is
+the marginal heap drop when clearing the key, not an RSS estimate.
+
+| Node / key | Before, KiB | After, KiB |
+|---|---:|---:|
+| 42 Automation log, node growth | 313.2 | 282.5 |
+| 42 `days`, key release | 5.0 | 0.9 |
+| 46 Local sensors, node growth | 4080.7 | 4038.4 |
+| 46 `buf`, key release | 44.5 | <0.1 |
+| 48 Payback, node growth | 1275.2 | 981.3 |
+| 48 `hours` → `hourSeries`, key release | 1205.3 | 916.8 |
+
+The log retains at most 90 live day counts (the page shows 21); individual events and files are unchanged.
+Local sensors copy the incomplete line rather than pinning the completed chunk. Payback keeps all its inputs
+but discards the parsed row objects after packing them; read/save/reset outputs matched over 8,760 mixed hours.
+Reviewed bounded tracking, receipt and curve caches and checked template flags: four editor/navigator
+templates still have `storeOutMessages` enabled, with no NR4/NR8 replay regression found.
+These fixtures do not explain the GX's 23 MiB RSS increase. The owner re-runs NR1 on the GX after deployment.
 
 - **F7-MONTH-OFFLOAD** (#230, d#270): Pack the oldest closed month, mail and rsync the complete archive, and require a single-use seven-day owner confirmation before removing unchanged source files. [Target setup](docs/gx-omarchy-backup.md): `omarchy:/home/user1/gx-backups` over SSH with the owner-created key `/data/home/root/.ssh/id_ed25519_gxbackup`, restricted to that folder on Omarchy. The owner will provision and verify restricted key access for `nodered`.
 
