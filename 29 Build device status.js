@@ -113,5 +113,5 @@ state.busySince = nowTs;
 flow.set(STATE_KEY, state);
 return [
     state.view ? { topic: 'device-status', payload: state.view } : null,
-    { topic: 'device-status-exec', payload: shellQuote(SCRIPT) }
+    { topic: 'device-status-exec', payload: shellQuote(samplerScript()) }
 ];
