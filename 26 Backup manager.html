@@ -63,6 +63,15 @@
     </div>
     <div role="status" aria-atomic="true">{{st.mailNotice || (st.result.action === 'mail' ? st.result.message : '')}}</div>
     <div style="font-size:12px;">Weekly: every Monday 07:00, last 7 days.<span ng-if="st.mail && st.mail.nextText"> Next: <b>{{st.mail.nextText}}</b></span></div>
+    <h3>Month offload</h3>
+    <div ng-if="!st.offloadConfigured">Offload target not configured.</div>
+    <div ng-if="st.offloadConfigured">
+      <button class="bk-btn" ng-disabled="st.busy" ng-click="offload()">Deliver oldest closed month</button>
+      <div ng-if="offloadLink">
+        <button class="bk-btn" ng-disabled="st.busy" ng-click="confirmOffload()">Confirm deletion of {{offloadMonth}}</button>
+      </div>
+    </div>
+    <div role="status">{{st.offloadMessage}}</div>
     <div style="font-size:12px;" ng-if="st.mail && st.mail.lastAt" ng-style="{color: st.mail.lastOk ? '#2b8a3e' : '#b52b27'}">Last ({{st.mail.lastAuto ? 'weekly' : 'button'}}, {{st.mail.lastAtText}}): {{st.mail.lastText}}</div>
   </div>
 
@@ -156,6 +165,20 @@
     scope.mailForm = scope.mailForm || { days: 7 };
     scope.mailNow = function() {
         scope.send({ topic: 'backup-command', payload: { action: 'mail', days: scope.mailForm.days } });
+    };
+    var offloadLink = typeof window !== 'undefined'
+        && /[?&]offload=((\d{4}-\d{2})\.[a-f0-9]{64}\.[a-f0-9]{64})(?:&|$)/.exec(window.location.hash);
+    if (offloadLink) {
+        scope.offloadLink = offloadLink[1];
+        scope.offloadMonth = offloadLink[2];
+    }
+    scope.offload = function() {
+        scope.send({ topic: 'backup-command', payload: { action: 'offload' } });
+    };
+    scope.confirmOffload = function() {
+        if (scope.offloadLink && window.confirm('Delete delivered month ' + scope.offloadMonth + ' from the GX?')) {
+            scope.send({ topic: 'backup-command', payload: { action: 'offload-confirm', confirmation: scope.offloadLink } });
+        }
     };
     scope.select = function(name) {
         scope.form.name = name;
