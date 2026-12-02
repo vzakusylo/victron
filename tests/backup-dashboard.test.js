@@ -75,7 +75,9 @@ test('offload commands dispatch only when configured and not busy', () => {
     assert.equal(started.payload.busy, 'offload');
     assert.equal(pack.backupAction, 'offload');
     assert.match(pack.payload, /exec node -e/);
-    assert.equal(gx.run(command, { now: NOW, env }).result[1], null);
+    const [busy, duplicate] = gx.run(command, { now: NOW, env }).result;
+    assert.match(busy.payload.offloadMessage, /still running/);
+    assert.equal(duplicate, null);
     gx.run({ topic: 'backup-exec', backupAction: 'offload', payload: '@@OFFLOAD Delivered' }, { now: NOW, env });
     const confirm = { topic: 'backup-command', payload: {
         action: 'offload-confirm', confirmation: `2026-10.${'a'.repeat(64)}.${'b'.repeat(64)}`

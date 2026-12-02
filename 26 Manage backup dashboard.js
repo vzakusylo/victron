@@ -299,6 +299,10 @@ if (msg.topic === 'backup-command' && msg.payload && typeof msg.payload === 'obj
     }
 
     if (state.busy) {
+        if (action === 'offload' || action === 'offload-confirm') {
+            state.offloadMessage = 'Busy: ' + state.busy + ' is still running.';
+            return emit(state, null, action);
+        }
         if (action === 'mail') {
             state.mailNotice = 'Busy: ' + state.busy + ' is still running.';
             return emit(state, null, action);
