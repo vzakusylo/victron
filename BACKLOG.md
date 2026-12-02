@@ -236,6 +236,8 @@ scenarios to the CI job.
 Synthetic benchmark (Node 24.11.1 on Windows, 500 warmup and 1,000 measured ticks per path;
 retained heap delta after GC, not total allocation). Direct dashboard payloads only; control and exec messages
 are excluded. Single-run figures are indicative, not GX timings; unchanged nodes are useful noise references.
+Node 01 receives steady inputs, so its unchanged dashboard snapshots are suppressed; zero bytes here does
+not estimate its publication volume on a live GX.
 
 | Path | ms/tick before → after | Bytes/tick before → after | Retained KiB before → after |
 |---|---:|---:|---:|
