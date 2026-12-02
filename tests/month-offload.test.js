@@ -9,9 +9,18 @@ const manager = fs.readFileSync(path.join(root, '26 Manage backup dashboard.js')
 const quote = manager.match(/function shellQuote\(script\) \{[\s\S]*?\n\}/)[0];
 const mail = fs.readFileSync(path.join(root, 'lib', 'backup', 'mail-scripts.js'), 'utf8');
 const source = fs.readFileSync(path.join(root, 'lib', 'backup', 'offload.js'), 'utf8');
-const { oldestOffloadMonth, offloadConfirmationError, offloadRsyncCommand, runMonthOffload } = new Function(
-    'require', quote + '\n' + mail + '\n' + source + '\nreturn { oldestOffloadMonth, offloadConfirmationError, offloadRsyncCommand, runMonthOffload };'
+const { oldestOffloadMonth, offloadConfirmationError, offloadRsyncCommand, runMonthOffload, backupTimeoutFallback } = new Function(
+    'require', quote + '\n' + mail + '\n' + source + '\nreturn { oldestOffloadMonth, offloadConfirmationError, offloadRsyncCommand, runMonthOffload, backupTimeoutFallback };'
 )(require);
+
+test('the watchdog preserves exit 127 when a command cannot be spawned', () => {
+    const { spawnSync } = require('node:child_process');
+    const result = spawnSync(process.execPath, ['-e', `(${backupTimeoutFallback})()`, '--', '1',
+        path.join(os.tmpdir(), 'nonexistent-gx-archive-command')], { encoding: 'utf8' });
+    assert.ifError(result.error);
+    assert.equal(result.status, 127, result.stderr);
+    assert.match(result.stderr, /ENOENT/);
+});
 
 test('selects only the oldest closed month with matching data', () => {
     assert.equal(oldestOffloadMonth(['2026-12', '2026-11', '2026-04', '2025-13'], '2026-12'), '2026-04');
