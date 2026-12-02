@@ -51,6 +51,19 @@ test('backup mail button starts the selected archive, reports busy, then shows t
     }
 });
 
+test('refresh clears mail busy feedback after the lock expires', () => {
+    const gx = loadNode('26 Manage backup dashboard.js');
+    const mail = { topic: 'backup-command', payload: { action: 'mail', days: 7 } };
+    gx.run(mail, { now: NOW });
+    const [busy] = gx.run(mail, { now: NOW + 1000 }).result;
+    assert.match(busy.payload.mailNotice, /still running/);
+    const [refreshed] = gx.run({
+        topic: 'backup-command', payload: { action: 'refresh' }
+    }, { now: NOW + 15 * 60 * 1000 + 1 }).result;
+    assert.equal(refreshed.payload.busy, '');
+    assert.equal(refreshed.payload.mailNotice, undefined);
+});
+
 test('backup exec keeps the dashboard and exec outputs in order and sorts the catalog newest first', () => {
     const gx = loadNode('26 Manage backup dashboard.js');
     const payload = [
