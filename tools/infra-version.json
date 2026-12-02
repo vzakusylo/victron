@@ -1,5 +1,5 @@
 {
-  "i": 95,
+  "i": 96,
   "changes": [
     {
       "i": 1,
@@ -570,6 +570,12 @@
       "date": "2026-12-01",
       "pr": 225,
       "what": "Cover dashboard archive mail clicks"
+    },
+    {
+      "i": 96,
+      "date": "2026-12-02",
+      "pr": null,
+      "what": "Compact new temperature history files"
     }
   ]
 }
