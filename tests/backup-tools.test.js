@@ -154,6 +154,8 @@ for (const mode of [7, 31, 'weekly']) {
         if (!weekly) outOfRange.push('air/' + oslo + '.csv', 'energy-' + oslo + '.log',
             'temperatures/' + firstUtc + '.jsonl', 'sensor-events/' + oslo + '.jsonl');
         const files = Object.fromEntries([...expected, ...outOfRange].map(file => [LOGS + file, 'synthetic']));
+        files[LOGS + 'temperatures/' + firstOslo + '.jsonl'] = '{"key":"room","t":1783339200000,"value":20}\n';
+        files[LOGS + 'temperatures/' + oslo + '.jsonl'] = '["room",1783944000000,21]\n';
         files['grid-control-config/email.json'] = 'synthetic config';
         const { sent, stdout, message } = runArchive(t, files,
             weekly ? { topic: 'backup-mail-tick' } : action('mail', mode), now);

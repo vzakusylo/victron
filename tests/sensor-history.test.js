@@ -61,12 +61,49 @@ test('toilet chart uses actual PIR/clear reports, not battery wakes, other devic
 });
 
 test('temperature recorder rejects stale/future values and does not resample a sleeping sensor', () => {
-    const n = loadNode('58 Record sensor temperatures.js');
+    const n = loadNode('58 Record sensor temperatures.js', undefined, undefined, { fs });
     const sensors = [{key:'room',name:'Room',t,value:21,online:true},
         {key:'stale',t,value:19,online:false},{key:'future',t:t+10000,value:20,online:true}];
     const msg = {payload:{temperatureSensors:sensors,updated:new Date(t).toISOString()}};
     assert.equal(n.run(msg,{now:t}).result[0].length,1);
     assert.equal(n.run(msg,{now:t+1000}).result[0].length,0);
+});
+
+test('temperature recorder preserves the format of each day across restarts without losing precision', test => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'temperature-format-'));
+    test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const folder = path.join(dir, 'temperatures');
+    fs.mkdirSync(folder);
+    const old = '2026-11-11';
+    const legacy = { key: 'room:Temperature', t: t - 86400000, value: 19.125 };
+    const line = row => JSON.stringify(row) + '\n';
+    const file = date => path.join(folder, date + '.jsonl');
+    fs.writeFileSync(file(old), line(legacy));
+    const run = (...samples) => {
+        const n = loadNode('58 Record sensor temperatures.js', undefined, undefined, {
+            fs: { ...fs, openSync: (name, flags) => fs.openSync(path.join(folder, path.basename(name)), flags) }
+        });
+        const [writes, catalog] = n.run({
+            payload: { temperatureSensors: samples.map(s => ({ ...s, online: true })) }
+        }, { now: t + 120000 }).result;
+        fs.writeFileSync(path.join(folder, 'catalog.json'), catalog.payload);
+        for (const { filename, payload } of writes) fs.appendFileSync(path.join(folder, path.basename(filename)), payload);
+    };
+    const late = { ...legacy, t: legacy.t + 60000 };
+    const fresh = { ...legacy, t, value: 21.123456789 };
+    const next = { ...fresh, t: t + 60000, value: -0.125 };
+    run(late, fresh);
+    run(next);
+    assert.equal(fs.readFileSync(file(old), 'utf8'), line(legacy) + line(late));
+    const compact = fs.readFileSync(file(day), 'utf8');
+    assert.equal(compact, [fresh, next].map(({ key, t, value }) => line([key, t, value])).join(''));
+    const result = read(day, dir);
+    assert.ok(result.days.includes(old));
+    assert.equal(read(old, dir).sensors[0].samples, 2);
+    const legacyText = line(fresh) + line(next);
+    assert.equal(Buffer.byteLength(legacyText) - Buffer.byteLength(compact), 36);
+    fs.writeFileSync(file(day), legacyText);
+    assert.deepEqual(result, read(day, dir));
 });
 
 test('cloud PIR history can identify the sole known motion sensor before a local wake, without guessing among several', () => {
@@ -189,11 +226,11 @@ test('recorder and reader count archived temperatures once, including redundant 
             {key:'room',name:'Room',t,value:21,online:true},
             {key:'acc:Temperature',name:'Accumulator',t,value:43,online:true},
             {key:'plate:Temperature',name:'Plate',t,value:32,online:true}];
-        const n = loadNode('58 Record sensor temperatures.js');
+        const n = loadNode('58 Record sensor temperatures.js', undefined, undefined, { fs });
         const msg = {payload:{temperatureSensors:sensors,updated:new Date(t).toISOString()}};
         const outputs = n.run(msg,{now:t}).result;
         const row = JSON.parse(outputs[0][0].payload);
-        assert.deepEqual(row,{key:'room',t,value:21});
+        assert.deepEqual(row,['room',t,21]);
         assert.equal(outputs[2].topic,'prune');
         assert.equal(outputs[2].payload,'--prune');
         assert.equal(n.run(msg,{now:t+1000}).result[2],null);
