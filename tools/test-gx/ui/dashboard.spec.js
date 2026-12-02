@@ -62,6 +62,16 @@ test('runtime menu matches the page inventory', async ({ page }) => {
     }
 });
 
+test('Backup mail button returns an archive result on Test GX', async ({ page }) => {
+    const backup = visible.find(entry => entry.id === 'ui-tab-backup-01');
+    const items = await openDashboard(page, [], { clicked: false, opening: true });
+    await items.nth(backup.menuIndex).click();
+    const card = page.locator('.bk-card').filter({ has: page.getByRole('heading', { name: 'Data archive by e-mail' }) });
+    await card.locator('select').selectOption({ label: 'All history' });
+    await card.getByRole('button', { name: 'Send by e-mail now' }).click();
+    await expect(card.getByRole('status')).toContainText('Data archive mailed (all history', { timeout: 30_000 });
+});
+
 for (const entry of visible) {
     test(`${entry.name} (${entry.id}) renders without browser errors`, async ({ page }) => {
         const errors = [];

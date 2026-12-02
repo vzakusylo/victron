@@ -1,3 +1,4 @@
+// #no-template-replay ["Backup manager"]
 // ==========================
 // LOGIC SUMMARY / CHANGE NOTES
 // ==========================
@@ -178,7 +179,9 @@ if (msg.topic === 'backup-exec') {
     state.backups = parsed.backups;
     state.disk = parsed.disk || state.disk;
     state.user = parsed.user || state.user;
-    state.busy = '';
+    if (action !== 'refresh') {
+        state.busy = '';
+    }
 
     if (action === 'mail') {
         const mail = mailState(state);
