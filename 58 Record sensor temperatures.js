@@ -14,7 +14,7 @@ function compactFile(filename) {
     }
     try {
         const first = Buffer.alloc(1);
-        return fs.readSync(fd, first, 0, 1, 0) === 1 && first.toString() === '[';
+        return fs.readSync(fd, first, 0, 1, 0) === 0 || first.toString() === '[';
     } finally {
         fs.closeSync(fd);
     }
