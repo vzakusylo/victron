@@ -303,6 +303,17 @@ test('default history day follows Oslo midnight even when the Node-RED server cl
     }
 });
 
+test('temperature history reuses its formatter and still switches day at Oslo midnight', () => {
+    const n = loadNode('57 Sensor history.js');
+    const read = (now, payload) => n.run({ topic: 'ui', payload }, { now }).result;
+    assert.equal(read('2026-07-01T21:59:59Z')[1].day, '2026-07-01');
+    const clock = n.context.get('historyDayFormatter');
+    assert.ok(clock instanceof Intl.DateTimeFormat);
+    assert.equal(read('2026-07-01T22:00:00Z')[1].day, '2026-07-02');
+    assert.equal(n.context.get('historyDayFormatter'), clock);
+    assert.equal(read('2026-07-01T22:00:00Z', { day: '2026-02-29' })[0].payload.error, 'Invalid calendar day.');
+});
+
 test('heat pump archives are not read; the air archive still is', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(),'sensor-history-'));
     try {

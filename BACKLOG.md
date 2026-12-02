@@ -231,6 +231,31 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
+### PERF-HOTPATH-2 (#229, d#269 · i#98)
+
+Synthetic benchmark (Node 24.11.1 on Windows, 500 warmup and 1,000 measured ticks per path;
+retained heap delta after GC, not total allocation). Direct dashboard payloads only; control and exec messages
+are excluded. Single-run figures are indicative, not GX timings; unchanged nodes are useful noise references.
+Node 01 receives steady inputs, so its unchanged dashboard snapshots are suppressed; zero bytes here does
+not estimate its publication volume on a live GX.
+
+| Path | ms/tick before → after | Bytes/tick before → after | Retained KiB before → after |
+|---|---:|---:|---:|
+| 01 grid control | 0.0575 → 0.0380 | 0 → 0 | 210.2 → 191.9 |
+| 34 heat pump state | 0.0278 → 0.0274 | 0 → 0 | 59.3 → 40.8 |
+| 40 heat pump tick | 0.1375 → 0.1274 | 3268 → 3268 | 58.2 → -65.8 |
+| 29 device status sample result | 0.0440 → 0.0285 | 2096 → 2096 | 65.7 → 64.0 |
+| 29 device status refresh | 0.0057 → 0.0048 | 2096 → 2096 | 30.5 → 48.0 |
+| 14 hourly widgets | 0.0084 → 0.0089 | 2361 → 2361 | 24.7 → 9.9 |
+| 02 analytics | 0.0445 → 0.0192 | 2066 → 2066 | 67.9 → 15.3 |
+| 50 devices read result | 0.0353 → 0.0229 | 2429 → 2429 | 81.7 → 81.5 |
+| 50 devices refresh | 0.0140 → 0.0102 | 0 → 0 | 96.6 → 96.8 |
+| 57 temperature history request | 0.1674 → 0.0117 | 0 → 0 | 6.2 → 25.6 |
+| 57 temperature history result | 0.0044 → 0.0021 | 79 → 79 | 2.2 → 1.6 |
+
+Only 02, 29 and 57 changed. Kept publications intact: analytics refreshes templates without replay,
+device status includes fresh timestamps and watchdog readings, and node 50 also feeds temperature recording.
+
 - **PERF-HOTPATH** (#228, d#268 · i#97): reuse the Oslo dashboard date within each UTC hour and reuse the DHW page model for its status line, keeping the two dashboard outputs independent. Grid write decisions and pacing are unchanged.
 
 Local benchmark (`node --expose-gc tools/perf/bench-nodes.js`, Windows, Node 24.11.1; 1,000 ticks after warm-up, one baseline run and median of three optimized runs). These are harness timings, not Cerbo GX measurements; retained heap deltas vary across runs.

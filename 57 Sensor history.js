@@ -13,10 +13,17 @@ if (msg.topic === 'read' || msg.topic === 'prune') {
         return [{ topic: 'sensorHistory', payload: { error: 'Cannot read sensor history; see Node-RED log.' } }, null];
     }
 }
-const clock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Oslo', year: 'numeric', month: '2-digit', day: '2-digit' });
-const parts = Object.fromEntries(clock.formatToParts(Date.now()).map((p) => [p.type, p.value]));
-const today = parts.year + '-' + parts.month + '-' + parts.day;
-const day = String(p.day || today);
+let day = p.day;
+if (!day) {
+    let clock = context.get('historyDayFormatter');
+    if (!clock || typeof clock.formatToParts !== 'function') {
+        clock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Oslo', year: 'numeric', month: '2-digit', day: '2-digit' });
+        context.set('historyDayFormatter', clock);
+    }
+    const parts = Object.fromEntries(clock.formatToParts(Date.now()).map((part) => [part.type, part.value]));
+    day = parts.year + '-' + parts.month + '-' + parts.day;
+}
+day = String(day);
 const dt = new Date(day + 'T00:00:00Z');
 if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(dt.getTime()) || dt.toISOString().slice(0, 10) !== day) {
     node.warn('Sensor history: invalid day');
