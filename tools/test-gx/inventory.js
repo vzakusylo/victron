@@ -100,6 +100,13 @@ function execText(n) {
   const literals = feeders.flatMap((f) => {
     const source = withoutComments(f.func || '');
     const values = source.match(STRING_LITERAL) || [];
+    const watchdog = "'  node -e '";
+    if (n.id === 'backup-exec-01' && source.includes(
+        `${watchdog} + shellQuote('(' + backupTimeoutFallback.toString() + ')()') + ' -- "$LEFT" "$@"'`
+    )) {
+      const index = values.indexOf(watchdog);
+      if (index >= 0) values[index] = 'backup process watchdog';
+    }
     if (f.id !== 'dv-fn-01' || n.id !== 'dv-exec-01') return values;
     const [predicate, input, meta, ids, output, command, tool] = ROOM_FILTER_LITERALS;
     const definition = `const roomFilter = ${predicate} +\n        ${input} +\n        ${meta} +\n        ${ids} +\n        ${output};`;

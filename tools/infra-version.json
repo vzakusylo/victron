@@ -1,5 +1,5 @@
 {
-  "i": 100,
+  "i": 101,
   "changes": [
     {
       "i": 1,
@@ -600,6 +600,12 @@
       "date": "2026-12-02",
       "pr": 231,
       "what": "Perf memory"
+    },
+    {
+      "i": 101,
+      "date": "2026-12-02",
+      "pr": null,
+      "what": "Handle missing GX timeout applets"
     }
   ]
 }

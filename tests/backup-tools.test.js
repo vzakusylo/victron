@@ -45,7 +45,7 @@ const NOW = '2026-07-12T22:30:00Z'; // Monday 00:30 in Oslo
 const backupNode = '26 Manage backup dashboard.js';
 const action = (action, days) => ({ topic: 'backup-command', payload: { action, days } });
 
-function runArchive(t, entries, command, now = NOW, { withoutFlock = false, lockHeld = false, packingStub = '', expectedStatus = 0 } = {}) {
+function runArchive(t, entries, command, now = NOW, { withoutFlock = false, lockHeld = false, packingStub = '', expectedStatus = 0, fallback = false, hang = false } = {}) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'backup-mail-test-'));
     t.after(() => fs.promises.rm(root, { recursive: true, force: true, maxRetries: 5 }));
     for (const [file, content] of Object.entries(entries)) {
@@ -96,9 +96,16 @@ console.log('{"ok":true}');
         script
     ].join('\n');
     const windows = process.platform === 'win32';
-    if (windows) script = script.replace('bounded node ', 'bounded node.exe ');
+    if (windows && !fallback) script = script.replace('bounded node ', 'bounded node.exe ');
+    if (hang) {
+        fs.mkdirSync(path.join(home, 'fake-bin'));
+        const tar = path.join(home, 'fake-bin', 'tar');
+        fs.writeFileSync(tar, '#!/bin/sh\ntrap "" TERM\nprintf partial > "$2"\nexec sleep 30\n', { mode: 0o755 });
+        script = script.replace('BUDGET=420', 'BUDGET=1')
+            .replace('START=$(uptime_seconds)', 'export PATH="$PWD/fake-bin:$PATH"\nSTART=$(uptime_seconds)');
+    }
     const shell = spawnSync(windows ? 'wsl.exe' : 'sh', windows ? ['-e', 'sh', '-s'] : ['-s'], {
-        cwd: root, input: (windows ? 'node() { node.exe "$@"; }\n' : '') +
+        cwd: root, input: (windows && !fallback ? 'node() { node.exe "$@"; }\n' : '') +
             'tar() { if [ "$1" = -czf ]; then echo "@@TEST_PACK"; fi; command tar "$@"; }\n' +
             'timeout() { case "$4" in tar) shift 4; tar "$@";; *) command timeout "$@";; esac; }\n' + script,
         encoding: 'utf8', timeout: 60000
@@ -232,7 +239,7 @@ archive_size() {
         if (secondsPerPack === 40) {
             assert.equal(packs, 11);
             assert.equal(sent, null);
-            assert.match(stdout, /@@ERROR Data archive interrupted/);
+            assert.match(stdout, /@@ERROR Data archive interrupted.*timed out after 420 s/);
         } else {
             assert.equal(packs, 17);
             assert.ok(sent.size <= 18 * MIB);
@@ -265,7 +272,7 @@ test('26: a signal interrupting a mail command still lists existing backups', t 
         [LOGS + 'energy-2026-07.csv']: 'core',
         ['grid-control-backups/' + backup]: 'backup'
     }, action('mail', 7), NOW, {
-        packingStub: 'timeout() { kill -TERM "$$"; }',
+        packingStub: 'timeout() { [ "$4" = true ] || kill -TERM "$$"; }',
         expectedStatus: 1
     });
     assert.equal(sent, null);
@@ -295,8 +302,7 @@ timeout() {
 
 for (const [status, error] of [
     [1, 'Archive delivery returned no receipt (node)'],
-    [124, 'Data archive interrupted (time budget exceeded): archive delivery (node)'],
-    [137, 'Data archive interrupted (SIGKILL): archive delivery (node)']
+    [137, 'Data archive interrupted (SIGKILL or timed out after 540 s): archive delivery (node)']
 ]) {
 test(`26: a sender failure without a receipt reports the right error (status ${status})`, t => {
     const { sent, stdout } = runArchive(t, { [LOGS + 'energy-2026-07.csv']: 'core' }, action('mail', 7), NOW, {
@@ -323,7 +329,7 @@ for (const [status, diagnostic] of [
     test(`26: weekly archive packing reports the tool error (status ${status})`, t => {
         const { sent, stdout, message, node } = runArchive(t, { [LOGS + 'energy-2026-07.csv']: 'core' },
             { topic: 'backup-mail-tick' }, '2026-07-13T05:00:00Z', {
-                packingStub: `timeout() { printf '%s\\n' 'first line' '${diagnostic}' >&2; return ${status}; }`
+                packingStub: `timeout() { [ "$4" != true ] || return 0; printf '%s\\n' 'first line' '${diagnostic}' >&2; return ${status}; }`
             });
         assert.equal(sent, null);
         const completed = node.run({ ...message, topic: 'backup-exec', payload: stdout }, {
@@ -374,6 +380,30 @@ busybox() {
     assert.ok(sent);
     assert.match(stdout, /@@MAIL \{"ok":true\}/);
 });
+
+for (const hang of [false, true]) {
+    test(`26: missing timeout applets ${hang ? 'still kill a stuck pack and clean staging' : 'still allow weekly mail'}`, t => {
+        if (process.platform === 'win32' && spawnSync('wsl.exe', ['-e', 'sh', '-c', 'command -v node']).status !== 0) {
+            return t.skip('fallback requires Linux Node.js in WSL');
+        }
+        const started = Date.now();
+        const { sent, stdout } = runArchive(t, { [LOGS + 'energy-2026-07.csv']: 'core' },
+            { topic: 'backup-mail-tick' }, '2026-07-13T05:00:00Z', {
+                fallback: true, hang,
+                packingStub: `archive_size() { wc -c < "$T"; }
+timeout() { echo 'timeout: applet not found' >&2; return 127; }
+busybox() { echo 'timeout: applet not found' >&2; return 127; }`
+            });
+        if (hang) {
+            assert.ok(Date.now() - started < 20000, 'the stuck process did not run to completion');
+            assert.equal(sent, null);
+            assert.match(stdout, /archive packing \(tar\) timed out after 1 s/);
+        } else {
+            assert.deepEqual(sent.entries, [LOGS + 'energy-2026-07.csv']);
+            assert.match(stdout, /@@MAIL \{"ok":true\}/);
+        }
+    });
+}
 
 test('26: dated mail refuses oversized core, even with optional files', t => {
     const { sent, stdout } = runArchive(t, {
