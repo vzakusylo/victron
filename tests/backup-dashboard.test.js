@@ -64,6 +64,27 @@ test('refresh clears mail busy feedback after the lock expires', () => {
     assert.equal(refreshed.payload.mailNotice, undefined);
 });
 
+test('offload commands dispatch only when configured and not busy', () => {
+    const gx = loadNode('26 Manage backup dashboard.js');
+    const env = { OFFLOAD_HOST: 'backup.example', OFFLOAD_CONFIRM_URL: 'https://dashboard.example/ui/#!/0' };
+    const command = { topic: 'backup-command', payload: { action: 'offload' } };
+    const [disabled, missing] = gx.run(command, { now: NOW }).result;
+    assert.equal(disabled.payload.offloadConfigured, false);
+    assert.equal(missing, null);
+    const [started, pack] = gx.run(command, { now: NOW, env }).result;
+    assert.equal(started.payload.busy, 'offload');
+    assert.equal(pack.backupAction, 'offload');
+    assert.match(pack.payload, /exec node -e/);
+    assert.equal(gx.run(command, { now: NOW, env }).result[1], null);
+    gx.run({ topic: 'backup-exec', backupAction: 'offload', payload: '@@OFFLOAD Delivered' }, { now: NOW, env });
+    const confirm = { topic: 'backup-command', payload: {
+        action: 'offload-confirm', confirmation: `2026-10.${'a'.repeat(64)}.${'b'.repeat(64)}`
+    } };
+    const [, remove] = gx.run(confirm, { now: NOW, env }).result;
+    assert.equal(remove.backupAction, 'offload-confirm');
+    assert.match(remove.payload, /exec node -e/);
+});
+
 test('backup exec keeps the dashboard and exec outputs in order and sorts the catalog newest first', () => {
     const gx = loadNode('26 Manage backup dashboard.js');
     const payload = [
