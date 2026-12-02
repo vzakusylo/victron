@@ -43,6 +43,18 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 
 ## 3. Production backlog
 
+| PERF-HOTPATH | In progress: `perf-hotpath` | Benchmark Node-RED hot paths; reuse the Oslo dashboard date within each UTC hour and build the DHW model once per automation tick. No change to grid write decisions or pacing. |
+
+PERF-HOTPATH local benchmark (`node --expose-gc tools/perf/bench-nodes.js`, Windows, Node 24.11.1; 1,000 ticks after warm-up, one baseline run and median of three optimized runs). These are harness timings, not Cerbo GX measurements; retained heap deltas vary across runs.
+
+| Node | Before (ms/tick) | After (ms/tick) |
+| --- | ---: | ---: |
+| 01 Grid control | 0.1159 | 0.0284 |
+| 40 Heat pump automations | 0.0682 | 0.0534 |
+| 29 Device status | 0.0186 | 0.0198 |
+| 34 Heat pump state | 0.0163 | 0.0150 |
+| 14 Hourly widgets | 0.0057 | 0.0049 |
+
 ### Priority plan: test first, then split (decision 2026-11-21, [docs/test-first-performance-plan.md](docs/test-first-performance-plan.md))
 
 Priority: **grid control → heating → boiler**. A module is covered by green Test GX scenarios on master before it is
