@@ -9,7 +9,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadNode, readSource } = require('./harness');
 
-test('one automation tick builds one DHW model and preserves both dashboard outputs', () => {
+test('one automation tick builds a DHW model per dashboard output, not another for status', () => {
     let builds = 0;
     const file = '40 Heat pump automations.js';
     const source = readSource(file).replace('function dhwModel() {', 'function dhwModel() { countDhwBuild();');
@@ -22,7 +22,9 @@ test('one automation tick builds one DHW model and preserves both dashboard outp
     assert.deepEqual(Object.fromEntries(Object.keys(page.payload.dhw).map(key => [key, view[key]])), page.payload.dhw);
     assert.equal(view.at, now);
     assert.deepEqual(view.status, { kind: 'idle', text: 'Idle: heat pump not connected / data stale', since: 0 });
-    assert.equal(builds, 1);
+    page.payload.dhw.shower.enabled = !view.shower.enabled;
+    assert.notEqual(page.payload.dhw.shower.enabled, view.shower.enabled);
+    assert.equal(builds, 2);
 });
 
 const S = 1000, MIN = 60 * S;
