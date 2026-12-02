@@ -231,6 +231,18 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
+- **PERF-HOTPATH** (#228, d#268 · i#97): reuse the Oslo dashboard date within each UTC hour and reuse the DHW page model for its status line, keeping the two dashboard outputs independent. Grid write decisions and pacing are unchanged.
+
+Local benchmark (`node --expose-gc tools/perf/bench-nodes.js`, Windows, Node 24.11.1; 1,000 ticks after warm-up, one baseline run and median of three optimized runs). These are harness timings, not Cerbo GX measurements; retained heap deltas vary across runs.
+
+| Node | Before (ms/tick) | After (ms/tick) |
+| --- | ---: | ---: |
+| 01 Grid control | 0.1159 | 0.0251 |
+| 40 Heat pump automations | 0.0682 | 0.0570 |
+| 29 Device status | 0.0186 | 0.0194 |
+| 34 Heat pump state | 0.0163 | 0.0143 |
+| 14 Hourly widgets | 0.0057 | 0.0046 |
+
 - **F6-COMPACT-DATA** (#226, d#267): Inventoried stored files and compacted new room-temperature days without rewriting old files or reducing precision. Synthetic size: 100,224 to 74,304 B/day. Remaining sets are tracked separately.
 
 - **F5-SEND-MAIL-BUTTON** (#225, d#266): The button suppressed clicks while busy and feedback appeared outside the mail card. Show start, busy, sent and errors inline, preserve the busy lock across refresh replies, and disable command replay.

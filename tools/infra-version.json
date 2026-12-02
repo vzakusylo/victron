@@ -1,5 +1,5 @@
 {
-  "i": 96,
+  "i": 97,
   "changes": [
     {
       "i": 1,
@@ -576,6 +576,12 @@
       "date": "2026-12-02",
       "pr": null,
       "what": "Compact new temperature history files"
+    },
+    {
+      "i": 97,
+      "date": "2026-12-02",
+      "pr": 228,
+      "what": "Perf hot-path benchmark"
     }
   ]
 }
