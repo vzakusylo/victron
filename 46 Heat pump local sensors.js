@@ -28,6 +28,7 @@
 // 2. d#137: own node ids hpls-* (d#135 had taken the ids of the Automation log nodes by mistake).
 // 3. d#138: DPs missing in a wake (null) are not sent, so 34 keeps their last value.
 // 4. d#210: a JSON null line no longer drops the rest of the chunk (TGX7-LOCAL-NULL).
+// 5. Copy the buffered tail so it cannot retain the whole stdout chunk.
 // ==========================
 
 const SENSORS = {
@@ -42,7 +43,8 @@ if (msg.topic === 'local' && (msg.payload === undefined || msg.payload === '' ||
 
 const text = (context.get('buf') || '') + (Buffer.isBuffer(msg.payload) ? msg.payload.toString('utf8') : String(msg.payload || ''));
 const lines = text.split('\n');
-context.set('buf', lines.pop().slice(-4000));
+const tail = lines.pop().slice(-4000);
+context.set('buf', tail ? Buffer.from(tail, 'utf16le').toString('utf16le') : '');
 const lastT = context.get('lastT') || {};
 const local = flow.get('localSensors') || {};
 const out = [];

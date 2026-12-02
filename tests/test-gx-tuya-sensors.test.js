@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 const { loadNode, loadHeatPumpState, readSource } = require('./harness');
 
 const NOW = Date.parse('2026-11-16T19:00:00Z');
@@ -37,6 +38,30 @@ function fixture({ cloudEnabled = false } = {}) {
 function reading(id, t, fields = {}) {
     return JSON.stringify({ kind: 'reading', id, t, ...fields }) + '\n';
 }
+
+test('the buffered partial line does not retain processed stdout', () => {
+    execFileSync(process.execPath, ['--expose-gc', '-e', `
+        const assert = require('node:assert/strict');
+        const { loadNode } = require(${JSON.stringify(require.resolve('./harness'))});
+        const sensor = loadNode('46 Heat pump local sensors.js');
+        const now = ${NOW};
+        const line = ${JSON.stringify(reading(ACC, NOW, { temp: 24 }))};
+        const split = 30;
+        function feedLargeChunk() {
+            return sensor.run({ topic: 'local',
+                payload: ' '.repeat(8 * 1024 * 1024) + '\\n' + line.slice(0, split) }, { now }).result;
+        }
+        global.gc();
+        const before = process.memoryUsage().heapUsed;
+        assert.equal(feedLargeChunk(), null);
+        global.gc();
+        assert.ok(process.memoryUsage().heapUsed - before < 4 * 1024 * 1024,
+            'a short buffered line must not pin the 8 MiB stdout string');
+        assert.equal(sensor.context.get('buf'), line.slice(0, split));
+        const { result } = sensor.run({ topic: 'local', payload: line.slice(split) }, { now });
+        assert.equal(result[0][0].payload.data.dps.temp, 24);
+    `]);
+});
 
 test('disabled cloud polling drops cached cloud readings but leaves local readings alone', () => {
     const gx = fixture();
