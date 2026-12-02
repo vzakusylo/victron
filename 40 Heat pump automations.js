@@ -294,13 +294,13 @@ function armAfterDefrost() {
 }
 // #include lib/heat-pump/rule-view.js
 // #include lib/heat-pump/dashboard-model.js
-function model() {
+function model(dhw = dhwModel()) {
     const f = context.get('flag') || flag;
     const sq = context.get('seqs') || {};
     const shadow = flow.get(HP_SHADOW_KEY) || {};
     return {
         ...buildDashboardModel(now, settings, st, f, RULES, runtime, sq, modeOf, RUNS, RUNS_FAILED),
-        dhw: dhwModel(),
+        dhw,
         queue: (context.get('queue') || []).length,
         shadowDisagreements: shadow.disagreements || 0,
         shadowSameWriterSupersessions: shadow.sameWriterSupersessions || 0,
@@ -972,11 +972,12 @@ kickTick();
 ownerCurveTick();
 idleTick();
 // d#134: the Heat Pump page (34 / 35) draws the boiler curve next to the heating curve
-publishView();
+const dhwView = dhwModel();
+publishView(dhwView);
 persist();
 const liveCount = RULES.filter((r) => modeOf(r.id) === 'live').length;
 const running = Object.keys(context.get('seqs') || {}).length;
 node.status({ fill: settings.master ? 'green' : 'grey', shape: running ? 'dot' : 'ring',
     text: 'master ' + (settings.master ? 'ON' : 'OFF') + ' · on ' + liveCount + '/' + RULES.length + ' · flag ' + ((context.get('flag') || flag).on ? 'ON' : 'OFF') + (running ? ' · running ' + running : '') });
-return [{ payload: model() }, null, null, null, null, null];
+return [{ payload: model(dhwView) }, null, null, null, null, null];
 }
