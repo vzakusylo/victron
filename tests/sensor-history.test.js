@@ -75,10 +75,12 @@ test('temperature recorder preserves the format of each day across restarts with
     const folder = path.join(dir, 'temperatures');
     fs.mkdirSync(folder);
     const old = '2026-11-11';
+    const empty = '2026-11-10';
     const legacy = { key: 'room:Temperature', t: t - 86400000, value: 19.125 };
     const line = row => JSON.stringify(row) + '\n';
     const file = date => path.join(folder, date + '.jsonl');
     fs.writeFileSync(file(old), line(legacy));
+    fs.writeFileSync(file(empty), '');
     const run = (...samples) => {
         const n = loadNode('58 Record sensor temperatures.js', undefined, undefined, {
             fs: { ...fs, openSync: (name, flags) => fs.openSync(path.join(folder, path.basename(name)), flags) }
@@ -92,8 +94,10 @@ test('temperature recorder preserves the format of each day across restarts with
     const late = { ...legacy, t: legacy.t + 60000 };
     const fresh = { ...legacy, t, value: 21.123456789 };
     const next = { ...fresh, t: t + 60000, value: -0.125 };
-    run(late, fresh);
+    const first = { ...legacy, t: legacy.t - 86400000 };
+    run(late, fresh, first);
     run(next);
+    assert.equal(fs.readFileSync(file(empty), 'utf8'), line([first.key, first.t, first.value]));
     assert.equal(fs.readFileSync(file(old), 'utf8'), line(legacy) + line(late));
     const compact = fs.readFileSync(file(day), 'utf8');
     assert.equal(compact, [fresh, next].map(({ key, t, value }) => line([key, t, value])).join(''));
