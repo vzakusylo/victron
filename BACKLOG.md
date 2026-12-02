@@ -174,7 +174,6 @@ after on the GX (NR1 table). Grid control (energy controller) is the top priorit
 | F2-LOAD-TELEMETRY | Record CPU / memory load over time, with enough detail to see which flow or node causes the load | open | For later investigation. Start from the NR1 sampler (`tools/gx/`, refactoring plan section 5); add per-flow / per-node attribution (e.g. message counts and function-node run time), store bounded history on the GX and add a view. Read-only, low overhead. |
 | F3-ROOM-TEMPS | Rooms temperature control page: all room temperatures in one place, plus room heating control | open | Include every room sensor. Add the **Voksen sover** (adult bedroom) heater: Tuya local (Wi-Fi) `192.168.1.148`, protocol v3.5, device "4-433", four switches (Switch, Switch 2, Switch 3, Switch 4). |
 | F3-VOKSEN-RULE | Voksen heater rule by temperature | open | Below -10 °C: Switch 3; -9 to 0 °C: Switch 2; above 0 °C: Switch 1 (one switch on at a time). To confirm before building: which temperature (outdoor or room), the gap between -10 and -9 °C, hysteresis, and what Switch 4 is for. |
-| F6-COMPACT-DATA | Compact format for all stored data | in progress: `f6-compact-data` | GX disk now: 399.5 MB used of 1.11 GB (37 %), 666.3 MB free, Node-RED runs as `nodered`. Inventory every stored file (history, logs, context, archives), measure each, and move to a compact format (e.g. fewer repeated keys, rounded numbers, compressed old days) with readers kept compatible. Measure before and after. |
 | F6-HEATPUMP | Evaluate remaining recorder savings | open | Synthetic fixture: 54,546 B/day before existing hourly gzip, 15,378 B/day after; already compacted. |
 | F6-AIR | Evaluate compact air history | open | Estimate ~60 KB/day at one reading/minute; already CSV. |
 | F6-EVENTS | Evaluate compact sensor, automation, and notification events | open | Estimates: ~15 KB/100 sensor reports, ~18 KB/100 automation events, ~2.4 KB/24 grid notices, ~200 B/curve change. Validate raw UTCP and monitoring consumers before changing format. |
@@ -228,6 +227,8 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+- **F6-COMPACT-DATA** (#226, d#267): Inventoried stored files and compacted new room-temperature days without rewriting old files or reducing precision. Synthetic size: 100,224 to 74,304 B/day. Remaining sets are tracked separately.
 
 - **F5-SEND-MAIL-BUTTON** (#225, d#266): The button suppressed clicks while busy and feedback appeared outside the mail card. Show start, busy, sent and errors inline, preserve the busy lock across refresh replies, and disable command replay.
 
