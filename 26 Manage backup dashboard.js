@@ -1,3 +1,4 @@
+// #no-template-replay ["Backup manager"]
 // ==========================
 // LOGIC SUMMARY / CHANGE NOTES
 // ==========================
@@ -158,6 +159,7 @@ function formatBytes(bytes) {
 // #include lib/backup/view.js
 
 function startMail(state, days, auto) {
+    delete state.mailNotice;
     state.busy = 'mail';
     state.busySince = nowTs;
     state.result = { ok: true, action: 'mail', message: 'Packing and mailing the data archive (' + (days > 0 ? 'last ' + days + ' days' : 'all history') + ')...', at: new Date().toISOString(), included: [], restored: [], failed: [], skipped: [], log: [] };
@@ -169,6 +171,7 @@ const nowTs = Date.now();
 
 if (state.busy && nowTs - (Number(state.busySince) || 0) > BUSY_TIMEOUT_MS) {
     state.busy = '';
+    delete state.mailNotice;
 }
 
 if (msg.topic === 'backup-exec') {
@@ -178,7 +181,10 @@ if (msg.topic === 'backup-exec') {
     state.backups = parsed.backups;
     state.disk = parsed.disk || state.disk;
     state.user = parsed.user || state.user;
-    state.busy = '';
+    if (action !== 'refresh') {
+        state.busy = '';
+        delete state.mailNotice;
+    }
 
     if (action === 'mail') {
         const mail = mailState(state);
@@ -283,10 +289,15 @@ if (msg.topic === 'backup-command' && msg.payload && typeof msg.payload === 'obj
     }
 
     if (state.busy) {
+        if (action === 'mail') {
+            state.mailNotice = 'Busy: ' + state.busy + ' is still running.';
+            return emit(state, null, action);
+        }
         state.result = { ok: false, action, message: 'Busy: ' + state.busy + ' is still running.', at: new Date().toISOString(), included: [], restored: [], failed: [], skipped: [], log: [] };
         return emit(state, null, action);
     }
 
+    delete state.mailNotice;
     if (action === 'create') {
         state.busy = 'backup';
         state.busySince = nowTs;

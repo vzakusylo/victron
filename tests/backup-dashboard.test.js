@@ -2,8 +2,67 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadNode } = require('./harness');
+const { runInNewContext } = require('node:vm');
 
 const NOW = Date.parse('2026-11-22T12:00:00Z');
+
+test('backup mail button starts the selected archive, reports busy, then shows the sender result', () => {
+    const flows = require('../flows.json');
+    const template = flows.find(node => node.name === 'Backup manager');
+    const manager = flows.find(node => node.name === 'Manage backup dashboard');
+    const runner = flows.find(node => node.name === 'Run backup script');
+    assert.ok(template.wires[0].includes(manager.id));
+    assert.ok(manager.wires[0].includes(template.id));
+    assert.ok(manager.wires[1].includes(runner.id));
+    assert.ok(runner.wires[0].includes(manager.id));
+    const button = template.format.match(/<button[^>]+ng-click="(\w+)\(\)"[^>]*>Send by e-mail now<\/button>/);
+    assert.ok(button);
+    const gx = loadNode('26 Manage backup dashboard.js');
+    let response;
+    const scope = {
+        $watch() {},
+        send(msg) { response = gx.run(msg, { now: NOW }).result; }
+    };
+    runInNewContext(template.format.match(/<script>([\s\S]*?)<\/script>/)[1], { scope });
+    scope.mailForm.days = 31;
+    scope[button[1]]();
+    const [started, command] = response;
+    assert.equal(command.backupAction, 'mail');
+    assert.equal(command.mailDays, 31);
+    assert.equal(command.mailAuto, false);
+    assert.match(started.payload.result.message, /Packing and mailing/);
+
+    gx.run({ topic: 'backup-exec', backupAction: 'refresh', payload: '' }, { now: NOW });
+    scope[button[1]]();
+    assert.equal(response[1], null);
+    assert.match(response[0].payload.mailNotice, /mail is still running/);
+    assert.match(response[0].payload.result.message, /Packing and mailing/);
+    assert.doesNotMatch(button[0], /ng-disabled/);
+    assert.match(template.format, /role="status"[^>]+>{{st.mailNotice .*st.result.message/);
+
+    for (const [payload, expected] of [
+        ['@@ERROR Data archive interrupted (stopped or timed out)', /Data archive interrupted/],
+        ['@@MAIL {"ok":true}\n@@MAILFILES 2', /Data archive mailed/]
+    ]) {
+        const [result] = gx.run({ ...command, payload }, { now: NOW }).result;
+        assert.match(result.payload.result.message, expected);
+        assert.equal(result.payload.busy, '');
+        assert.equal(result.payload.mailNotice, undefined);
+    }
+});
+
+test('refresh clears mail busy feedback after the lock expires', () => {
+    const gx = loadNode('26 Manage backup dashboard.js');
+    const mail = { topic: 'backup-command', payload: { action: 'mail', days: 7 } };
+    gx.run(mail, { now: NOW });
+    const [busy] = gx.run(mail, { now: NOW + 1000 }).result;
+    assert.match(busy.payload.mailNotice, /still running/);
+    const [refreshed] = gx.run({
+        topic: 'backup-command', payload: { action: 'refresh' }
+    }, { now: NOW + 15 * 60 * 1000 + 1 }).result;
+    assert.equal(refreshed.payload.busy, '');
+    assert.equal(refreshed.payload.mailNotice, undefined);
+});
 
 test('backup exec keeps the dashboard and exec outputs in order and sorts the catalog newest first', () => {
     const gx = loadNode('26 Manage backup dashboard.js');

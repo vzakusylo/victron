@@ -1,5 +1,5 @@
 {
-  "i": 94,
+  "i": 95,
   "changes": [
     {
       "i": 1,
@@ -564,6 +564,12 @@
       "date": "2026-12-01",
       "pr": 224,
       "what": "Diagnose bounded weekly archive failures"
+    },
+    {
+      "i": 95,
+      "date": "2026-12-01",
+      "pr": 225,
+      "what": "Cover dashboard archive mail clicks"
     }
   ]
 }
