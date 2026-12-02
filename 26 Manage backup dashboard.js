@@ -171,6 +171,7 @@ const nowTs = Date.now();
 
 if (state.busy && nowTs - (Number(state.busySince) || 0) > BUSY_TIMEOUT_MS) {
     state.busy = '';
+    delete state.mailNotice;
 }
 
 if (msg.topic === 'backup-exec') {
