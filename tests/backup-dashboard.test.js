@@ -35,9 +35,10 @@ test('backup mail button starts the selected archive, reports busy, then shows t
     gx.run({ topic: 'backup-exec', backupAction: 'refresh', payload: '' }, { now: NOW });
     scope[button[1]]();
     assert.equal(response[1], null);
-    assert.match(response[0].payload.result.message, /mail is still running/);
+    assert.match(response[0].payload.mailNotice, /mail is still running/);
+    assert.match(response[0].payload.result.message, /Packing and mailing/);
     assert.doesNotMatch(button[0], /ng-disabled/);
-    assert.match(template.format, /role="status"[^>]+>[\s\S]*?{{st.result.message}}/);
+    assert.match(template.format, /role="status"[^>]+>{{st.mailNotice .*st.result.message/);
 
     for (const [payload, expected] of [
         ['@@ERROR Data archive interrupted (stopped or timed out)', /Data archive interrupted/],
@@ -46,6 +47,7 @@ test('backup mail button starts the selected archive, reports busy, then shows t
         const [result] = gx.run({ ...command, payload }, { now: NOW }).result;
         assert.match(result.payload.result.message, expected);
         assert.equal(result.payload.busy, '');
+        assert.equal(result.payload.mailNotice, undefined);
     }
 });
 
