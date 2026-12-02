@@ -51,6 +51,13 @@ test('mocked delivery failure keeps data; success allows one confirmation for un
     const current = path.join(config.logs, 'energy-2026-12.csv');
     fs.writeFileSync(old, 'old');
     fs.writeFileSync(current, 'current');
+    const recorder = path.join(config.logs, 'heatpump', '2026-11-02');
+    const retained = path.join(config.logs, 'heatpump', '2026-11-03');
+    fs.mkdirSync(recorder, { recursive: true });
+    fs.mkdirSync(retained);
+    fs.writeFileSync(path.join(recorder, '12.csv'), 'recorded');
+    fs.writeFileSync(path.join(retained, '12.csv.gz'), 'recorded');
+    fs.writeFileSync(path.join(retained, 'keep.txt'), 'not part of the archive');
     const receiptPath = path.join(config.backupDir, '.month-offload', 'pending.json');
     let rejectRsync = true;
     let confirmationLink;
@@ -82,6 +89,8 @@ test('mocked delivery failure keeps data; success allows one confirmation for un
     fs.writeFileSync(old, 'old');
     runMonthOffload(confirmed, exec);
     assert.equal(fs.existsSync(old), false);
+    assert.equal(fs.existsSync(recorder), false);
+    assert.deepEqual(fs.readdirSync(retained), ['keep.txt']);
     assert.equal(fs.existsSync(receiptPath), false);
     assert.equal(fs.readFileSync(current, 'utf8'), 'current');
     fs.writeFileSync(old, 'old');
