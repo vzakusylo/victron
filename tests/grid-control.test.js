@@ -3,7 +3,7 @@ process.env.TZ = 'Europe/Oslo';
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { loadGrid, readSource } = require('./harness');
+const { loadGrid, loadNode, readSource } = require('./harness');
 
 const { decideGrid, getConstants, sanitizeHighVoltageSettings } = new Function(
     `${readSource('01 Battery + Grid Controller.js').split('\nconst now = new Date();')[0]}
@@ -69,6 +69,38 @@ test('control still emits all actuator messages without running Grid bookkeeping
     assert.equal(result[8], null);
     assert.match(control.run(cadence, { now }).status.text,
         /NIGHT 6440 W .*25 A DVCC .*31 A AC/);
+});
+
+test('grid ticks reuse the Oslo dashboard date within an hour and reset at Oslo midnight', () => {
+    let formats = 0;
+    const control = loadNode('01 Battery + Grid Controller.js', undefined, undefined, {
+        Intl: { DateTimeFormat: class extends Intl.DateTimeFormat {
+            constructor(...args) {
+                super(...args);
+                formats++;
+            }
+        } }
+    });
+    const now = Date.parse('2026-03-29T21:59:56Z');
+    control.run({ topic: 'battery-voltage', payload: 53 }, { now });
+    control.run({ topic: 'battery-consumed-ah', payload: -200 }, { now });
+    const tick = time => control.run({ topic: 'grid-control-tick' }, { now: time }).result;
+    const first = tick(now);
+    assert.equal(first[0].topic, 'charge-current-limit');
+    assert.equal(first[1].topic, 'grid-setpoint');
+    const dashboard = control.context.get('gridDashboard');
+    assert.equal(dashboard.feedbackAlertsDay, '2026-03-29');
+    dashboard.feedbackAlerts = 3;
+    dashboard.feedbackAlertsTotal = 7;
+    tick(now + 2000);
+    assert.equal(formats, 1);
+    assert.equal(control.context.get('gridDashboard').feedbackAlerts, 3);
+    tick(now + 4000);
+    assert.equal(formats, 2);
+    const midnight = control.context.get('gridDashboard');
+    assert.equal(midnight.feedbackAlertsDay, '2026-03-30');
+    assert.equal(midnight.feedbackAlerts, 0);
+    assert.equal(midnight.feedbackAlertsTotal, 7);
 });
 
 test('a failed first bookkeeping tick retries the legacy seed without overwriting stored state', () => {

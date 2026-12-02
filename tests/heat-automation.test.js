@@ -7,7 +7,25 @@
 // - a DHW cycle aborted by Er03 puts the owner's heating curve back
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { loadNode } = require('./harness');
+const { loadNode, readSource } = require('./harness');
+
+test('one automation tick builds a DHW model per dashboard output, not another for status', () => {
+    let builds = 0;
+    const file = '40 Heat pump automations.js';
+    const source = readSource(file).replace('function dhwModel() {', 'function dhwModel() { countDhwBuild();');
+    const gx = loadNode(file, source, undefined, { countDhwBuild: () => { builds++; } });
+    const now = Date.parse('2026-11-22T12:00:00Z');
+    const { result } = gx.run({ topic: 'tick' }, { now });
+    const [page, ...otherOutputs] = result;
+    const view = gx.flow.get('dhwView');
+    assert.deepEqual(otherOutputs, [null, null, null, null, null]);
+    assert.deepEqual(Object.fromEntries(Object.keys(page.payload.dhw).map(key => [key, view[key]])), page.payload.dhw);
+    assert.equal(view.at, now);
+    assert.deepEqual(view.status, { kind: 'idle', text: 'Idle: heat pump not connected / data stale', since: 0 });
+    page.payload.dhw.shower.enabled = !view.shower.enabled;
+    assert.notEqual(page.payload.dhw.shower.enabled, view.shower.enabled);
+    assert.equal(builds, 2);
+});
 
 const S = 1000, MIN = 60 * S;
 const NOW = new Date(2026, 10, 14, 20, 10).getTime();
