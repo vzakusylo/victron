@@ -39,6 +39,7 @@
 // - output 3 -> file node "Write payback settings" (msg.filename, msg.payload JSON)
 // Change notes:
 // 1. Initial version (d#148).
+// 2. Keep the recalculation cache as flat hourly records, not a map of row objects.
 // ==========================
 // #include lib/history/lines.js
 
@@ -169,12 +170,27 @@ function tierOf(kw, st) {
     return st.tierLimitsKW.length - 1;
 }
 
-function compute(hours, st, nowTs) {
+const HOUR_FIELDS = 5;
+function packHours(hours) {
     const keys = Object.keys(hours).sort();
+    const series = new Array(keys.length * HOUR_FIELDS);
+    let i = 0;
+    for (const key of keys) {
+        const { grid, ac, sol, bill } = hours[key];
+        series[i++] = key;
+        series[i++] = grid;
+        series[i++] = ac;
+        series[i++] = sol;
+        series[i++] = bill;
+    }
+    return series;
+}
+
+function compute(hours, st, nowTs) {
     const months = {};
     const tot = { energy: 0, solar: 0, solarKWh: 0, gridKWh: 0, loadKWh: 0, peak: 0 };
-    for (const k of keys) {
-        const h = hours[k];
+    for (let i = 0; i < hours.length; i += HOUR_FIELDS) {
+        const k = hours[i], grid = hours[i + 1], ac = hours[i + 2], sol = hours[i + 3], bill = hours[i + 4];
         const hour = Number(k.slice(11, 13));
         const night = hour >= 22 || hour < 6;
         const f = night ? st.nightFactor : 1;
@@ -182,14 +198,14 @@ function compute(hours, st, nowTs) {
         const mk = k.slice(0, 7), dk = k.slice(0, 10);
         const m = months[mk] || (months[mk] = { month: mk, days: {}, energy: 0, solar: 0, solarKWh: 0, gridKWh: 0, loadKWh: 0, hours: 0 });
         const d = m.days[dk] || (m.days[dk] = { with: 0, without: 0 });
-        const billWith = h.bill !== null && h.bill !== undefined ? h.bill : Math.max(0, h.grid) * f;
+        const billWith = bill ?? Math.max(0, grid) * f;
         d.with = Math.max(d.with, billWith);
-        d.without = Math.max(d.without, Math.max(0, h.ac) * f);
-        m.energy += (h.ac - h.grid) / 1000 * price;
-        m.solar += Math.max(0, h.sol) / 1000 * price;
-        m.solarKWh += Math.max(0, h.sol) / 1000;
-        m.gridKWh += Math.max(0, h.grid) / 1000;
-        m.loadKWh += Math.max(0, h.ac) / 1000;
+        d.without = Math.max(d.without, Math.max(0, ac) * f);
+        m.energy += (ac - grid) / 1000 * price;
+        m.solar += Math.max(0, sol) / 1000 * price;
+        m.solarKWh += Math.max(0, sol) / 1000;
+        m.gridKWh += Math.max(0, grid) / 1000;
+        m.loadKWh += Math.max(0, ac) / 1000;
         m.hours += 1;
     }
     const now = new Date(nowTs);
@@ -241,7 +257,7 @@ function compute(hours, st, nowTs) {
 }
 
 function model(st, nowTs, error) {
-    const hours = context.get('hours') || {};
+    const hours = context.get('hourSeries') || packHours(context.get('hours') || {});
     const calculated = compute(hours, st, nowTs);
     const imported = context.get('elvenett');
     const elvenett = imported ? Object.assign({}, imported, {
@@ -258,7 +274,7 @@ function model(st, nowTs, error) {
     return {
         topic: 'model',
         payload: Object.assign({ settings: st, defaults: DEFAULTS, error: error || context.get('elvenettError') || '',
-            elvenett, updated: new Date(nowTs).toISOString(), hoursCount: Object.keys(hours).length }, calculated)
+            elvenett, updated: new Date(nowTs).toISOString(), hoursCount: hours.length / HOUR_FIELDS }, calculated)
     };
 }
 
@@ -266,12 +282,14 @@ const nowTs = Date.now();
 const action = msg.topic === 'ui' && msg.payload ? String(msg.payload.action || 'open') : '';
 
 function publish(p) {
-    context.set('hours', p.hours);
+    const hours = packHours(p.hours);
+    context.set('hourSeries', hours);
+    if (context.get('hours') !== undefined) context.set('hours', undefined);
     context.set('elvenett', p.elvenett);
     context.set('elvenettError', p.error);
     const st = cleanSettings(p.cfg || context.get('settings') || DEFAULTS);
     context.set('settings', st);
-    node.status({ fill: 'green', shape: 'dot', text: Object.keys(p.hours).length + ' h of data, ' + new Date(nowTs).toTimeString().slice(0, 5) });
+    node.status({ fill: 'green', shape: 'dot', text: hours.length / HOUR_FIELDS + ' h of data, ' + new Date(nowTs).toTimeString().slice(0, 5) });
     return [model(st, nowTs), null, null];
 }
 

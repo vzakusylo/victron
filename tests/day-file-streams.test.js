@@ -114,6 +114,21 @@ test('automation log groups streamed events, counts terminated lines and prunes 
     assert.equal(live.result[0].log.items[0].status, 'ok');
 });
 
+test('live automation log keeps recent day counts without losing selected-day events', () => {
+    const log = load('42 Automation log.js');
+    log.context.set('loaded', day);
+    for (let i = 120; i >= 0; i--) {
+        const t = now - i * 86400000;
+        log.run({ topic: 'log', event: { t, kind: 'info', text: 'observation' } }, { now });
+    }
+    log.run({ topic: 'log', event: { t: now - 100 * 86400000, kind: 'info' } }, { now });
+    const { result } = log.run({ topic: 'log', event: { t: now, kind: 'info', text: 'latest' } }, { now });
+    assert.equal(log.context.get('days').length, 90);
+    assert.deepEqual(result[0].log.days[0], { day, count: 2 });
+    assert.deepEqual(result[0].log.items.map(item => item.text), ['observation', 'latest']);
+    assert.ok(result[0].log.days.slice(1).every(entry => entry.count === 1));
+});
+
 test('payback and month restore prefer CSV values over the same legacy hour', async t => {
     const csv = day + ' 09,1000,2000,300,1000\n';
     const legacy = day + ' 09:00 | Grid 3000Wh | AC 4000Wh | Sol 123Wh\n';
@@ -122,8 +137,22 @@ test('payback and month restore prefer CSV values over the same legacy hour', as
     assert.equal(month.payload, legacy + csv);
     const daily = load('17 Update daily summary.js').run(month, { now }).result[1].summary;
     assert.deepEqual(daily.hours, [{ hour: '09:00', gridWh: 1000, acWh: 2000, solarWh: 300 }]);
-    const [payback] = await load('48 Payback model.js', modules).run({ topic: 'tick' }, { now }).result;
+    const node = load('48 Payback model.js', modules);
+    const [payback] = await node.run({ topic: 'tick' }, { now }).result;
     assert.equal(payback.payload.hoursCount, 1);
     assert.equal(payback.payload.gridKWh, 1);
     assert.equal(payback.payload.loadKWh, 2);
+    for (let i = 0; i < 10; i++) {
+        const tick = node.run({ topic: 'tick' }, { now });
+        assert.deepEqual(tick.sent[0][0], payback);
+        assert.deepEqual((await tick.result)[0], payback);
+    }
+    assert.equal(node.context.get('hours'), undefined, 'do not retain the parsed objects alongside the cache');
+    assert.deepEqual(node.context.get('hourSeries'), [`${day} 09`, 1000, 2000, 300, 1000]);
+    const [saved, , write] = node.run({ topic: 'ui', payload: {
+        action: 'save', settings: { ...payback.payload.settings, energyPrice: 3 }
+    } }, { now }).result;
+    assert.equal(saved.payload.hoursCount, payback.payload.hoursCount);
+    assert.equal(saved.payload.gridKWh, payback.payload.gridKWh);
+    assert.equal(JSON.parse(write.payload).energyPrice, 3);
 });

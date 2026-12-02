@@ -27,6 +27,7 @@
 // 2. d#127: the shell script is quoted as one word for `sh -c` (the day file was never read);
 //    day files older than KEEP_DAYS are deleted.
 // 3. Stream the selected log and count lines only for days the selector can show.
+// 4. Keep live day counts within the same window as the file reader.
 // ==========================
 // #include lib/history/lines.js
 
@@ -167,9 +168,16 @@ if (msg.topic === 'ui') {
 if (msg.topic === 'log' && msg.event) {
     const e = msg.event;
     const day = dayKey(e.t);
-    const days = context.get('days') || [];
+    let days = context.get('days') || [];
     const d = days.find((x) => x.day === day);
-    if (d) d.count++; else days.push({ day, count: 1 });
+    if (d) d.count++;
+    else {
+        days.push({ day, count: 1 });
+        if (days.length > MAX_DAYS) {
+            days.sort((a, b) => a.day.localeCompare(b.day));
+            days = days.slice(-MAX_DAYS);
+        }
+    }
     context.set('days', days);
     if ((context.get('day') || today) !== day || context.get('loaded') !== day) return null;
     const events = context.get('events') || [];
