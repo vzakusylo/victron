@@ -15,6 +15,7 @@
 // - 'ui'      payload { action: 'mode', id: 'dhw', mode } | { action: 'dhwSet', cfg }
 //                              -> DHW controller panel of the Heat Pump page (d#138): passed to
 //                                 "Heat pump automations" (40), which checks and stores it.
+//              payload { action: 'heatWarm', on, deltaC, hours } -> start or cancel warm-up in node 40.
 // Output (4):
 // - output 1 -> unused (owner curve uses node 40's heat-pump queue)
 // - output 2 -> Tuya node "Off Heating exchange"  { operation: 'SET', dps: 1, set }
@@ -31,6 +32,7 @@
 // 3. d#142: P23 (curve) refused while a DHW cycle runs (the pump is on the boiler curve then).
 // 4. d#166 / d#174: 'ui' also passes the heating controller (mode id 'heat', heatSet) and dhwResume.
 // 5. d#233: route the two-coefficient owner curve via node 40.
+// 6. d#274: pass warm-up start and cancel requests to node 40.
 // ==========================
 
 const MIN_GAP_MS = 5000;
