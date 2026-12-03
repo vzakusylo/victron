@@ -173,7 +173,6 @@ after on the GX (NR1 table). Grid control (energy controller) is the top priorit
 | DHW-STOP-DIAGNOSTICS | Identify what triggered a forced DHW safety stop | open | The [d#210 incident](docs/backlog-pending.md#2026-11-22-dhw-forced-cycle-safety-stop-at-1616-gx-d210) stopped at 49 °C after loss of valid readings or device availability; the alert did not distinguish the two. Record the first bad tick's run ID, phase, unavailable devices and their state or age, invalid reading names, and defrost/recovery flags. Keep the stop policy; cover disconnect/reconnect, stale data, invalid fields, and valid fan-zero defrost. |
 | DHW-RESTORE-STATUS | Show safety stop separately from confirmed heating restoration | open | HEATING currently describes the controller mode, not confirmed valve, curve, or DP 2 restoration. Show the stop reason and pending, confirmed, or failed restore separately; reuse HP-M1 confirmation and HP-M2 ownership where applicable. Cover a stop below target, delayed or failed restore, reconnect, and preservation of the defrost bypass. |
 | ARCHIVE-TIMEOUT-COMPAT | Verify the timeout interface if dated archive packing still fails after F4 | superseded | B3-ARCHIVE-TIMEOUT-APPLET confirmed that the GX BusyBox has no `timeout` applet. |
-| F7-CHUNKED-OFFLOAD | Resume 1 MiB uploads and verify the assembled archive on Omarchy | in progress | `f7-chunked-offload`; cover chunk boundaries, retries, resume, command validation and F7 delivery. |
 | F1-DEPLOY-HEALTH | Store every post-deploy health result on the GX, so clicking an item in Deployment history shows its Post-deploy health later | open | Today the health check result lives only in the Deploy GX code run. Persist each result (time, `d#`, commit, checks and outcome) on the GX next to the deployment history, keep a bounded number of entries, and show it in the item's details. |
 | F2-LOAD-TELEMETRY | Record CPU / memory load over time, with enough detail to see which flow or node causes the load | open | Part 1 done in PERF-MEMORY-2: process memory breakdown and state-file size sampling. Attribution per flow / node, bounded history and a view remain open. |
 | B5-DHW-STUCK-STATE | Bug: DHW state shows HEATING for hours while DHW is blocked (Er03 abort) with no run | open | Live 3 Dec: state HEATING since 08:47, run null, live false, startAt 0, why = "blocked: last cycle aborted at 21:18 (Er03)". Misleads the page and restart checks. Related: DHW-RESTORE-STATUS. Fix in its own PR with a harness test. |
@@ -232,6 +231,8 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+- **F7-CHUNKED-OFFLOAD** (#237, d#276 · i#106): Resume 1 MiB uploads for the oldest closed month and full backups. Omarchy verifies the parts and whole archive before publishing it; the owner checks the joined copy before confirming F7 deletion. Unit coverage includes chunk boundaries, retries, resume, and dashboard command validation.
 
 **ANENJI-INVERTER (#236, d#275 · i#105):** Added a read-only SolarAssistant MQTT dashboard isolated from grid control and a synthetic Test GX scenario. Live topics, battery sign convention and energy reset period still require an authenticated broker capture.
 
