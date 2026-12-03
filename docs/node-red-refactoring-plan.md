@@ -265,8 +265,10 @@ JSON Lines file but no final summary. Keep raw reports local.
 
 For a long run that must survive a VPN or Wi-Fi disconnect, launch it on the GX and save the printed ID.
 After the requested duration plus time for the final probe, fetch from the same GX (see
-[access paths](gx-access-paths.md)). Fetch removes the bounded temporary files after local persistence;
-rebooting the GX can lose a detached run.
+[access paths](gx-access-paths.md)). Detached logs use `/tmp` (RAM on Venus OS) until fetched, with a
+per-file limit of 8192 shell blocks (4–8 MiB depending on shell). This consumes some system memory but
+is not part of Node-RED process RSS. Hitting the limit can produce a partial run. Fetch removes the files
+after local persistence; rebooting the GX can lose a detached run.
 
 ```powershell
 node .\tools\gx\perf-baseline.js --minutes 720 --detach
