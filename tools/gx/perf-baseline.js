@@ -206,7 +206,7 @@ async function runSsh(env, command, input, timeout, onLine, launch) {
         exitError = await exited;
         clearTimeout(timer);
     }
-    return failure?.message || exitError;
+    return failure && exitError ? `${failure.message}; ${exitError}` : failure?.message || exitError;
 }
 
 async function collect(options, env, launch = spawn) {
