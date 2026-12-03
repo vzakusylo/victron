@@ -364,9 +364,10 @@ Battery devices on the Devices page can show battery-side DC round-trip efficien
 The read-only Anenji inverter page shows local SolarAssistant MQTT state for
 PV, battery, grid, load, AC output, inverter settings and reported energy totals.
 Negative battery power or current means discharge. Missing values are shown as
-dashes. SolarAssistant's online/offline status takes precedence over the
-reading-age timer (stale after one minute, offline after five); a disconnected
-MQTT client is also shown offline. The page cannot publish inverter commands
+dashes. SolarAssistant reporting offline or a disconnected MQTT client marks
+the page offline immediately. Otherwise, readings become stale after one
+minute and offline after five, even when SolarAssistant reports online.
+The page cannot publish inverter commands
 or feed the grid controller.
 
 Set the SolarAssistant host and MQTT credentials in private `settings-user.js`

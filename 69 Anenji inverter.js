@@ -62,8 +62,8 @@ context.set('telemetry', state);
 const last = context.get('lastView');
 if (last && now - last.sentAt < 2000) return null;
 const age = state.receivedAt === null ? Infinity : now - state.receivedAt;
-const status = state.connected === false ? 'offline'
-    : state.brokerStatus ?? (age >= 300000 ? 'offline' : age >= 60000 ? 'stale' : 'online');
+const ageStatus = age >= 300000 ? 'offline' : age >= 60000 ? 'stale' : 'online';
+const status = state.connected === false || state.brokerStatus === 'offline' ? 'offline' : ageStatus;
 const metrics = state.metrics;
 const batteryFlow = metrics['battery_1/power']?.value ?? metrics['total/battery_power']?.value ??
     metrics['inverter_1/battery_power']?.value ?? metrics['battery_1/current']?.value ??
