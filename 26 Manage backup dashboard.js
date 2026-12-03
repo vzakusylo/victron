@@ -156,6 +156,8 @@ function formatBytes(bytes) {
 
 // #include lib/backup/mail-scripts.js
 
+// #include lib/backup/chunked-offload.js
+
 // #include lib/backup/offload.js
 
 // #include lib/backup/view.js
@@ -180,11 +182,20 @@ if (msg.topic === 'backup-exec') {
     const parsed = parseScriptOutput(msg.payload);
     const action = msg.backupAction || 'refresh';
 
-    if (action === 'offload' || action === 'offload-confirm') {
+    if (action === 'send-progress') {
+        const progress = /^@@PROGRESS (\d+) (part \d+ \/ \d+)$/m.exec(String(msg.payload));
+        if (state.busy !== 'send-omarchy' || !progress || Number(progress[1]) !== state.busySince
+            || state.transferMessage === progress[2]) return null;
+        state.transferMessage = progress[2];
+        return emit(state, null, action);
+    }
+
+    if (action === 'offload' || action === 'offload-confirm' || action === 'send-omarchy') {
         state.busy = '';
         const receipt = /^@@OFFLOAD (.+)$/m.exec(String(msg.payload));
-        state.offloadMessage = parsed.error || (receipt && receipt[1]) || 'Offload returned no receipt.';
-        if (parsed.error || !receipt) node.warn(state.offloadMessage);
+        const message = parsed.error || (receipt && receipt[1]) || 'Offload returned no receipt.';
+        state[action === 'send-omarchy' ? 'transferMessage' : 'offloadMessage'] = message;
+        if (parsed.error || !receipt) node.warn(message);
         return emit(state, null, action);
     }
 
@@ -298,7 +309,17 @@ if (msg.topic === 'backup-command' && msg.payload && typeof msg.payload === 'obj
         return emit(state, buildRefreshScript(), 'refresh');
     }
 
+    if (action === 'send-progress') {
+        if (state.busy !== 'send-omarchy') return null;
+        const progress = shellQuote(BACKUP_DIR + '/.offload-progress');
+        return [null, { topic: 'backup-exec', backupAction: action, payload: shellQuote('[ ! -f ' + progress + ' ] || cat ' + progress) }];
+    }
+
     if (state.busy) {
+        if (action === 'send-omarchy') {
+            state.transferMessage = 'Busy: ' + state.busy + ' is still running.';
+            return emit(state, null, action);
+        }
         if (action === 'offload' || action === 'offload-confirm') {
             state.offloadMessage = 'Busy: ' + state.busy + ' is still running.';
             return emit(state, null, action);
@@ -312,6 +333,21 @@ if (msg.topic === 'backup-command' && msg.payload && typeof msg.payload === 'obj
     }
 
     delete state.mailNotice;
+    if (action === 'send-omarchy') {
+        const name = msg.payload.name;
+        const host = env.get('OFFLOAD_HOST');
+        if (!host || typeof name !== 'string' || !NAME_PATTERN.test(name)
+            || !state.backups.some(backup => backup.name === name && backup.kind === 'backup')) {
+            state.transferMessage = !host ? 'Offload target not configured.' : 'Select a full backup from the list first.';
+            node.warn(state.transferMessage);
+            return emit(state, null, action);
+        }
+        state.busy = action;
+        state.busySince = nowTs;
+        state.transferMessage = 'Preparing ' + name + ' for upload...';
+        return emit(state, buildTransferScript(runFullOffload, [], { host, name, backupDir: BACKUP_DIR, id: nowTs }), action);
+    }
+
     if (action === 'offload' || action === 'offload-confirm') {
         const host = env.get('OFFLOAD_HOST');
         const confirmUrl = env.get('OFFLOAD_CONFIRM_URL');

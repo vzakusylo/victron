@@ -3,15 +3,35 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const test = require('node:test');
+const { createHash } = require('node:crypto');
 
 const root = path.join(__dirname, '..');
 const manager = fs.readFileSync(path.join(root, '26 Manage backup dashboard.js'), 'utf8');
 const quote = manager.match(/function shellQuote\(script\) \{[\s\S]*?\n\}/)[0];
 const mail = fs.readFileSync(path.join(root, 'lib', 'backup', 'mail-scripts.js'), 'utf8');
 const source = fs.readFileSync(path.join(root, 'lib', 'backup', 'offload.js'), 'utf8');
-const { oldestOffloadMonth, offloadConfirmationError, offloadRsyncCommand, runMonthOffload, backupTimeoutFallback } = new Function(
-    'require', quote + '\n' + mail + '\n' + source + '\nreturn { oldestOffloadMonth, offloadConfirmationError, offloadRsyncCommand, runMonthOffload, backupTimeoutFallback };'
+const chunks = fs.readFileSync(path.join(root, 'lib', 'backup', 'chunked-offload.js'), 'utf8');
+const { oldestOffloadMonth, offloadConfirmationError, sendOffloadParts, runMonthOffload, backupTimeoutFallback } = new Function(
+    'require', [quote, mail, chunks, source,
+        'return { oldestOffloadMonth, offloadConfirmationError, sendOffloadParts, runMonthOffload, backupTimeoutFallback };'].join('\n')
 )(require);
+
+const sum = bytes => createHash('sha256').update(bytes).digest('hex');
+
+function fakeFileCommand(command, args, options) {
+    if (command === 'sha256sum') {
+        return sum(fs.readFileSync(path.resolve(options?.cwd || '.', args[1])));
+    }
+    if (command === 'dd') {
+        const [file, part, size, index, count] = args.map(arg => arg.slice(arg.indexOf('=') + 1));
+        assert.equal(count, '1');
+        fs.writeFileSync(part, fs.readFileSync(file).subarray(index * size, (Number(index) + 1) * size));
+        return '';
+    }
+    assert.equal(command, 'sleep');
+    assert.deepEqual(args, ['2']);
+    return '';
+}
 
 test('the watchdog preserves exit 127 when a command cannot be spawned', () => {
     const { spawnSync } = require('node:child_process');
@@ -40,11 +60,78 @@ test('requires both copies, a single-use token, an exact archive binding and a l
     }
 });
 
-test('quotes rsync paths and rejects host strings that could change the command', () => {
-    assert.equal(offloadRsyncCommand('backup.example', "/tmp/owner's archive.tar.gz"),
-        "rsync -a -e 'ssh -i /data/home/root/.ssh/id_ed25519_gxbackup -o IdentitiesOnly=yes"
-        + " -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes' -- '/tmp/owner'\\''s archive.tar.gz' 'user1@backup.example:./'");
-    assert.throws(() => offloadRsyncCommand('host;echo unexpected', '/tmp/archive.tar.gz'));
+test('uploads exact parts and commits with metadata last, including an empty archive', t => {
+    const backupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'offload-parts-'));
+    t.after(() => fs.rmSync(backupDir, { recursive: true, force: true }));
+    const file = path.join(backupDir, 'grid-backup.tar.gz');
+    const size = 1048576;
+    for (const [bytes, lengths] of [[0, []], [1, [1]], [size, [size]], [2.5 * size, [size, size, size / 2]]]) {
+        const data = Buffer.alloc(bytes, 123);
+        fs.writeFileSync(file, data);
+        const uploaded = new Map();
+        const config = { host: 'backup.example', backupDir };
+        sendOffloadParts(config, file, (command, args, options) => {
+            if (command !== 'rsync') return fakeFileCommand(command, args, options);
+            assert.ok(args.includes('--timeout=60'));
+            assert.match(args[args.indexOf('-e') + 1], /ConnectTimeout=10 .*ServerAliveInterval=15/);
+            assert.equal(args.at(-1), 'user1@backup.example:./');
+            uploaded.set(path.basename(args.at(-2)), fs.readFileSync(path.join(options.cwd, args.at(-2))));
+        });
+        const parts = lengths.map((_, i) => 'part.00' + i);
+        assert.deepEqual([...uploaded.keys()], [...parts, 'SHA256SUMS', 'MANIFEST']);
+        assert.deepEqual(parts.map(part => uploaded.get(part).length), lengths);
+        assert.deepEqual(Buffer.concat(parts.map(part => uploaded.get(part))), data);
+        assert.equal(String(uploaded.get('SHA256SUMS')), parts.map(part => `${sum(uploaded.get(part))}  ${part}\n`).join(''));
+        assert.equal(String(uploaded.get('MANIFEST')), ['grid-backup.tar.gz', bytes, sum(data), parts.length, size, ''].join('\n'));
+        assert.deepEqual(fs.readdirSync(path.join(backupDir, '.offload-parts')), []);
+    }
+    assert.throws(() => sendOffloadParts({ host: 'host;echo unexpected', backupDir }, file, assert.fail), /Invalid offload host/);
+});
+
+test('retries a part, preserves staging on failure, and resumes only unsent parts', t => {
+    const backupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'offload-resume-'));
+    t.after(() => fs.rmSync(backupDir, { recursive: true, force: true }));
+    const file = path.join(backupDir, 'grid-backup.tar.gz');
+    fs.writeFileSync(file, Buffer.alloc(1048577));
+    const config = { host: 'backup.example', backupDir };
+    const calls = [];
+    let recover = false;
+    const run = (command, args, options) => {
+        if (command !== 'rsync') return fakeFileCommand(command, args, options);
+        const name = path.basename(args.at(-2));
+        calls.push(name);
+        if (!recover && (calls.length === 1 || name === 'part.001')) throw new Error('dropped connection');
+    };
+    assert.throws(() => sendOffloadParts(config, file, run), /part 2 \/ 2: dropped connection/);
+    assert.deepEqual(calls, ['part.000', 'part.000', 'part.001', 'part.001', 'part.001']);
+    const staging = path.join(backupDir, '.offload-parts');
+    const stage = path.join(staging, fs.readdirSync(staging)[0]);
+    assert.equal(fs.readFileSync(path.join(stage, '.sent'), 'utf8'), 'part.000\n');
+    assert.ok(fs.existsSync(path.join(stage, 'part.001')));
+    calls.length = 0;
+    recover = true;
+    sendOffloadParts(config, file, run);
+    assert.deepEqual(calls, ['part.001', 'SHA256SUMS', 'MANIFEST']);
+    assert.deepEqual(fs.readdirSync(staging), []);
+});
+
+test('offload removes expired staging and refuses to cut new parts without a disk reserve', t => {
+    const backupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'offload-space-'));
+    t.after(() => fs.rmSync(backupDir, { recursive: true, force: true }));
+    const file = path.join(backupDir, 'grid-backup.tar.gz');
+    fs.writeFileSync(file, 'backup');
+    const root = path.join(backupDir, '.offload-parts');
+    const expired = path.join(root, 'parts-old.tar.gz.' + 'a'.repeat(64));
+    const recent = path.join(root, 'parts-recent.tar.gz.' + 'b'.repeat(64));
+    for (const dir of [expired, recent]) fs.mkdirSync(dir, { recursive: true });
+    fs.utimesSync(expired, 0, 0);
+    t.mock.method(fs, 'statfsSync', () => ({ bavail: 1, bsize: 4096 }));
+    assert.throws(() => sendOffloadParts({ backupDir, host: 'backup.example' }, file, (command, args) => {
+        assert.equal(command, 'sha256sum');
+        return fakeFileCommand(command, args);
+    }), /Insufficient free space/);
+    assert.equal(fs.existsSync(expired), false);
+    assert.equal(fs.existsSync(recent), true);
 });
 
 test('mocked delivery failure keeps data; success allows one confirmation for unchanged files', t => {
@@ -70,26 +157,31 @@ test('mocked delivery failure keeps data; success allows one confirmation for un
     const receiptPath = path.join(config.backupDir, '.month-offload', 'pending.json');
     let rejectRsync = true;
     let confirmationLink;
-    const exec = (_shell, args) => {
+    const uploads = [];
+    const exec = (_shell, args, options) => {
         const [command, ...argv] = args.slice(4);
         if (command === 'tar') {
             if (argv[0] === '-czf') fs.writeFileSync(argv[1], 'mock archive');
             return '';
         }
-        if (command === 'sh') {
+        if (command === 'rsync') {
             if (rejectRsync) throw Object.assign(new Error('mock rsync failure'), { status: 1 });
+            uploads.push(path.basename(argv.at(-2)));
             return '';
         }
+        if (command !== process.execPath) return fakeFileCommand(command, argv, options);
         assert.equal(command, process.execPath);
         const mail = JSON.parse(fs.readFileSync(argv[2], 'utf8'));
         if (argv.length === 3) confirmationLink = mail.text.match(/offload=(.+)$/)[1];
         return '{"ok":true}';
     };
     runMonthOffload(config, exec);
+    assert.deepEqual(uploads, []);
     assert.equal(fs.existsSync(receiptPath), false);
     assert.equal(fs.readFileSync(old, 'utf8'), 'old');
     rejectRsync = false;
     runMonthOffload(config, exec);
+    assert.deepEqual(uploads, ['part.000', 'SHA256SUMS', 'MANIFEST']);
     const [month, sha256, token] = confirmationLink.split('.');
     const confirmed = { ...config, confirmation: { month, sha256, token } };
     fs.writeFileSync(old, 'changed');
