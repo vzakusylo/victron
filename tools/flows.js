@@ -150,7 +150,7 @@ function bump(flows) {
 }
 
 function cmdSync(args) {
-    const { anenjiTopology } = require('./anenji-topology');
+    const { anenjiTopology, anenjiTopologyUpdates } = require('./anenji-topology');
     const noBump = args.includes('--no-bump');
     const only = args.filter((a) => /^\d\d$/.test(a));
     const { flows, eol } = readFlows();
@@ -158,8 +158,14 @@ function cmdSync(args) {
     const installAnenji = args.includes('--install-anenji');
     let installedAnenji = false;
     for (const node of installAnenji ? anenjiTopology(versionTab(flows).id) : []) {
-        if (flows.some((existing) => existing.id === node.id)) continue;
-        flows.push(node);
+        const existing = flows.find(item => item.id === node.id);
+        if (existing) {
+            const fields = (anenjiTopologyUpdates[node.id] || [])
+                .filter(key => !isDeepStrictEqual(existing[key], node[key]));
+            if (!fields.length) continue;
+            if (existing.type !== node.type) throw Error('Unexpected Anenji node type: ' + node.id);
+            for (const key of fields) existing[key] = node[key];
+        } else flows.push(node);
         installedAnenji = true;
         changed++;
     }
