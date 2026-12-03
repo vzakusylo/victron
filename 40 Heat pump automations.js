@@ -155,6 +155,7 @@
 // HP-M2 stage 3: enforce the same priority for the ordered curve group and DP 121.
 // d#241 (H16): pump readback can initialize a missing owner curve, but only confirmed Apply replaces one.
 // d#246 (HP-B1): explain disabled warm-up before reporting curve limits.
+// d#274 (B2-WARMUP-BUTTON): surface rejected warm-up requests on the Heat Pump page.
 // d#245 (HP-B1): cap warm-up + band + boost against the owner's fixed slope; recover offsets from pump read-back.
 // d#254 (PR #212, #67 follow-up): no control change; the DHW test deliberately pins the first P23 to 15.
 // INIT — the node's On Start code is `40 Heat pump automations.init.js` (synced into `initialize`).
@@ -654,7 +655,8 @@ if (msg.topic === 'ui') {
     }
     if (p.action === 'heatWarm') {
         const { warning, value, text } = warmUpCommand(p, now);
-        if (warning) { node.warn(warning); return null; }
+        context.set('heatWarmError', warning ? { text: warning, until: now + MIN } : null);
+        if (warning) { node.warn(warning); publishView(); return null; }
         settings.heatWarm = value;
         persist();
         logEvent({ kind: 'setting', rule: HEAT_ID, cloud: HEAT_NAME, text });

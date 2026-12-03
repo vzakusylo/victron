@@ -146,6 +146,21 @@ test('Heat Pump charts render missing points and plans without browser errors', 
     }
 });
 
+test('Heat Pump warm-up can be started and cancelled', async ({ page }) => {
+    const items = await openDashboard(page, [], { clicked: false, opening: true });
+    await items.filter({ hasText: pageNamePattern('Heat Pump') }).click();
+    await page.locator('input[ng-model="hp.warmDelta"]').fill('4');
+    await page.locator('input[ng-model="hp.warmHours"]').fill('3');
+    await page.getByRole('button', { name: 'Warm up', exact: true }).click();
+    try {
+        await expect(page.getByText(/Warm-up \+4 °C until \d{2}:\d{2}/)).toBeVisible({ timeout: 30_000 });
+    } finally {
+        const stop = page.getByRole('button', { name: 'Stop warm-up' });
+        if (await stop.isVisible()) await stop.click();
+    }
+    await expect(page.getByRole('button', { name: 'Warm up', exact: true })).toBeVisible({ timeout: 30_000 });
+});
+
 test('Grid control displays live status on Protection', async ({ page }) => {
     const items = await openDashboard(page, [], { clicked: false, opening: true });
     await items.filter({ hasText: pageNamePattern('Protection') }).click();
