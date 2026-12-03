@@ -20,7 +20,7 @@ function fixture(t) {
         fs.writeFileSync(full, contents);
     };
     git('init', '-q');
-    for (const file of ['infra-version.js', 'flows.js', 'includes.js']) {
+    for (const file of ['infra-version.js', 'flows.js', 'includes.js', 'perf/wrap-node.js']) {
         put(`tools/${file}`, fs.readFileSync(path.join(ROOT, 'tools', file)));
     }
     put('flows.json', JSON.stringify([{ type: 'tab', label: 'd#210 Test flow' }]));
