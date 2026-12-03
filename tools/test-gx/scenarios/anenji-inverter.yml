@@ -4,8 +4,16 @@ steps:
   - when: 8s
     settle: 4s
     anenji:
+      - topic: solar_assistant/status
+        payload: online
       - topic: solar_assistant/inverter_1/pv_power/state
         payload: '250.5'
+      - topic: solar_assistant/inverter_1/pv_voltage/state
+        payload: '23.6'
+      - topic: solar_assistant/inverter_1/pv_current/state
+        payload: '0.2'
+      - topic: solar_assistant/battery_1/power/state
+        payload: '-37'
       - topic: solar_assistant/total/pv_energy/state
         payload: '1.25'
     expect:
@@ -14,5 +22,20 @@ steps:
           equals: online
         - path: payload.metrics.inverter_1/pv_power.value
           equals: 250.5
+        - path: payload.metrics.inverter_1/pv_voltage.value
+          equals: 23.6
+        - path: payload.metrics.inverter_1/pv_current.value
+          equals: 0.2
+        - path: payload.batteryDirection
+          equals: Discharging
         - path: payload.metrics.total/pv_energy.unit
           equals: kWh
+  - when: 15s
+    settle: 3s
+    anenji:
+      - topic: solar_assistant/status
+        payload: offline
+    expect:
+      anenji:
+        - path: payload.status
+          equals: offline

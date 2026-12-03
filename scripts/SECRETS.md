@@ -291,6 +291,22 @@ credentials. An empty discovery IP must stay a literal empty string: an empty
 environment-variable substitution may leave a Node-RED reference unresolved.
 Do not generate new mappings from a flow already containing these references.
 
+### SolarAssistant MQTT
+
+The owner sets the following environment entries in the private
+`.node-red/settings-user.js` startup extension, before its existing export:
+
+```js
+process.env.VICTRON_SOLAR_ASSISTANT_HOST = '<SolarAssistant LAN host>';
+process.env.VICTRON_SOLAR_ASSISTANT_USER = '<MQTT username>';
+process.env.VICTRON_SOLAR_ASSISTANT_PASSWORD = '<MQTT password>';
+```
+
+Update `SECRETFILE_SETTINGS_USER_JS` and run the **Deploy Victron secrets**
+workflow using the procedure above. Do not change flows in the GX editor
+or put values in the repository. The dedicated Anenji connection uses
+MQTT on LAN port 1883 and does not use a credential entry in `flows_cred.json`.
+
 Synthetic validation commands (no real upload or service restart):
 
 ```powershell

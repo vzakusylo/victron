@@ -299,7 +299,7 @@ function validateScenario(scenario, source = 'scenario') {
         }
         if (step.anenji !== undefined && (!Array.isArray(step.anenji) || step.anenji.some(item =>
             !item || typeof item.topic !== 'string' ||
-            !/^solar_assistant\/(?:inverter_1|battery_1|total)\/[a-z0-9_]+\/state$/.test(item.topic) ||
+            !/^solar_assistant\/(?:status|(?:inverter_1|battery_1|total)\/[a-z0-9_]+\/state)$/.test(item.topic) ||
             typeof item.payload !== 'string'))) throw new Error(`${source} step ${index + 1}: invalid Anenji sample`);
         for (const key of ['view', 'bms', 'grid', 'anenji']) if (step.expect[key] !== undefined && (!Array.isArray(step.expect[key]) ||
             step.expect[key].some(item => !item || typeof item !== 'object' || Array.isArray(item) ||

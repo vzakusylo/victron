@@ -1,5 +1,5 @@
 {
-  "i": 106,
+  "i": 107,
   "changes": [
     {
       "i": 1,
@@ -636,6 +636,12 @@
       "date": "2026-12-03",
       "pr": null,
       "what": "Chunk GX backup uploads and verify the Omarchy join"
+    },
+    {
+      "i": 107,
+      "date": "2026-12-03",
+      "pr": null,
+      "what": "Correct Anenji read-side telemetry and provide private MQTT login"
     }
   ]
 }

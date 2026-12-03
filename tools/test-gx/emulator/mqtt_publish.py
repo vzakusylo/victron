@@ -1,4 +1,4 @@
-"""Qingping test messages only; acknowledge success after a QoS 1 broker acknowledgement."""
+"""Validate sensor/telemetry fixtures and wait for a QoS 1 broker acknowledgement."""
 import json
 import re
 import threading
@@ -8,7 +8,7 @@ def validate_message(body):
     if not isinstance(body, dict):
         raise ValueError('request must be a JSON object')
     topic = body.get('topic')
-    if isinstance(topic, str) and re.fullmatch(r'solar_assistant/(inverter_1|battery_1|total)/[a-z0-9_]+/state', topic):
+    if isinstance(topic, str) and re.fullmatch(r'solar_assistant/(status|(inverter_1|battery_1|total)/[a-z0-9_]+/state)', topic):
         payload = body.get('payload')
         if not isinstance(payload, str) or len(payload.encode('utf8')) > 1024:
             raise ValueError('SolarAssistant state must be a string of at most 1024 bytes')
