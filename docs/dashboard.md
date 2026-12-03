@@ -377,6 +377,9 @@ matching runtime encryption secret with any private recovery backup. Do not
 put the host or credentials in the tracked flow, and do not replace the live
 credential file with one encrypted by a different runtime.
 
+Until the host and credentials are configured, the page will show `offline`;
+check both settings before diagnosing the inverter itself.
+
 ---
 
 ← [Grid tariffs in Norway](tariffs-norway.md) | [Device, battery driver & BMS watchdog](device-driver.md) →
