@@ -1,5 +1,5 @@
 {
-  "i": 102,
+  "i": 103,
   "changes": [
     {
       "i": 1,
@@ -612,6 +612,12 @@
       "date": "2026-12-03",
       "pr": null,
       "what": "Cover Heat Pump warm-up dashboard routing"
+    },
+    {
+      "i": 103,
+      "date": "2026-12-03",
+      "pr": null,
+      "what": "Restore GX backup into Test GX"
     }
   ]
 }
