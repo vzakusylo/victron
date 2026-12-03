@@ -112,7 +112,7 @@ function collect(run, root, key) {
 function liveOptions(env) {
     const host = env.GX_SSH_HOST;
     const key = env.GX_SSH_KEY_PATH;
-    if (!host || !/^[\w.-]+@[\w.:-]+$/.test(host) || !key || !fs.statSync(key).isFile()) {
+    if (!host || !/^[\w.-]+@[\w.:-]+$/.test(host) || !key || !fs.statSync(key, { throwIfNoEntry: false })?.isFile()) {
         throw new Error('Set GX_SSH_HOST to user@host and GX_SSH_KEY_PATH to a private key file');
     }
     return ['-T', '-i', path.resolve(key), '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes',
