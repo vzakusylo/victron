@@ -170,7 +170,6 @@ after on the GX (NR1 table). Grid control (energy controller) is the top priorit
 
 | ID | Task | State | Notes |
 |---|---|---|---|
-| ANENJI-INVERTER | Show SolarAssistant telemetry on a read-only Anenji inverter dashboard | in progress: anenji-inverter-page | Subscribe to state only; keep telemetry isolated from grid control. Synthetic MQTT scenario added; live topics, battery sign convention and energy reset period require an authenticated broker capture. |
 | DHW-STOP-DIAGNOSTICS | Identify what triggered a forced DHW safety stop | open | The [d#210 incident](docs/backlog-pending.md#2026-11-22-dhw-forced-cycle-safety-stop-at-1616-gx-d210) stopped at 49 °C after loss of valid readings or device availability; the alert did not distinguish the two. Record the first bad tick's run ID, phase, unavailable devices and their state or age, invalid reading names, and defrost/recovery flags. Keep the stop policy; cover disconnect/reconnect, stale data, invalid fields, and valid fan-zero defrost. |
 | DHW-RESTORE-STATUS | Show safety stop separately from confirmed heating restoration | open | HEATING currently describes the controller mode, not confirmed valve, curve, or DP 2 restoration. Show the stop reason and pending, confirmed, or failed restore separately; reuse HP-M1 confirmation and HP-M2 ownership where applicable. Cover a stop below target, delayed or failed restore, reconnect, and preservation of the defrost bypass. |
 | ARCHIVE-TIMEOUT-COMPAT | Verify the timeout interface if dated archive packing still fails after F4 | superseded | B3-ARCHIVE-TIMEOUT-APPLET confirmed that the GX BusyBox has no `timeout` applet. |
@@ -232,6 +231,8 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+**ANENJI-INVERTER (#236, d#275 · i#105):** Added a read-only SolarAssistant MQTT dashboard isolated from grid control and a synthetic Test GX scenario. Live topics, battery sign convention and energy reset period still require an authenticated broker capture.
 
 **B4-PERF-LONG-RUN (#235, d#274 · i#104):** Fixed long-run timeouts with fixed sampling deadlines and proportional SSH slack. Streamed samples remain available on disconnect; detached runs can be fetched later.
 
