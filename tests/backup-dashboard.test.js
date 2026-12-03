@@ -116,6 +116,14 @@ test('send to Omarchy only accepts a listed full backup and reports progress wit
     assert.equal(done.payload.backups.length, 2);
 });
 
+test('delete validates the entire stage suffix, not the digest of a different backup with the same prefix', () => {
+    const gx = loadNode('26 Manage backup dashboard.js');
+    const name = 'a.tar.gz';
+    gx.run({ topic: 'backup-exec', payload: `@@B\t1\t2026-11-22\t${name}` }, { now: NOW });
+    const [, request] = gx.run({ topic: 'backup-command', payload: { action: 'delete', name } }, { now: NOW }).result;
+    assert.ok(request.payload.includes('h=${d#"$B/.offload-parts/parts-a.tar.gz."}; [ "${#h}" -eq 64 ]'));
+});
+
 test('backup exec keeps the dashboard and exec outputs in order and sorts the catalog newest first', () => {
     const gx = loadNode('26 Manage backup dashboard.js');
     const payload = [
