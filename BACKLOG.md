@@ -232,9 +232,9 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
-**B4-PERF-LONG-RUN (perf-memory-2, d#274 · i#104):** Fixed long-run timeouts with fixed sampling deadlines and proportional SSH slack. Streamed samples remain available on disconnect; detached runs can be fetched later.
+**B4-PERF-LONG-RUN (#235, d#274 · i#104):** Fixed long-run timeouts with fixed sampling deadlines and proportional SSH slack. Streamed samples remain available on disconnect; detached runs can be fetched later.
 
-**PERF-MEMORY-2 (perf-memory-2, d#274 · i#104):** Added RSS slope, anonymous/file-backed RSS, swap and state-file sizes. No existing heap endpoint was found; the long live measurement and attribution are still pending.
+**PERF-MEMORY-2 (#235, d#274 · i#104):** Added RSS slope, anonymous/file-backed RSS, swap and state-file sizes. No existing heap endpoint was found; the long live measurement and attribution are still pending.
 
 **T-RESTORE-GX (#234, d#274 · i#103):** Added the local full-archive restore drill and masked, read-only comparison. Synthetic archive extraction is covered by unit tests. Node-RED starts in network-disabled safe mode, without the Venus simulator or credential decryption. First real backup and live comparison remain owner-run.
 
