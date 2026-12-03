@@ -209,7 +209,8 @@ function problems(rows) {
     if (!provided.has(pair) && !LOCALSETTINGS.has(pair)) out.push(`${where}: ${pair} is not published by emulator.py`);
   };
   for (const r of rows) {
-    if (r.kind === 'mqtt in' && r.topic !== 'qingping/+/up' && !/^tuya\/(pump|valve|bypass|meter)\/(data|state)$/.test(r.topic)) out.push(`mqtt in ${r.id}: topic "${r.topic}" is not covered by emulator POST /mqtt or Tuya models`);
+    if (r.kind === 'mqtt in' && r.topic !== 'qingping/+/up' && !/^tuya\/(pump|valve|bypass|meter)\/(data|state)$/.test(r.topic) &&
+      !/^solar_assistant\/(inverter_1|battery_1|total)\/\+\/state$/.test(r.topic)) out.push(`mqtt in ${r.id}: topic "${r.topic}" is not covered by emulator POST /mqtt or Tuya models`);
     if (r.kind === 'mqtt out' && !/^tuya\/(pump|valve|bypass|meter)\/command$/.test(r.topic)) out.push(`mqtt out ${r.id}: topic "${r.topic}" is not covered by Tuya /writes`);
     if (r.kind.startsWith('victron-') && !r.path) out.push(`${r.kind} ${r.id}: node has no D-Bus path`);
     if (r.kind.startsWith('victron-') && r.path) check(`${r.kind} ${r.id}`, `${SERVICE_CLASS(r.service)} ${r.path}`);
