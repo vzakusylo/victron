@@ -367,12 +367,29 @@ Negative battery power or current means discharge. Missing values are shown as
 dashes. SolarAssistant reporting offline or a disconnected MQTT client marks
 the page offline immediately. Otherwise, readings become stale after one
 minute and offline after five, even when SolarAssistant reports online.
-The page cannot publish inverter commands
-or feed the grid controller.
+The page does not feed the grid controller or other Victron outputs.
 
 Set the SolarAssistant host and MQTT credentials in private `settings-user.js`
 using the [GX secret deployment procedure](../scripts/SECRETS.md#solarassistant-mqtt).
 Until the host and credentials are configured, the page remains offline.
+
+The PV charge gate starts in **Test** on every Node-RED start or redeploy.
+It logs what it would do without publishing; **Off** disables decisions.
+The defaults are a 140 W start and a stop below 100 W, using a continuous
+10-minute PV average and another 10 minutes above or below the threshold.
+The default SoC floor is the reported shutdown capacity plus five percentage
+points; the ceiling is 95%. The gate requests wait at either SoC limit,
+subject to the 15-minute minimum change interval. Stale or offline telemetry
+prevents changes: the gate is not a substitute for the inverter's protections.
+
+**On** is locked until the owner saves a target setting and two different
+values, the inverter reports one of them, and the owner confirms on the page.
+No target is preselected or verified to keep AC loads powered. Remote switch
+and power saving can interrupt AC output, and remote Off may remove the PV
+readings needed to switch back. Verify both states and recovery before arming.
+The gate publishes only to the selected setting's `/set` topic. It requires
+a fresh read-back within 30 seconds; it can retry once while telemetry is
+safe, then interlocks until the owner disarms and inspects the inverter.
 
 To recreate missing Anenji nodes in the tracked flow, run
 `node tools/flows.js sync --install-anenji`.

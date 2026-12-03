@@ -54,7 +54,20 @@ NR3 / NR4 / NR5 / NR8 / NR9 → T1b. I1, P-D1 and P-R1 are done; P-A1, P-H1 and 
 | P-R1 | process | After-the-fact review of #103: done 22 Nov, OK with Low findings (no weakened expectations, tick gate only in the fixture, wall time ~67 → ~14 min). Follow-ups T-R1a..c | done |
 | P-A1 | process | Owner approval page on the GX: a dashboard page (owner login) with expiring, per-action approvals Claude/CI can read but not set: e.g. "run NR1 baseline (read-only, 15 min)", "deploy d#N", "UTCP control writes". Each approval: one action, scope, expiry (default 1 h), audit log + mail; default off; no secrets on the page; never grants shell / key access. Design first (threat model), then build with tests | open |
 | P-H1 | process | "Herdr server" scheduled task fails at start (0xC000013A, 21 + 22 Nov); Herdr now runs only in a Claude Code terminal tab. Make the task start the server reliably (hidden, no console to close), test after a logoff / reboot | open |
-| AN-PV | Anenji | Deliver the configurable PV charge gate separately, defaulting to Test with no command target selected. | queued: `anenji-pv-charge-gate-b`, after #238 merges |
+| AN-PV | Anenji | Deliver the configurable PV charge gate separately, defaulting to Test with no command target selected. | in progress: `anenji-pv-charge-gate-b` |
+
+**AN-PV findings (2026-12-03).** Read-only SolarAssistant history had comparable samples on Dec 1–3.
+In five-minute bins with AC load and absolute grid power at or below 5 W, the lowest PV means
+with at least 10 W of battery charging were **140 / 138 / 137 W**. At 40–100 W PV, discharging
+bins averaged **25–36 W**; on Dec 3 six discharging bins at zero PV averaged **35 W**.
+This supports 140 W as a starting threshold, not a universal crossover.
+
+Read-only MQTT discovery confirmed the four writable settings. Output priority may favor
+utility, but there was no AC input in the capture; charger priority chooses charging sources,
+not whether the inverter drains the battery. Power saving can cut light loads; the remote
+switch can cut AC output and remove the readings needed to wake automatically. Zero Export to
+CT is unrelated and not offered. No target is preselected; no live settings were changed.
+Verify both values, AC-load continuity and recovery behavior on the inverter before enabling On.
 
 **NR8 inventory (d#251, synthetic Test GX).** Sizes are UTF-8 bytes of the last Dashboard wire
 message's `msg` object, not heap sizes or live GX measurements. Dashboard 3.6.6 stores browser-produced
