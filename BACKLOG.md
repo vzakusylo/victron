@@ -54,8 +54,7 @@ NR3 / NR4 / NR5 / NR8 / NR9 → T1b. I1, P-D1 and P-R1 are done; P-A1, P-H1 and 
 | P-R1 | process | After-the-fact review of #103: done 22 Nov, OK with Low findings (no weakened expectations, tick gate only in the fixture, wall time ~67 → ~14 min). Follow-ups T-R1a..c | done |
 | P-A1 | process | Owner approval page on the GX: a dashboard page (owner login) with expiring, per-action approvals Claude/CI can read but not set: e.g. "run NR1 baseline (read-only, 15 min)", "deploy d#N", "UTCP control writes". Each approval: one action, scope, expiry (default 1 h), audit log + mail; default off; no secrets on the page; never grants shell / key access. Design first (threat model), then build with tests | open |
 | P-H1 | process | "Herdr server" scheduled task fails at start (0xC000013A, 21 + 22 Nov); Herdr now runs only in a Claude Code terminal tab. Make the task start the server reliably (hidden, no console to close), test after a logoff / reboot | open |
-| AN-READ | Anenji | Align PV topics, battery direction and status with the SolarAssistant capture; add read-only metrics and private MQTT startup login. At zero PV and load, the capture showed -0.7 A / -37 W, confirming discharge. | in progress: `anenji-inverter-read-side` |
-| AN-PV | Anenji | Deliver the configurable PV charge gate separately, defaulting to Test with no command target selected. | queued: `anenji-pv-charge-gate-b`, after AN-READ |
+| AN-PV | Anenji | Deliver the configurable PV charge gate separately, defaulting to Test with no command target selected. | queued: `anenji-pv-charge-gate-b`, after #238 merges |
 
 **NR8 inventory (d#251, synthetic Test GX).** Sizes are UTF-8 bytes of the last Dashboard wire
 message's `msg` object, not heap sizes or live GX measurements. Dashboard 3.6.6 stores browser-produced
@@ -233,6 +232,10 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+#238 AN-READ (`anenji-inverter-read-side`, d#279 · i#107): corrected PV topics, battery direction and MQTT
+availability; added read-only metrics and startup login from private settings. At zero PV and load, the
+SolarAssistant capture showed -0.7 A / -37 W, confirming discharge. The charge gate is not part of this PR.
 
 - **F7-CHUNKED-OFFLOAD** (#237, d#278 · i#106): Resume 1 MiB uploads for the oldest closed month and full backups. Omarchy verifies the parts and whole archive before publishing it; the owner checks the joined copy before confirming F7 deletion. Unit coverage includes chunk boundaries, retries, resume, disk reserve, and dashboard command validation.
 
