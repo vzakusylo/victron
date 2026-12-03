@@ -157,6 +157,42 @@ The sanitizer rewrites device ids, addresses, MACs and e-mails, so a live snapsh
 | Start log | No error except the exact known startup D-Bus messages; native Tuya nodes are removed from the test image |
 | Revision, tab label and git commit (with `--live`) | Differ → WARN: a deploy happened after the backup, take a new one |
 
+## Rehearse a full backup restore locally
+
+The owner runs this drill from a trusted Docker Desktop host. Have the synthetic
+Test GX image `test-gx-nodered:fixture-synthetic` available (the regular fixture
+build produces it). Keep the real Backup page `.tar.gz` and SSH key outside every
+repository checkout. Set `GX_SSH_HOST` (`user@host`) and `GX_SSH_KEY_PATH` in your
+local environment and verify the host key is already in your SSH known hosts.
+
+```powershell
+node .\tools\test-gx\restore-backup.js --backup 'C:\path\outside\repo\grid-backup.tar.gz'
+```
+
+The drill streams the whole archive into a new container's temporary filesystem;
+it never passes the archive to a Docker build, mounts a host directory, publishes
+a port or writes container logs. It removes the container and temporary filesystem
+on exit. After a host crash or forced termination, remove the specific leftover
+`test-gx-restore-*` container before rerunning.
+
+Unlike the normal `up.ps1 -Sim emu` scenario stack, the restore boots only the
+Node-RED component with **no network interface other than loopback**, `--safe`,
+and generated settings. That blocks Tuya, mail and all other GX traffic even if
+an archive contains a new outbound node. The drill checks that Node-RED serves the
+restored flow inventory. It does not activate drivers or flows, run archived
+settings, decrypt credentials, or validate hardware behaviour with the simulator.
+Only local regular files and links that resolve inside the archive's `data` tree
+are supported.
+
+The Markdown comparison uses SSH to read live files, not to deploy or restart
+anything. It compares flow inventory, code, configuration, dashboard tabs,
+settings source and recognizable setting keys, the default persisted context
+store, and persisted grid/heat-pump values. It cannot see memory-only context,
+custom context directories, or unsaved live controller state. The live files may
+change during collection. Values and digests are never printed; node IDs and
+setting/context key names are shown, so keep the report local.
+No real backup or report belongs in CI.
+
 ## Rehearse a deploy
 
 ```powershell
