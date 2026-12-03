@@ -155,7 +155,7 @@ function cmdSync(args) {
     const only = args.filter((a) => /^\d\d$/.test(a));
     const { flows, eol } = readFlows();
     let changed = 0;
-    const installAnenji = !only.length || only.includes('69') || only.includes('70');
+    const installAnenji = args.includes('--install-anenji');
     let installedAnenji = false;
     for (const node of installAnenji ? anenjiTopology(versionTab(flows).id) : []) {
         if (flows.some((existing) => existing.id === node.id)) continue;
@@ -317,6 +317,6 @@ case 'version': {
     break;
 }
 default:
-    console.error('usage: node tools/flows.js sync [NN ...] [--no-bump] | bump | check | version');
+    console.error('usage: node tools/flows.js sync [NN ...] [--no-bump] [--install-anenji] | bump | check | version');
     process.exit(2);
 }
