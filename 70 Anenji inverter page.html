@@ -1,0 +1,47 @@
+<div class="anenji-page" layout="column">
+    <h2>Anenji inverter</h2>
+    <p role="status">
+        <strong>{{msg.payload.status || 'offline'}}</strong>
+        <span ng-if="msg.payload.receivedAt"> · Last reading {{msg.payload.receivedAt | date:'mediumTime'}}</span>
+        <span ng-if="!msg.payload.receivedAt"> · Waiting for telemetry</span>
+    </p>
+    <div layout="row" layout-wrap>
+        <md-card ng-repeat="section in anenjiSections">
+            <md-card-content>
+                <h3>{{section.title}}</h3>
+                <dl>
+                    <div ng-repeat="row in section.rows">
+                        <dt>{{row[0]}}</dt>
+                        <dd ng-if="reading(row)">{{reading(row).value}} {{reading(row).unit}}</dd>
+                        <dd ng-if="!reading(row)">—</dd>
+                    </div>
+                </dl>
+            </md-card-content>
+        </md-card>
+    </div>
+</div>
+<style>
+    .anenji-page md-card { min-width: 13em; }
+    .anenji-page dd { margin: 0 0 .5em; font-weight: bold; }
+</style>
+<script>
+    (function (scope) {
+        function section(title, source, rows) {
+            return { title: title, rows: rows.map(function (row) {
+                return [row[0], source + '/' + row[1], row[2]];
+            }) };
+        }
+        scope.reading = function (row) {
+            var metrics = scope.msg && scope.msg.payload && scope.msg.payload.metrics;
+            return metrics && (metrics[row[1]] || metrics[row[2]]);
+        };
+        scope.anenjiSections = [
+            section('PV', 'inverter_1', [['Power', 'pv_power'], ['Voltage', 'pv_voltage_1'], ['Current', 'pv_current_1']]),
+            section('Battery', 'inverter_1', [['State of charge', 'battery_state_of_charge', 'battery_1/state_of_charge'], ['Voltage', 'battery_voltage', 'battery_1/voltage'], ['Current', 'battery_current', 'battery_1/current'], ['Power', 'battery_power', 'battery_1/power']]),
+            section('Grid', 'inverter_1', [['Power', 'grid_power'], ['Voltage', 'grid_voltage'], ['Frequency', 'grid_frequency']]),
+            section('Load and AC output', 'inverter_1', [['Load power', 'load_power'], ['Load', 'load_percentage'], ['Output voltage', 'ac_output_voltage'], ['Output frequency', 'ac_output_frequency']]),
+            section('Inverter', 'inverter_1', [['Mode', 'device_mode'], ['Temperature', 'temperature']]),
+            section('Energy totals (SolarAssistant)', 'total', [['PV', 'pv_energy'], ['Load', 'load_energy'], ['Grid import', 'grid_energy_in'], ['Grid export', 'grid_energy_out'], ['Battery charge', 'battery_energy_in'], ['Battery discharge', 'battery_energy_out']])
+        ];
+    })(scope);
+</script>
