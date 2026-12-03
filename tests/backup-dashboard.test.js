@@ -87,6 +87,35 @@ test('offload commands dispatch only when configured and not busy', () => {
     assert.match(remove.payload, /exec node -e/);
 });
 
+test('send to Omarchy only accepts a listed full backup and reports progress without clearing the busy guard', () => {
+    const gx = loadNode('26 Manage backup dashboard.js');
+    const env = { OFFLOAD_HOST: 'backup.example' };
+    const name = 'grid-backup-20261122-120000.tar.gz';
+    const command = name => ({ topic: 'backup-command', payload: { action: 'send-omarchy', name } });
+    const exec = (action, payload, now = NOW) => gx.run({ topic: 'backup-exec', backupAction: action, payload }, { env, now }).result;
+    exec('refresh', `@@B\t1\t2026-11-22\t${name}\n@@B\t1\t2026-11-22\tuploaded-test.tar.gz`);
+    assert.equal(gx.run(command(name), { now: NOW }).result[1], null);
+    for (const rejected of ['../' + name, 'missing.tar.gz', 'uploaded-test.tar.gz']) {
+        const [state, request] = gx.run(command(rejected), { now: NOW, env }).result;
+        assert.equal(request, null);
+        assert.match(state.payload.transferMessage, /Select a full backup/);
+    }
+    const [state, request] = gx.run(command(name), { now: NOW, env }).result;
+    assert.equal(state.payload.busy, 'send-omarchy');
+    assert.match(request.payload, /sendOffloadParts/);
+    assert.equal(gx.run({ topic: 'backup-command', payload: { action: 'offload' } }, { now: NOW, env }).result[1], null);
+    const [, poll] = gx.run({ topic: 'backup-command', payload: { action: 'send-progress' } }, { now: NOW, env }).result;
+    assert.equal(poll.backupAction, 'send-progress');
+    assert.equal(exec('send-progress', `@@PROGRESS ${NOW - 1} part 2 / 3`), null);
+    const [progress] = exec('send-progress', `@@PROGRESS ${NOW} part 1 / 3`);
+    assert.equal(progress.payload.transferMessage, 'part 1 / 3');
+    assert.equal(progress.payload.busy, 'send-omarchy');
+    const [done] = exec('send-omarchy', '@@OFFLOAD Uploaded; verify the joined archive');
+    assert.equal(done.payload.busy, '');
+    assert.match(done.payload.transferMessage, /verify the joined archive/);
+    assert.equal(done.payload.backups.length, 2);
+});
+
 test('backup exec keeps the dashboard and exec outputs in order and sorts the catalog newest first', () => {
     const gx = loadNode('26 Manage backup dashboard.js');
     const payload = [

@@ -1,5 +1,5 @@
 {
-  "i": 105,
+  "i": 106,
   "changes": [
     {
       "i": 1,
@@ -630,6 +630,12 @@
       "date": "2026-12-03",
       "pr": null,
       "what": "Add read-only Anenji inverter dashboard"
+    },
+    {
+      "i": 106,
+      "date": "2026-12-03",
+      "pr": null,
+      "what": "Chunk GX backup uploads and verify the Omarchy join"
     }
   ]
 }
