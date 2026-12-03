@@ -1,6 +1,10 @@
 services:
   nodered:
     env_file: !reset []
+    environment:
+      VICTRON_SOLAR_ASSISTANT_HOST: mosquitto
+      VICTRON_SOLAR_ASSISTANT_USER: test-only-anenji
+      VICTRON_SOLAR_ASSISTANT_PASSWORD: test-only-not-a-secret
     build:
       additional_contexts:
         backup: ${TEST_GX_BACKUP:-./fixture-synthetic}

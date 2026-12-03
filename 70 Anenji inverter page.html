@@ -2,13 +2,14 @@
     <h2>Anenji inverter</h2>
     <p role="status">
         <strong>{{msg.payload.status || 'offline'}}</strong>
-        <span ng-if="msg.payload.receivedAt"> · Last reading {{msg.payload.receivedAt | date:'mediumTime'}}</span>
-        <span ng-if="!msg.payload.receivedAt"> · Waiting for telemetry</span>
+        <span ng-if="msg.payload.receivedAt != null"> · Last reading {{msg.payload.receivedAt | date:'mediumTime'}}</span>
+        <span ng-if="msg.payload.receivedAt == null"> · Waiting for telemetry</span>
     </p>
     <div layout="row" layout-wrap>
         <md-card ng-repeat="section in anenjiSections">
             <md-card-content>
                 <h3>{{section.title}}</h3>
+                <p ng-if="section.title === 'Battery' && msg.payload.batteryDirection">{{msg.payload.batteryDirection}}</p>
                 <dl>
                     <div ng-repeat="row in section.rows">
                         <dt>{{row[0]}}</dt>
@@ -28,19 +29,26 @@
     (function (scope) {
         function section(title, source, rows) {
             return { title: title, rows: rows.map(function (row) {
-                return [row[0], source + '/' + row[1], row[2]];
+                return [row[0], source + '/' + row[1]].concat(row.slice(2));
             }) };
         }
         scope.reading = function (row) {
             var metrics = scope.msg && scope.msg.payload && scope.msg.payload.metrics;
-            return metrics && (metrics[row[1]] || metrics[row[2]]);
+            if (!metrics) return;
+            for (var i = 1; i < row.length; i++) {
+                if (metrics[row[i]]) return metrics[row[i]];
+            }
         };
         scope.anenjiSections = [
-            section('PV', 'inverter_1', [['Power', 'pv_power'], ['Voltage', 'pv_voltage_1'], ['Current', 'pv_current_1']]),
-            section('Battery', 'inverter_1', [['State of charge', 'battery_state_of_charge', 'battery_1/state_of_charge'], ['Voltage', 'battery_voltage', 'battery_1/voltage'], ['Current', 'battery_current', 'battery_1/current'], ['Power', 'battery_power', 'battery_1/power']]),
+            section('PV', 'inverter_1', [['Power', 'pv_power'], ['Voltage', 'pv_voltage'], ['Current', 'pv_current']]),
+            section('Battery', 'battery_1', [['State of charge', 'state_of_charge', 'total/battery_state_of_charge', 'inverter_1/battery_state_of_charge'],
+                ['Voltage', 'voltage', 'inverter_1/battery_voltage'], ['Current', 'current', 'inverter_1/battery_current'],
+                ['Power', 'power', 'total/battery_power', 'inverter_1/battery_power'], ['Capacity', 'capacity']]),
             section('Grid', 'inverter_1', [['Power', 'grid_power'], ['Voltage', 'grid_voltage'], ['Frequency', 'grid_frequency']]),
             section('Load and AC output', 'inverter_1', [['Load power', 'load_power'], ['Load', 'load_percentage'], ['Output voltage', 'ac_output_voltage'], ['Output frequency', 'ac_output_frequency']]),
-            section('Inverter', 'inverter_1', [['Mode', 'device_mode'], ['Temperature', 'temperature']]),
+            section('Inverter', 'inverter_1', [['Mode', 'device_mode'], ['Temperature', 'temperature'],
+                ['Output priority', 'output_source_priority'], ['Charger priority', 'charger_source_priority'],
+                ['Remote switch', 'remote_switch'], ['Power saving', 'power_saving']]),
             section('Energy totals (SolarAssistant)', 'total', [['PV', 'pv_energy'], ['Load', 'load_energy'], ['Grid import', 'grid_energy_in'], ['Grid export', 'grid_energy_out'], ['Battery charge', 'battery_energy_in'], ['Battery discharge', 'battery_energy_out']])
         ];
     })(scope);

@@ -19,7 +19,7 @@ const COVERAGE = {
   'victron-output': { status: 'emulated', by: 'D-Bus emulator (/writes)' },
   'tuya-smart-device': { status: 'emulated', by: 'Tuya proxy over MQTT (automations only, not the local protocol)' },
   'mqtt in': { status: 'emulated', by: 'internal mosquitto + emulator POST /mqtt' },
-  'mqtt out': { status: 'emulated', by: 'Tuya MQTT commands recorded in /writes' },
+  'mqtt out': { status: 'emulated', by: 'Tuya commands recorded in /writes, or connect-only for Anenji' },
   'http request': { status: 'planned', by: 'forecast stub (B-forecast)' },
   'inject': { status: 'emulated', by: 'real Node-RED timers (libfaketime for clock scenarios)' },
   'http in': { status: 'emulated', by: 'real Node-RED HTTP endpoints' },
@@ -38,7 +38,7 @@ Object.assign(COVERAGE, {
 
 // Types that are pure logic, UI or configuration: no external input/output. Any other type must have a COVERAGE entry.
 const INTERNAL = new Set(['tab', 'group', 'subflow', 'victron-client', 'ui_base', 'function', 'json', 'link out', 'link in', 'delay',
-  'change', 'debug', 'catch', 'comment', 'http response', 'mqtt-broker']);
+  'change', 'debug', 'catch', 'status', 'comment', 'http response', 'mqtt-broker']);
 const isInternal = (t) => INTERNAL.has(t) || /^ui_/.test(t) || /^subflow:/.test(t);
 
 // D-Bus pairs that exec scripts need and the emulator does not provide yet. Each entry must stay explicit; delete it when emulated.
@@ -209,9 +209,10 @@ function problems(rows) {
     if (!provided.has(pair) && !LOCALSETTINGS.has(pair)) out.push(`${where}: ${pair} is not published by emulator.py`);
   };
   for (const r of rows) {
-    if (r.kind === 'mqtt in' && r.topic !== 'qingping/+/up' && !/^tuya\/(pump|valve|bypass|meter)\/(data|state)$/.test(r.topic) &&
+    if (r.kind === 'mqtt in' && r.topic !== 'qingping/+/up' && r.topic !== 'solar_assistant/status' && !/^tuya\/(pump|valve|bypass|meter)\/(data|state)$/.test(r.topic) &&
       !/^solar_assistant\/(inverter_1|battery_1|total)\/\+\/state$/.test(r.topic)) out.push(`mqtt in ${r.id}: topic "${r.topic}" is not covered by emulator POST /mqtt or Tuya models`);
-    if (r.kind === 'mqtt out' && !/^tuya\/(pump|valve|bypass|meter)\/command$/.test(r.topic)) out.push(`mqtt out ${r.id}: topic "${r.topic}" is not covered by Tuya /writes`);
+    if (r.kind === 'mqtt out' && !(r.id === 'anenji-output' && r.topic === '') &&
+      !/^tuya\/(pump|valve|bypass|meter)\/command$/.test(r.topic)) out.push(`mqtt out ${r.id}: topic "${r.topic}" is not covered by emulator /writes`);
     if (r.kind.startsWith('victron-') && !r.path) out.push(`${r.kind} ${r.id}: node has no D-Bus path`);
     if (r.kind.startsWith('victron-') && r.path) check(`${r.kind} ${r.id}`, `${SERVICE_CLASS(r.service)} ${r.path}`);
     if (r.kind === 'exec:unknown') out.push(`exec ${r.id} (${r.name}) is not classified (command: ${r.command || 'built by a function node'})`);
