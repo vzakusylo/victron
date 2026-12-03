@@ -25,6 +25,7 @@ echo test > /tmp/gx-test.txt && rsync -a -e "ssh -i /data/home/root/.ssh/id_ed25
 ## How F7 uses it
 
 - Transfers use 1 MiB parts, with up to three attempts per part, followed by `SHA256SUMS` and then `MANIFEST`. The GX uses `rsync` over SSH with strict host-key checking, a 10-second connection timeout, and a 60-second rsync inactivity timeout. A run is bounded to about nine minutes; retry the same unchanged backup to resume. Private staging under `grid-control-backups/.offload-parts` is removed only after the upload completes.
+- Staging requires free space for the remaining parts, metadata, and a 16 MiB reserve. Deleting a full backup also removes its local parts. Starting an upload sweeps other staging folders unused for seven days.
 - Use **Send to Omarchy** next to a full backup to upload it without mailing it or deleting it on the GX. The page shows the current part and the upload result, not the receiver's join result.
 - Set `OFFLOAD_HOST` to the Omarchy DNS name or IPv4 address and `OFFLOAD_CONFIRM_URL` to the full Backup manager dashboard URL, including its tab fragment. Neither value belongs in the repo. The target user is `user1`.
 - Node-RED runs as `nodered`. The owner must provision restricted access to the identity at the path above and verify that the `nodered` account can read it and has the verified Omarchy host key in its own known-hosts file. The root smoke test above does not verify this.
