@@ -380,6 +380,9 @@ credential file with one encrypted by a different runtime.
 Until the host and credentials are configured, the page will show `offline`;
 check both settings before diagnosing the inverter itself.
 
+To recreate missing Anenji nodes in the tracked flow, run
+`node tools/flows.js sync --install-anenji`.
+
 ---
 
 ← [Grid tariffs in Norway](tariffs-norway.md) | [Device, battery driver & BMS watchdog](device-driver.md) →
