@@ -9,7 +9,10 @@ const now = new Date(2026, 10, 25, 12).getTime();
 test('only the templates that rebuild opt out of dashboard replay', () => {
     const retained = flows.filter(node => node.type === 'ui_template' && node.storeOutMessages).map(node => node.name);
     assert.deepEqual(retained, ['Root files navigator', 'Selected root file contents',
-        'High-voltage settings editor', 'Controller constants editor', 'Anenji inverter page']);
+        'High-voltage settings editor', 'Controller constants editor']);
+    const anenji = flows.find(node => node.id === 'anenji-page');
+    assert.equal(anenji.storeOutMessages, false, 'do not replay operator actions');
+    assert.equal(anenji.resendOnRefresh, true, 'replay the read-only dashboard view');
     for (const id of ['hpa-page-01', 'hpl-page-01', 'pb-page-01', 'dv-page-01', 'dv-aq-page-01', 'backup-template-01']) {
         assert.equal(flows.find(node => node.id === id).resendOnRefresh, false, id);
     }

@@ -71,11 +71,11 @@ def tuya_publish(topic, payload):
         raise RuntimeError('Tuya MQTT publication failed: ' + str(info.rc))
 
 
-def tuya_record(item):
+def record_mqtt(item):
     writes.append(dict(ts=time.time(), **item))   # caller already holds lock
 
 
-tuya = TuyaDevices(tuya_publish, tuya_record)
+tuya = TuyaDevices(tuya_publish, record_mqtt)
 
 
 def record(service, path, value):
@@ -508,7 +508,7 @@ def main():
         if rc != 0:
             print('Tuya MQTT connection rejected:', rc, flush=True)
             return
-        result, _ = client.subscribe('tuya/+/command', qos=1)
+        result, _ = client.subscribe([('tuya/+/command', 1), ('solar_assistant/+/+/set', 1)])
         if result != mqtt.MQTT_ERR_SUCCESS:
             print('Tuya MQTT subscription failed:', result, flush=True)
             return
@@ -522,6 +522,14 @@ def main():
         connected.set()
 
     def on_message(client, userdata, message):
+        if message.topic.startswith('solar_assistant/'):
+            value = message.payload.decode('utf8', errors='replace')
+            with lock:
+                record_mqtt(dict(service='solar_assistant', path=message.topic, value=value,
+                                 retain=bool(message.retain)))
+            if not message.retain and message.topic == 'solar_assistant/inverter_1/remote_switch/set' and value in ('On', 'Off'):
+                client.publish('solar_assistant/inverter_1/remote_switch/state', value, qos=1, retain=False)
+            return
         name = message.topic.split('/')[1]
         try:
             if message.retain:

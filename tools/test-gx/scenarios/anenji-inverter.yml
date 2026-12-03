@@ -1,41 +1,130 @@
-name: Anenji MQTT state reaches the read-only dashboard
-faketime: '@2026-11-16 12:00:00'
-steps:
-  - when: 8s
-    settle: 4s
-    anenji:
-      - topic: solar_assistant/status
-        payload: online
-      - topic: solar_assistant/inverter_1/pv_power/state
-        payload: '250.5'
-      - topic: solar_assistant/inverter_1/pv_voltage/state
-        payload: '23.6'
-      - topic: solar_assistant/inverter_1/pv_current/state
-        payload: '0.2'
-      - topic: solar_assistant/battery_1/power/state
-        payload: '-37'
-      - topic: solar_assistant/total/pv_energy/state
-        payload: '1.25'
-    expect:
+- name: Anenji MQTT readback and PV ramp in default Test mode
+  faketime: '@2026-11-16 12:00:00 x15'
+  steps:
+    - when: 60s
+      settle: 30s
       anenji:
-        - path: payload.status
-          equals: online
-        - path: payload.metrics.inverter_1/pv_power.value
-          equals: 250.5
-        - path: payload.metrics.inverter_1/pv_voltage.value
-          equals: 23.6
-        - path: payload.metrics.inverter_1/pv_current.value
-          equals: 0.2
-        - path: payload.batteryDirection
-          equals: Discharging
-        - path: payload.metrics.total/pv_energy.unit
-          equals: kWh
-  - when: 15s
-    settle: 3s
-    anenji:
-      - topic: solar_assistant/status
-        payload: offline
-    expect:
+        - topic: solar_assistant/status
+          payload: online
+        - topic: solar_assistant/inverter_1/pv_voltage/state
+          payload: '23.6'
+        - topic: solar_assistant/inverter_1/pv_current/state
+          payload: '0.2'
+        - topic: solar_assistant/total/pv_energy/state
+          payload: '1.25'
+        - topic: solar_assistant/battery_1/power/state
+          payload: '-37'
+        - topic: solar_assistant/inverter_1/shutdown_battery_capacity/state
+          payload: '15'
+      expect:
+        anenjiWrites: []
+        anenji:
+          - path: payload.status
+            equals: online
+          - path: payload.metrics.inverter_1/pv_voltage.value
+            equals: 23.6
+          - path: payload.metrics.inverter_1/pv_current.value
+            equals: 0.2
+          - path: payload.metrics.total/pv_energy.unit
+            equals: kWh
+          - path: payload.batteryDirection
+            equals: Discharging
+    - when: 100s
+      settle: 25s
+      anenjiRepeat: 22
       anenji:
-        - path: payload.status
-          equals: offline
+        - topic: solar_assistant/inverter_1/pv_power/state
+          payload: '80'
+        - topic: solar_assistant/battery_1/state_of_charge/state
+          payload: '88'
+      expect:
+        anenjiWrites: []
+        anenji:
+          - path: payload.gate.state
+            equals: wait
+          - path: payload.gate.reason
+            equals: PV below stop threshold
+    - when: 760s
+      settle: 35s
+      anenjiRepeat: 43
+      anenji:
+        - topic: solar_assistant/inverter_1/pv_power/state
+          payload: '155'
+        - topic: solar_assistant/battery_1/state_of_charge/state
+          payload: '88'
+      expect:
+        anenjiWrites: []
+        anenji:
+          - path: payload.gate.state
+            equals: charge
+          - path: payload.gate.lastLog
+            contains: Would set charge
+    - when: 2080s
+      settle: 35s
+      anenji:
+        - topic: solar_assistant/status
+          payload: offline
+      expect:
+        anenjiWrites: []
+        anenji:
+          - path: payload.status
+            equals: offline
+- name: Anenji On writes only the selected setting and confirms emulator read-back
+  faketime: '@2026-11-16 14:00:00'
+  steps:
+    - when: 5s
+      settle: 3s
+      anenji:
+        - topic: solar_assistant/status
+          payload: online
+        - topic: solar_assistant/inverter_1/shutdown_battery_capacity/state
+          payload: '15'
+        - topic: solar_assistant/inverter_1/remote_switch/state
+          payload: 'On'
+        - topic: solar_assistant/inverter_1/pv_power/state
+          payload: '0'
+        - topic: solar_assistant/battery_1/state_of_charge/state
+          payload: '88'
+      anenjiUi:
+        action: save
+        settings:
+          startW: 140
+          stopW: 100
+          holdMin: 10
+          minIntervalMin: 15
+          socMin: null
+          socMax: 95
+          target: remote_switch
+          waitValue: 'Off'
+          chargeValue: 'On'
+      expect:
+        anenjiWrites: []
+        anenji:
+          - path: payload.gate.settings.target
+            equals: remote_switch
+    - when: 9s
+      settle: 3s
+      anenjiUi:
+        action: mode
+        mode: 'On'
+        confirmed: true
+      expect:
+        anenjiWrites: []
+        anenji:
+          - path: payload.gate.mode
+            equals: 'On'
+    - when: 13s
+      settle: 4s
+      anenji:
+        - topic: solar_assistant/battery_1/state_of_charge/state
+          payload: '20'
+      expect:
+        anenjiWrites:
+          - path: solar_assistant/inverter_1/remote_switch/set
+            value: 'Off'
+            retain: false
+        anenji:
+          - path: payload.gate.state
+            equals: wait
+          - path: payload.gate.status
+            equals: Confirmed wait
