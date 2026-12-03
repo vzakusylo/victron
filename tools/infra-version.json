@@ -1,5 +1,5 @@
 {
-  "i": 103,
+  "i": 104,
   "changes": [
     {
       "i": 1,
@@ -618,6 +618,12 @@
       "date": "2026-12-03",
       "pr": null,
       "what": "Restore GX backup into Test GX"
+    },
+    {
+      "i": 104,
+      "date": "2026-12-03",
+      "pr": null,
+      "what": "PERF-MEMORY-2 long sampler and memory breakdown"
     }
   ]
 }

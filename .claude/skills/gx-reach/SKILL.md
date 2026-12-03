@@ -6,6 +6,7 @@ description: Check that the live Cerbo GX is reachable (ping, SSH port, SSH logi
 # GX reachability check (and NR1 baseline command)
 
 Read-only. Never deploys, never changes the GX. Addresses and key paths stay out of the repo (`secret-files` CI).
+See [GX access paths and VPN troubleshooting](../../../docs/gx-access-paths.md).
 
 ## 1. Find the addresses
 Do not hard-code them in any repo file. Take them from Claude's memory note `gx-access-and-tuya-devices`

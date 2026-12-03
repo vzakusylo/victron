@@ -1,6 +1,9 @@
 'use strict';
 
-const { spawnSync } = require('node:child_process');
+const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const { randomUUID } = require('node:crypto');
+const { createInterface } = require('node:readline');
 
 const INTERVAL_S = 10;
 
@@ -35,6 +38,40 @@ function descendants(processes, root) {
     return found;
 }
 
+function sampleDelayMs(start, offsetS, now) {
+    return Math.max(0, start + offsetS * 1000 - now);
+}
+
+function memoryStatus(status) {
+    return Object.fromEntries([...status.matchAll(/^(VmRSS|RssAnon|RssFile|VmSwap):\s+(\d+) kB$/gm)]
+        .map(([, key, value]) => [key, Number(value)]));
+}
+
+function stateSizes(fs, home) {
+    function entries(dir) {
+        try { return fs.readdirSync(dir, { withFileTypes: true }); }
+        catch (err) {
+            if (err.code !== 'ENOENT') throw err;
+            return [];
+        }
+    }
+    const sizes = {};
+    function measure(relative, depth) {
+        for (const entry of entries(`${home}/${relative}`)) {
+            const name = `${relative}/${entry.name}`;
+            if (depth && entry.isDirectory()) measure(name, depth - 1);
+            if (!entry.isFile()) continue;
+            try { sizes[name] = fs.lstatSync(`${home}/${name}`).size; }
+            catch (err) { if (err.code !== 'ENOENT') throw err; }
+        }
+    }
+    measure('.node-red/context', 1);
+    for (const entry of entries(home)) {
+        if (entry.isDirectory() && entry.name.startsWith('grid-control-')) measure(entry.name, 0);
+    }
+    return sizes;
+}
+
 async function sampleRemote(durationS, intervalS) {
     const fs = require('node:fs');
     const { execFileSync } = require('node:child_process');
@@ -43,11 +80,11 @@ async function sampleRemote(durationS, intervalS) {
     if (!Number.isSafeInteger(hz) || hz <= 0) throw new Error('Cannot determine Linux clock tick frequency');
     const api = createAdminApi({ getTimeoutMs: 5000, measureTtfb: true });
     const probe = () => api('GET', '/flows');
-    const samples = [];
+    console.log(JSON.stringify({ hz, durationS }));
     const started = performance.now();
     let nodeRed;
     for (let offset = 0; offset <= durationS; offset += intervalS) {
-        const delay = started + offset * 1000 - performance.now();
+        const delay = sampleDelayMs(started, offset, performance.now());
         if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
         const atS = (performance.now() - started) / 1000;
         const processes = fs.readdirSync('/proc').filter(entry => /^\d+$/.test(entry)).flatMap(pid => {
@@ -64,26 +101,21 @@ async function sampleRemote(durationS, intervalS) {
         }
         const p = processes.find(p => p.id === nodeRed.id);
         if (!p) throw new Error('Node-RED restarted or exited during the baseline');
-        const rss = /^VmRSS:\s+(\d+) kB$/m.exec(fs.readFileSync(`/proc/${p.pid}/status`, 'utf8'));
-        if (!rss) throw new Error('Missing VmRSS for Node-RED');
-        samples.push({ atS, cpuTicks: p.cpuTicks, rssKiB: Number(rss[1]), children: descendants(processes, p.pid),
-            adminTtfbMs: await probe() });
+        const memoryKiB = memoryStatus(fs.readFileSync(`/proc/${p.pid}/status`, 'utf8'));
+        if (memoryKiB.VmRSS === undefined) throw new Error('Missing VmRSS for Node-RED');
+        const stateBytes = offset % 600 === 0 ? stateSizes(fs, '/data/home/nodered') : undefined;
+        console.log(JSON.stringify({ atS, cpuTicks: p.cpuTicks, rssKiB: memoryKiB.VmRSS,
+            memoryKiB, stateBytes, children: descendants(processes, p.pid), adminTtfbMs: await probe() }));
     }
-    return { hz, samples };
 }
 
-function parseSamples(text) {
-    const { hz, samples } = JSON.parse(text);
-    if (!Number.isSafeInteger(hz) || hz <= 0 || !Array.isArray(samples) || samples.length < 2 ||
-        samples.some((p, i) => !p || ![p.atS, p.cpuTicks, p.rssKiB, p.adminTtfbMs].every(n => Number.isFinite(n) && n >= 0) ||
-            !Array.isArray(p.children) || p.children.some(id => !/^\d+:\d+$/.test(id)) ||
-            (i > 0 && (p.atS <= samples[i - 1].atS || p.cpuTicks < samples[i - 1].cpuTicks)))) {
-        throw new Error('Invalid GX performance samples');
-    }
-    return { hz, samples };
+function validSample(p, previous) {
+    return p && [p.atS, p.cpuTicks, p.rssKiB, p.adminTtfbMs].every(n => Number.isFinite(n) && n >= 0) &&
+        Array.isArray(p.children) && p.children.every(id => /^\d+:\d+$/.test(id)) &&
+        (!previous || (p.atS > previous.atS && p.cpuTicks >= previous.cpuTicks));
 }
 
-function summarize({ hz, samples }) {
+function summarize({ hz, samples, partial = false }) {
     const first = samples[0];
     const last = samples.at(-1);
     const durationS = last.atS - first.atS;
@@ -91,60 +123,171 @@ function summarize({ hz, samples }) {
     const observedSpawns = seen.size - new Set(first.children).size;
     const latencies = samples.map(p => p.adminTtfbMs).sort((a, b) => a - b);
     const percentile = p => latencies[Math.ceil(p * latencies.length) - 1];
+    const meanTime = samples.reduce((sum, p) => sum + p.atS, 0) / samples.length;
+    const meanRss = samples.reduce((sum, p) => sum + p.rssKiB, 0) / samples.length;
+    const variance = samples.reduce((sum, p) => sum + (p.atS - meanTime) ** 2, 0);
+    const covariance = samples.reduce((sum, p) => sum + (p.atS - meanTime) * (p.rssKiB - meanRss), 0);
+    const anon = p => p.memoryKiB?.RssAnon === undefined ? null : p.memoryKiB.RssAnon / 1024;
     return {
-        durationS, intervalS: INTERVAL_S, sampleCount: samples.length,
-        cpuPct: 100 * (last.cpuTicks - first.cpuTicks) / hz / durationS,
-        rssMeanMiB: samples.reduce((sum, p) => sum + p.rssKiB, 0) / samples.length / 1024,
+        partial, durationS, intervalS: INTERVAL_S, sampleCount: samples.length,
+        cpuPct: durationS ? 100 * (last.cpuTicks - first.cpuTicks) / hz / durationS : null,
+        rssMeanMiB: meanRss / 1024,
         rssMaxMiB: Math.max(...samples.map(p => p.rssKiB)) / 1024,
-        observedSpawns, observedSpawnsPerHour: observedSpawns * 3600 / durationS,
+        rssSlopeMiBPerHour: variance ? covariance / variance * 3600 / 1024 : null,
+        rssAnonStartMiB: anon(first), rssAnonEndMiB: anon(last),
+        observedSpawns, observedSpawnsPerHour: durationS ? observedSpawns * 3600 / durationS : null,
         adminTtfbMsP50: percentile(0.5), adminTtfbMsP95: percentile(0.95)
     };
 }
 
-function collect(durationMin, env, exec = spawnSync) {
+function sshArgs(env, command) {
     const host = env.GX_SSH_HOST;
     const key = env.GX_SSH_KEY_PATH;
     if (!host || !/^[a-zA-Z0-9][-a-zA-Z0-9_.]*@[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/.test(host) || !key) {
         throw new Error('Set GX_SSH_HOST (user@host) and GX_SSH_KEY_PATH (private key file path)');
     }
-    const durationS = durationMin * 60;
-    if (!Number.isSafeInteger(durationMin) || durationMin < 1 || durationMin > 120) {
-        throw new Error('Duration must be a whole number of minutes from 1 to 120');
+    return ['-T', '-i', key, '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes',
+        '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=15',
+        '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3', host, command];
+}
+
+function parseArgs(args) {
+    const options = { minutes: 15 };
+    const seen = new Set();
+    for (let i = 0; i < args.length; i++) {
+        const flag = args[i];
+        if (seen.has(flag)) throw new Error(`Duplicate option: ${flag}`);
+        seen.add(flag);
+        if (flag === '--detach') options.detach = true;
+        else if (flag === '--minutes' && /^\d+$/.test(args[i + 1])) options.minutes = Number(args[++i]);
+        else if (flag === '--fetch' && /^[a-f0-9]{32}$/.test(args[i + 1])) options.fetch = args[++i];
+        else if (flag === '--output' && args[i + 1] && !args[i + 1].startsWith('--')) options.output = args[++i];
+        else throw new Error(`Invalid option or value: ${flag}`);
     }
+    if (options.fetch && (options.detach || seen.has('--minutes'))) throw new Error('--fetch cannot be combined with --minutes or --detach');
+    if (options.detach && options.output) throw new Error('--output is for streaming or fetch, not detach');
+    if (!Number.isSafeInteger(options.minutes) || options.minutes < 1 || options.minutes > 1440) {
+        throw new Error('Duration must be a whole number of minutes from 1 to 1440');
+    }
+    return options;
+}
+
+function samplerScript(durationS) {
     const createAdminApi = require('./admin-api.js');
-    const script = `${parseStat}\n${descendants}\n${createAdminApi}\n${sampleRemote}\n` +
-        `sampleRemote(${durationS}, ${INTERVAL_S}).then(r => console.log(JSON.stringify(r)), err => {\n` +
+    return [parseStat, descendants, createAdminApi, sampleDelayMs, memoryStatus, stateSizes, sampleRemote].join('\n') +
+        `\nsampleRemote(${durationS}, ${INTERVAL_S}).catch(err => {\n` +
         `console.error(err.message); process.exitCode = 1;\n});\n`;
-    const result = exec('ssh', ['-T', '-i', key, '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes',
-        '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=15', host, 'node -'],
-    { input: script, encoding: 'utf8', timeout: (durationS + 30) * 1000, maxBuffer: 8 * 1024 * 1024 });
-    if (result.error) throw result.error;
-    if (result.status !== 0) throw new Error(`GX sampler failed: ${String(result.stderr || result.signal).trim()}`);
-    if (result.stderr) process.stderr.write(result.stderr);
-    const data = parseSamples(result.stdout);
-    if (data.samples.length !== durationS / INTERVAL_S + 1) throw new Error('Incomplete GX baseline');
-    return { summary: summarize(data), ...data };
+}
+
+function samplerTimeoutMs(durationS) {
+    return (durationS + Math.max(60, durationS * 0.1)) * 1000;
+}
+
+async function runSsh(env, command, input, timeout, onLine, launch) {
+    const child = launch('ssh', sshArgs(env, command));
+    let failure;
+    const fail = err => { failure ??= err; child.kill(); };
+    const exited = new Promise(resolve => {
+        child.once('error', err => { failure ??= err; });
+        child.once('close', (code, signal) => resolve(code === 0 ? null : `SSH ended (${signal || code})`));
+    });
+    const timer = setTimeout(() => fail(new Error('GX sampler SSH timed out')), timeout);
+    child.stdin.on('error', fail);
+    child.stderr.on('data', chunk => process.stderr.write(chunk));
+    child.stdin.end(input);
+    const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+    let exitError;
+    try {
+        for await (const line of lines) onLine(line);
+    } catch (err) {
+        fail(err);
+    } finally {
+        lines.close();
+        exitError = await exited;
+        clearTimeout(timer);
+    }
+    return failure?.message || exitError;
+}
+
+async function collect(options, env, launch = spawn) {
+    const durationS = options.minutes * 60;
+    const run = (command, input, timeout, onLine = () => {}) =>
+        runSsh(env, command, input, timeout, onLine, launch);
+    if (options.detach) {
+        const id = randomUUID().replace(/-/g, '');
+        const dir = `/tmp/gx-perf-${id}`;
+        process.stderr.write(`GX run ID: ${id}\n`);
+        const error = await run(`umask 077; mkdir ${dir} && cd ${dir} && cat > sampler.js && ` +
+            `(nohup sh -c 'ulimit -f 8192 || exit 1; node sampler.js > samples.jsonl 2> error.log; echo $? > done' ` +
+            `< /dev/null > /dev/null 2>&1 &)`,
+        samplerScript(durationS), 60000);
+        if (error) throw new Error(error);
+        return { id };
+    }
+    const dir = options.fetch && `/tmp/gx-perf-${options.fetch}`;
+    const command = dir ? `cd ${dir} && { test -s done || { echo "GX sampler is not finished" >&2; exit 1; }; } && ` +
+        `cat error.log >&2 && cat samples.jsonl && printf '{"remoteExit":%s}\\n' "$(cat done)"` : 'node -';
+    const output = options.output || `gx-perf-${randomUUID()}.jsonl`;
+    const samples = [];
+    let header;
+    let remoteExit;
+    const fd = fs.openSync(output, 'wx', 0o600);
+    process.stderr.write(`Writing samples to ${output}\n`);
+    let error;
+    try {
+        error = await run(command, dir ? undefined : samplerScript(durationS), samplerTimeoutMs(dir ? 0 : durationS), line => {
+            const record = JSON.parse(line);
+            if (!header) {
+                if (!Number.isSafeInteger(record?.hz) || record.hz <= 0 ||
+                    !Number.isSafeInteger(record.durationS) || record.durationS < 60 || record.durationS > 86400 ||
+                    record.durationS % 60 !== 0 || (!dir && record.durationS !== durationS)) {
+                    throw new Error('Invalid GX sampler header');
+                }
+                header = record;
+            } else if (dir && remoteExit === undefined && Number.isInteger(record?.remoteExit)) {
+                remoteExit = record.remoteExit;
+                return;
+            } else if (remoteExit !== undefined || !validSample(record, samples.at(-1))) {
+                throw new Error('Invalid GX performance sample');
+            }
+            fs.writeFileSync(fd, `${line}\n`);
+            if (record !== header) samples.push(record);
+        });
+        if (dir && !error && remoteExit !== undefined) fs.fsyncSync(fd);
+    } finally {
+        fs.closeSync(fd);
+    }
+    if (!samples.length) throw new Error(`${error || 'No GX samples'}; ${dir ? 'run may still be active; ' : ''}output: ${output}`);
+    const partial = !!error || (dir && remoteExit !== 0) || samples.length !== header.durationS / INTERVAL_S + 1;
+    if (dir && !error && remoteExit !== undefined) {
+        const cleanupError = await run(`rm -- ${dir}/sampler.js ${dir}/samples.jsonl ${dir}/error.log ${dir}/done && rmdir ${dir}`, undefined, 60000);
+        if (cleanupError) error = `Samples saved, but GX cleanup failed: ${cleanupError}`;
+    }
+    const data = { hz: header.hz, samples, partial };
+    return { summary: summarize(data), output, error: error || (partial ? 'Incomplete GX baseline' : undefined), ...data };
 }
 
 function markdown(s) {
-    const row = [s.cpuPct, s.rssMeanMiB, s.rssMaxMiB, s.observedSpawnsPerHour, s.adminTtfbMsP50, s.adminTtfbMsP95];
-    return '| CPU % | RSS mean MiB | RSS max MiB | Observed spawns/h | Admin TTFB p50 ms | Admin TTFB p95 ms |\n' +
-        '|---:|---:|---:|---:|---:|---:|\n' + `| ${row.map(n => n.toFixed(2)).join(' | ')} |`;
+    const row = [s.partial ? 'partial' : 'complete', s.cpuPct, s.rssMeanMiB, s.rssMaxMiB,
+        s.rssSlopeMiBPerHour, s.rssAnonStartMiB, s.rssAnonEndMiB, s.observedSpawnsPerHour,
+        s.adminTtfbMsP50, s.adminTtfbMsP95];
+    return '| Status | CPU % | RSS mean MiB | RSS max MiB | RSS slope MiB/h | RssAnon start MiB | RssAnon end MiB | Observed spawns/h | Admin TTFB p50 ms | Admin TTFB p95 ms |\n' +
+        '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n' +
+        `| ${row.map(n => typeof n === 'number' ? n.toFixed(2) : n ?? 'n/a').join(' | ')} |`;
 }
 
-if (require.main === module) {
+async function main() {
     try {
-        const args = process.argv.slice(2);
-        if (args.length && (args.length !== 2 || args[0] !== '--minutes' || !/^\d+$/.test(args[1]))) {
-            throw new Error('Usage: node tools/gx/perf-baseline.js [--minutes 15]');
-        }
-        const data = collect(args.length ? Number(args[1]) : 15, process.env);
+        const data = await collect(parseArgs(process.argv.slice(2)), process.env);
         console.log(JSON.stringify(data, null, 2));
-        console.error(markdown(data.summary));
+        if (data.summary) console.error(`${markdown(data.summary)}\nSamples: ${data.output}`);
+        if (data.error) throw new Error(data.error);
     } catch (err) {
         console.error(err.message);
         process.exitCode = 1;
     }
 }
 
-module.exports = { collect, descendants, markdown, parseSamples, parseStat, summarize };
+if (require.main === module) main();
+
+module.exports = { collect, descendants, markdown, memoryStatus, parseArgs, parseStat, sampleDelayMs, samplerTimeoutMs, summarize };
