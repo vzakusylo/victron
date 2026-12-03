@@ -231,8 +231,8 @@ async function collect(options, env, launch = spawn) {
     const samples = [];
     let header;
     let remoteExit;
-    const fd = fs.openSync(output, 'wx', 0o600);
-    process.stderr.write(`Writing samples to ${output}\n`);
+    let fd;
+    let headerLine;
     let error;
     try {
         error = await run(command, dir ? undefined : samplerScript(durationS), samplerTimeoutMs(dir ? 0 : durationS), line => {
@@ -244,20 +244,27 @@ async function collect(options, env, launch = spawn) {
                     throw new Error('Invalid GX sampler header');
                 }
                 header = record;
+                headerLine = line;
+                return;
             } else if (dir && remoteExit === undefined && Number.isInteger(record?.remoteExit)) {
                 remoteExit = record.remoteExit;
                 return;
             } else if (remoteExit !== undefined || !validSample(record, samples.at(-1))) {
                 throw new Error('Invalid GX performance sample');
             }
+            if (fd === undefined) {
+                fd = fs.openSync(output, 'wx', 0o600);
+                process.stderr.write(`Writing samples to ${output}\n`);
+                fs.writeFileSync(fd, `${headerLine}\n`);
+            }
             fs.writeFileSync(fd, `${line}\n`);
-            if (record !== header) samples.push(record);
+            samples.push(record);
         });
-        if (dir && !error && remoteExit !== undefined) fs.fsyncSync(fd);
+        if (fd !== undefined && dir && !error && remoteExit !== undefined) fs.fsyncSync(fd);
     } finally {
-        fs.closeSync(fd);
+        if (fd !== undefined) fs.closeSync(fd);
     }
-    if (!samples.length) throw new Error(`${error || 'No GX samples'}; ${dir ? 'run may still be active; ' : ''}output: ${output}`);
+    if (!samples.length) throw new Error(error || 'No GX samples');
     const partial = !!error || (dir && remoteExit !== 0) || samples.length !== header.durationS / INTERVAL_S + 1;
     if (dir && !error && remoteExit !== undefined) {
         const cleanupError = await run(`rm -- ${dir}/sampler.js ${dir}/samples.jsonl ${dir}/error.log ${dir}/done && rmdir ${dir}`, undefined, 60000);

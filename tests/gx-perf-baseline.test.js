@@ -130,3 +130,12 @@ test('fetch persists a completed detached partial run before requesting cleanup'
     assert.equal(calls, 2);
     assert.equal(data.summary.partial, true);
 });
+
+test('fetching an unfinished run does not reserve the output path', async t => {
+    const output = outputPath(t);
+    await assert.rejects(collect(parseArgs(['--fetch', 'a'.repeat(32), '--output', output]), env, fakeSsh(child => {
+        child.stdout.end();
+        child.emit('close', 1);
+    })), /SSH ended/);
+    assert.equal(fs.existsSync(output), false);
+});
