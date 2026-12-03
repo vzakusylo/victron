@@ -1,4 +1,4 @@
-"""Four test-only Tuya devices. MQTT envelopes mirror palette 5.4.0, not the local protocol."""
+"""Test-only Tuya devices. MQTT envelopes mirror palette 5.4.0, not the local protocol."""
 import base64
 import copy
 import json

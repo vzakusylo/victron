@@ -26,7 +26,7 @@ const transformed = () => transformTuya(original);
 test('Tuya transformation preserves IDs and two output wires, strips native device config and is deterministic', () => {
     const a = transformed();
     assert.deepEqual(a, transformed());
-    assert.equal(a.transformed.length, 16);
+    assert.equal(a.transformed.length, Object.keys(DEVICES).length * 4);
     assert.equal(a.flows.filter(n => n.type === 'tuya-smart-device').length, 0);
     for (const [id, device] of Object.entries(DEVICES)) {
         const proxy = a.flows.find(n => n.id === id);

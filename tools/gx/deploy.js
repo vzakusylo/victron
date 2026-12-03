@@ -302,7 +302,7 @@ async function apply(target, original, originalText, label, jobs, sameDeployment
         const base = read(plan.base.flowsSha256, plan.base.sha);
         const target = read(plan.flowsSha256);
         const { stampDeployment } = require(download('tools/deploy-version.js', plan.stampSha256));
-        const { prepareFlows } = require(download('tools/victron-secrets.js', plan.prepareSha256));
+        const { prepareFlows, loadEnvironment } = require(download('tools/victron-secrets.js', plan.prepareSha256));
         const originalText = await api('GET', '/flows');
         const original = JSON.parse(originalText);
         if (original.rev !== plan.expectRev) fail('The live flow changed since the comparison. Take a new snapshot and plan.');
@@ -311,6 +311,8 @@ async function apply(target, original, originalText, label, jobs, sameDeployment
         if (hasCredentials(original.flows)) fail('GET /flows unexpectedly returned credentials.');
         const preparedBase = flow.prepared(base, plan.base.sha, prepareFlows, stampDeployment);
         const preparedTarget = flow.prepared(target, plan.sha, prepareFlows, stampDeployment);
+        const heater = preparedTarget.find(node => node.id === 'rooms-tuya-01');
+        if (heater) loadEnvironment({ flows: [heater], environment: {} });
         const liveHashes = flow.fingerprints(original.flows);
         const targetHashes = flow.fingerprints(preparedTarget);
         const matchesBase = flow.checkDrift(flow.fingerprints(preparedBase), liveHashes, plan.base.sha, {

@@ -53,6 +53,22 @@ test('empty IP remains literal so runtime UDP discovery does not receive an unre
     assert.equal(f.options.environment.VICTRON_HP_01_DEVICEIP, '');
 });
 
+test('Rooms preparation uses the private heater IP and requires exclusive native-node ownership', (t) => {
+    const f = fixture(t);
+    const node = { id: 'rooms-tuya-01', type: 'tuya-smart-device', deviceName: '4-433', deviceIp: '', tuyaVersion: '3.5' };
+    const device = { name: '4-433', ip: '192.0.2.53', key: '0123456789abcdef' };
+    const flows = prepareFlows([node]);
+    assert.equal(flows[0].deviceIp, '${VICTRON_ROOMS_TUYA_01_DEVICEIP}');
+    f.write('tuya-nodes.json', prepareNodeSettings([node], { synthetic: device }));
+    f.write('tuya-devices.json', { synthetic: device });
+    const options = { ...f.options, flows };
+    assert.throws(() => loadEnvironment(options), /node flag/);
+    assert.deepEqual(options.environment, {});
+    f.write('tuya-devices.json', { synthetic: { ...device, node: true } });
+    assert.equal(loadEnvironment(options), true);
+    assert.equal(options.environment.VICTRON_ROOMS_TUYA_01_DEVICEIP, device.ip);
+});
+
 test('missing keys, invalid connection settings and partial migrations fail without changing environment', (t) => {
     const f = fixture(t);
     f.write('tuya-devices.json', {});
