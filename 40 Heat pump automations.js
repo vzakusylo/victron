@@ -655,7 +655,7 @@ if (msg.topic === 'ui') {
     }
     if (p.action === 'heatWarm') {
         const { warning, value, text } = warmUpCommand(p, now);
-        context.set('heatWarmError', warning || null);
+        context.set('heatWarmError', warning ? { text: warning, until: now + MIN } : null);
         if (warning) { node.warn(warning); publishView(); return null; }
         settings.heatWarm = value;
         persist();

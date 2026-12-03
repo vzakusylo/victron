@@ -51,7 +51,10 @@ test('warm-up UI persists rounded input and rejects an out-of-range replacement'
     assert.equal(c.ui({ on: true, deltaC: 100 }).result, null);
     assert.match(c.view().warmError, /warm-up out of range/);
     assert.deepEqual(c.settings().heatWarm, warm);
-    assert.equal(JSON.parse(c.ui({ on: false }).result[2].payload).heatWarm, null);
+    c.tick(NOW + MIN);
+    assert.equal(c.view().warmError, null, 'the rejection notice expires');
+    c.ui({ on: true, deltaC: 100 }, NOW + MIN);
+    assert.equal(JSON.parse(c.ui({ on: false }, NOW + MIN).result[2].payload).heatWarm, null);
     assert.equal(c.view().warmError, null);
 });
 
