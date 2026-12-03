@@ -14,7 +14,8 @@ let command = null;
 if (msg.topic === 'model' && Array.isArray(p?.temperatureSensors)) {
     const previous = new Map(rooms.map(room => [room.key, room]));
     const devices = new Map((p.devices || []).map(d => [d.id, d]));
-    rooms = p.temperatureSensors.map(s => {
+    const sensors = new Map(p.temperatureSensors.map(sensor => [sensor.key, sensor]));
+    rooms = Array.from(sensors.values(), s => {
         const id = s.key.slice(0, s.key.lastIndexOf(':'));
         const device = id === 'air-monitor' ? p.devices?.find(d => d.group === 'air') : devices.get(id);
         const name = device?.name || s.name.replace(/ \/ [^/]+$/, '');
@@ -42,7 +43,7 @@ if (msg.topic === 'model' && Array.isArray(p?.temperatureSensors)) {
             delete heater.pending;
         }
     } else {
-        command = { payload: { operation: 'GET' } };
+        command = { payload: { operation: 'GET', schema: true } };
     }
 } else if (msg.topic === 'rooms-data' && heater.connection === 'CONNECTED' && validDps) {
     const data = p?.data?.dps;
