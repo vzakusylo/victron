@@ -1,5 +1,5 @@
 {
-  "i": 101,
+  "i": 102,
   "changes": [
     {
       "i": 1,
@@ -606,6 +606,12 @@
       "date": "2026-12-02",
       "pr": null,
       "what": "Handle missing GX timeout applets"
+    },
+    {
+      "i": 102,
+      "date": "2026-12-03",
+      "pr": null,
+      "what": "Cover Heat Pump warm-up dashboard routing"
     }
   ]
 }

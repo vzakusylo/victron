@@ -81,6 +81,9 @@ case 'day': {
     return [null, null, { topic: 'day', day }];
 }
 case 'ui': {
+    if (p.action === 'heatWarm') {
+        return [null, null, null, { topic: 'ui', payload: { action: p.action, on: p.on, deltaC: p.deltaC, hours: p.hours } }];
+    }
     if (p.action === 'dhwShowerForce') {
         if (typeof p.on !== 'boolean') return refuse('shower force must be a boolean');
         node.status({ fill: 'blue', shape: 'dot', text: 'Shower early starts ' + (p.on ? 'enabled' : 'stopped') });
