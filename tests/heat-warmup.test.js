@@ -49,8 +49,37 @@ test('warm-up UI persists rounded input and rejects an out-of-range replacement'
     const warm = { at: NOW, until: NOW + 45 * MIN, deltaC: 2.5 };
     assert.deepEqual(JSON.parse(start.result[2].payload).heatWarm, warm);
     assert.equal(c.ui({ on: true, deltaC: 100 }).result, null);
+    assert.match(c.view().warmError, /warm-up out of range/);
     assert.deepEqual(c.settings().heatWarm, warm);
-    assert.equal(JSON.parse(c.ui({ on: false }).result[2].payload).heatWarm, null);
+    c.tick(NOW + MIN);
+    assert.equal(c.view().warmError, null, 'the rejection notice expires');
+    c.ui({ on: true, deltaC: 100 }, NOW + MIN);
+    assert.equal(JSON.parse(c.ui({ on: false }, NOW + MIN).result[2].payload).heatWarm, null);
+    assert.equal(c.view().warmError, null);
+});
+
+test('Heat Pump page starts and ends a +4 °C warm-up through the command router', () => {
+    const c = heating({ saved: { heatCurve: { p23: 26, p24: 5, at: NOW - H } }, pump0: { 133: 26, 134: 5 } });
+    const router = loadNode('37 Heat pump command.js');
+    const click = (payload, now) => {
+        const routed = router.run({ topic: 'ui', payload: { action: 'heatWarm', ...payload } }, { now }).result;
+        assert.ok(routed?.[3], 'dashboard command reaches node 40');
+        c.node.run(routed[3], { now });
+    };
+    for (const cancel of [false, true]) {
+        const start = NOW + (cancel ? 4 * H : 0);
+        click({ on: true, deltaC: 4, hours: 3 }, start);
+        c.run(start, start + MIN);
+        assert.equal(c.view().warm.active, true);
+        assert.equal(c.view().warm.until, start + 3 * H);
+        assert.equal(c.view().warm.applied, 4);
+        assert.equal(c.pump[133], 34);
+        const end = start + (cancel ? MIN : 3 * H);
+        if (cancel) click({ on: false }, end);
+        c.run(end, end + MIN);
+        assert.equal(c.view().warm.active, false);
+        assert.equal(c.pump[133], 26);
+    }
 });
 
 test('warm-up raises the followed point and writes a raised curve at once', () => {
