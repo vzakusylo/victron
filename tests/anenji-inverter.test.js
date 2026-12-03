@@ -59,10 +59,12 @@ test('real capture yields corrected PV readings, metadata, explicit availability
     assert.equal(view.status, 'online');
     assert.equal(run('solar_assistant/battery_1/power/state', '25', 4000).result.payload.batteryDirection, 'Charging');
     assert.equal(run('solar_assistant/battery_1/power/state', '0', 6000).result.payload.batteryDirection, 'Idle');
-    assert.equal(run('anenji-refresh', null, 400000).result, null);
-    assert.equal(run('solar_assistant/status', 'offline', 402000).result.payload.status, 'offline');
-    assert.equal(run('solar_assistant/inverter_1/pv_power/state', '20', 404000).result.payload.status, 'offline');
-    assert.equal(run('solar_assistant/status', 'online', 406000).result.payload.status, 'online');
+    assert.equal(run('anenji-refresh', null, 67000).result.payload.status, 'stale');
+    assert.equal(run('anenji-refresh', null, 306000).result.payload.status, 'offline');
+    assert.equal(run('solar_assistant/inverter_1/pv_power/state', '20', 310000).result.payload.status, 'online');
+    assert.equal(run('solar_assistant/status', 'offline', 312000).result.payload.status, 'offline');
+    assert.equal(run('solar_assistant/inverter_1/pv_power/state', '21', 314000).result.payload.status, 'offline');
+    assert.equal(run('solar_assistant/status', 'online', 316000).result.payload.status, 'online');
     const disconnect = run(undefined, undefined, 408000, {
         status: { source: { id: 'anenji-input-status' }, text: 'node-red:common.status.disconnected' }
     });
