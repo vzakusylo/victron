@@ -29,6 +29,7 @@ Full rules (from Claude's memory and the owner's decisions): **[docs/claude-oper
 | `tools/flows.js` | `sync`, `check`, `bump` |
 | `tools/test-gx/` | Test GX: Venus simulator + Node-RED in Docker, scenario runner, `scenarios/*.yml` |
 | `tools/gx/`, `scripts/gx-*.ps1` | Deploy tooling (compare, gate, deploy) |
+| [`docs/gx-access-paths.md`](docs/gx-access-paths.md) | GX access paths and VPN troubleshooting |
 | `.github/workflows/` | `check`, `pr-tests`, `test-gx` (scenarios), `claude-code-review`, `deploy-gx-code`, `deploy-victron` |
 | `config/` | Device configs and install notes (serialbattery, MultiPlus) |
 | `docs/` | How things work (design, deploy, Test GX). `docs/archive/` = old handoffs, read only |
