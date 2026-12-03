@@ -359,9 +359,6 @@ Behavior:
 
 Battery devices on the Devices page can show battery-side DC round-trip efficiency. Set the Node-RED environment variable `BATTERY_USABLE_CAPACITY_KWH` to the usable battery capacity in kWh. The calculation uses the driver's `/History/ChargedEnergy` and `/History/DischargedEnergy` counters and SoC, starting at the first valid reading after monitoring starts or a counter resets. It subtracts the change in stored energy from charged energy and shows “Not enough cycling” until charged energy reaches the usable capacity. No AC efficiency is included.
 
----
-
-← [Grid tariffs in Norway](tariffs-norway.md) | [Device, battery driver & BMS watchdog](device-driver.md) →
 ## Anenji inverter
 
 The read-only Anenji inverter page displays local SolarAssistant MQTT state for
@@ -379,3 +376,7 @@ Node-RED; Node-RED saves them in the GX's encrypted `flows_cred.json`. Keep the
 matching runtime encryption secret with any private recovery backup. Do not
 put the host or credentials in the tracked flow, and do not replace the live
 credential file with one encrypted by a different runtime.
+
+---
+
+← [Grid tariffs in Norway](tariffs-norway.md) | [Device, battery driver & BMS watchdog](device-driver.md) →
