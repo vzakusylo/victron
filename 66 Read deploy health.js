@@ -1,12 +1,83 @@
-// This page only reads the monitor's file. Never forward file errors, raw context or log lines to the browser.
+// Node load: sample runtime-only counters and bounded memory hints; never send context values.
+const now = Date.now();
+const enabled = env.get('PERF_NODES_ENABLED') !== 'false';
+if (msg.topic === 'perf-reset') {
+    delete __perfProcess.perfNodes;
+    return { payload: { perf: { enabled, since: now, rows: [], memory: [], sizes: [] }, perfOnly: true } };
+}
+if (msg.socketid || (msg.topic !== 'health' && msg.error?.source?.id !== 'health-file-01')) {
+    node.warn('Ignoring unsupported Health command');
+    return null;
+}
+
+const state = __perfProcess.perfNodes ??= { since: now, nodes: Object.create(null) };
+const memory = state.__mem ??= [];
+if (enabled && (state.sampledAt === undefined || now - state.sampledAt >= 600000)) {
+    state.sampledAt = now;
+    const usage = __perfProcess.memoryUsage?.();
+    if (usage) {
+        const { heapUsed, heapTotal, external, arrayBuffers } = usage;
+        memory.push({ at: now, heapUsed, heapTotal, external, arrayBuffers });
+        if (memory.length > 144) memory.shift();
+    }
+
+    // Sample at most 50 keys per scope and 64 own data properties per value. Do not call getters or toJSON.
+    const sizes = [];
+    for (const [scope, store] of [['flow', flow], ['global', global]]) {
+        const keys = store.keys?.() || [];
+        for (const key of keys.slice(0, 50)) {
+            let budget = 64;
+            function size(value, depth) {
+                if (typeof value === 'string') return Math.min(value.length + 2, 16384);
+                if (typeof value === 'number' || typeof value === 'boolean' || value === null) return String(value).length;
+                if (typeof value !== 'object' || !depth) return 0;
+                let length = 2;
+                if (Array.isArray(value)) {
+                    for (let i = 0; i < value.length && budget > 0; i++) {
+                        budget--;
+                        const descriptor = Object.getOwnPropertyDescriptor(value, i);
+                        if (descriptor && 'value' in descriptor) length += 1 + size(descriptor.value, depth - 1);
+                    }
+                    return length;
+                }
+                for (const prop in value) {
+                    if (budget-- <= 0) break;
+                    const descriptor = Object.getOwnPropertyDescriptor(value, prop);
+                    if (descriptor && 'value' in descriptor) {
+                        length += Math.min(prop.length + 3, 16384) + size(descriptor.value, depth - 1);
+                    }
+                }
+                return length;
+            }
+            try {
+                sizes.push({ scope, key: key.slice(0, 120), chars: size(store.get(key), 3) });
+            } catch (error) {
+                node.warn('Could not estimate a ' + scope + ' context value: ' + error.name);
+            }
+        }
+    }
+    state.sizes = sizes.sort((a, b) => b.chars - a.chars).slice(0, 10);
+}
+const all = now - state.since < 86400000 ? Object.entries(state.nodes) : [];
+const total = all.reduce((sum, [, entry]) => sum + entry.totalMs, 0);
+const perf = {
+    enabled, since: all.length ? state.since : now,
+    rows: all.sort((a, b) => b[1].totalMs - a[1].totalMs).slice(0, 15).map(([name, entry]) => ({
+        name, ...entry, avgMs: entry.totalMs / entry.calls, share: total ? 100 * entry.totalMs / total : 0
+    })),
+    memory: memory.filter(point => point.at > now - 86400000),
+    sizes: state.sizes || []
+};
+
+// Never forward file errors, raw context or log lines to the browser.
 if (msg.error) {
     const missing = String(msg.error.message || '').includes('ENOENT');
-    return { payload: { message: missing ? 'No deployments have been monitored yet.' : 'Health history could not be read.' } };
+    return { payload: { perf, message: missing ? 'No deployments have been monitored yet.' : 'Health history could not be read.' } };
 }
 try {
     const { deploys } = JSON.parse(msg.payload);
     if (!Array.isArray(deploys) || !deploys.length) throw new Error('Empty or invalid history');
-    return { payload: { deploys: deploys.map(deploy => {
+    return { payload: { perf, deploys: deploys.map(deploy => {
         const { id, version, startedAt, windowStartedAt, endsAt, finishedAt, samples } = deploy;
         const { at, status, checks } = samples.at(-1);
         return { id, version, startedAt, windowStartedAt, endsAt, finishedAt, at, status,
@@ -14,5 +85,5 @@ try {
     }) } };
 } catch (error) {
     node.warn('Invalid post-deploy health history: ' + error.name);
-    return { payload: { message: 'Health history is invalid.' } };
+    return { payload: { perf, message: 'Health history is invalid.' } };
 }

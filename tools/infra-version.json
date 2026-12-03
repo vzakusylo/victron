@@ -1,5 +1,5 @@
 {
-  "i": 107,
+  "i": 108,
   "changes": [
     {
       "i": 1,
@@ -642,6 +642,12 @@
       "date": "2026-12-03",
       "pr": null,
       "what": "Correct Anenji read-side telemetry and provide private MQTT login"
+    },
+    {
+      "i": 108,
+      "date": "2026-12-03",
+      "pr": null,
+      "what": "Add runtime-only Node-RED node load telemetry"
     }
   ]
 }

@@ -282,6 +282,24 @@ plus top-level regular files in `grid-control-*` directories. These are disk siz
 The existing read-only admin API does not expose the running process's `process.memoryUsage()`, so heap,
 external and array-buffer measurements are unavailable; no endpoint was added.
 
+### Health: per-node load
+
+The Health page ranks the top 15 source-backed Function nodes by total handler time. Share is relative to
+all instrumented handlers, not total process CPU. Compare calls, average and max to distinguish frequent
+work from slow calls. Timing includes time spent in explicit `await`s, but stops at `return` (including
+when returning a Promise), and excludes callbacks after return and On Start code. Overlapping waits can
+inflate totals. Unmanaged palette functions and custom nodes are not instrumented.
+
+Counters roll over after 24 hours. **Reset node load** clears counters and memory samples globally. The
+heap table samples the Node-RED process every ten minutes and retains at most 144 samples. To investigate
+growth, compare the heap trend with the sampled flow/global context keys. Those sizes are approximate
+character counts with bounded depth, key and property budgets, not retained heap sizes or proof of a leak.
+Only key names and sizes are sent to the dashboard. Telemetry is process-local via the built-in `process`
+module, not stored in a context store that might persist to disk. Set `PERF_NODES_ENABLED=false` in the
+Node-RED environment to stop collecting; no function source changes are needed.
+
+### Reading the process baseline
+
 CPU is the change in Node-RED user + system ticks over actual elapsed time (100% means one full core);
 RSS is the sample mean and max in MiB. The spawn estimate counts distinct sampled descendants by PID and
 start time, excluding those already present at the first sample. Children that both start and exit between

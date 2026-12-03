@@ -216,16 +216,18 @@ test('monitor waits five minutes between samples, tolerates recovery, and fails 
 });
 
 test('Health page uses the latest saved checks and exposes neither raw file errors nor internal fields', () => {
-    const node = loadNode('66 Read deploy health.js');
-    const r = node.run({ payload: JSON.stringify({ deploys: [{ ...deploy, finishedAt: now, samples: [
+    const node = loadNode('66 Read deploy health.js', undefined, undefined, { __perfProcess: {} });
+    const r = node.run({ topic: 'health', payload: JSON.stringify({ deploys: [{ ...deploy, finishedAt: now, samples: [
         { at: now - MIN, status: 'FAIL', checks: [] },
         { at: now, status: 'OK', checks: [{ id: 'tick', name: 'Tick', level: 'OK', detail: 'Fresh', key: 'internal' }] }
     ] }] }) }).result.payload;
     assert.equal(r.deploys[0].checks[0].level, 'OK');
     assert.equal(r.deploys[0].checks[0].key, undefined);
-    assert.match(node.run({ error: { message: 'ENOENT: private path' } }).result.payload.message, /No deployments/);
-    assert.doesNotMatch(JSON.stringify(node.run({ error: { message: 'EACCES: private path' } }).result), /private path/);
+    const fileError = message => ({ error: { message, source: { id: 'health-file-01' } } });
+    assert.match(node.run(fileError('ENOENT: private path')).result.payload.message, /No deployments/);
+    assert.doesNotMatch(JSON.stringify(node.run(fileError('EACCES: private path')).result), /private path/);
     const widget = flows.find(n => n.id === 'health-page-01');
-    assert.deepEqual(widget.wires, [[]]);
+    assert.deepEqual(widget.wires, [['health-read-01']]);
+    assert.equal(widget.fwdInMessages, false);
     assert.equal(flows.find(n => n.id === 'health-file-01').type, 'file in');
 });
