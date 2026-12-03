@@ -71,7 +71,7 @@ test('restores a Backup page archive and cleans up the isolated runtime', async 
     assert.equal(fs.readFileSync(path.join(user, 'flows_cred.json'), 'utf8'), '{"synthetic":true}');
     assert.ok(calls[0].includes('--network=none'));
     assert.ok(calls[0].includes('--log-driver=none'));
-    assert.ok(calls.some(args => args.some(arg => arg.includes('node-red --safe'))));
+    assert.ok(calls.some(args => args.some(arg => arg.includes('node-red/red.js --safe'))));
     assert.deepEqual(calls.at(-1), ['rm', '-f', calls[0][calls[0].indexOf('--name') + 1]]);
 });
 
@@ -79,7 +79,26 @@ test('starts isolated Node-RED and serves restored synthetic flows over loopback
     skip: process.env.TEST_GX_RESTORE_SYNTHETIC_DOCKER !== '1'
 }, async t => {
     const archive = backupPath(makeArchive(t));
-    const result = await restore(archive, { report: restored => restored.rows });
+    let ready = false;
+    const result = await restore(archive, {
+        run(executable, args, options) {
+            if (args[0] === 'exec' && args[1] === '-d') {
+                args = args.map(arg => arg.replace('>/dev/null 2>&1', '>/restore/synthetic-startup.log 2>&1'));
+            }
+            if (args[0] === 'rm' && !ready) {
+                try {
+                    console.error(command('docker', ['exec', args[2], 'cat', '/restore/synthetic-startup.log']));
+                } catch {
+                    console.error('Synthetic Node-RED produced no startup diagnostics.');
+                }
+            }
+            return command(executable, args, options);
+        },
+        report: restored => {
+            ready = true;
+            return restored.rows;
+        }
+    });
     assert.equal(result['flows/count'], 3);
     assert.equal(result['grid/setpoint/tab/fn.json'], 500);
 });

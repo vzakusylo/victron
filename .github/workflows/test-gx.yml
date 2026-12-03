@@ -178,6 +178,7 @@ jobs:
         env:
           TEST_GX_RESTORE_SYNTHETIC_DOCKER: '1'
         run: |
+          set -o pipefail
           docker tag "test-gx-nodered:$TEST_GX_TAG" test-gx-nodered:fixture-synthetic
           node --test --test-reporter=tap --test-name-pattern='starts isolated Node-RED' tests/test-gx-restore.test.js | tee "$RUNNER_TEMP/restore-smoke.tap"
           grep -Fx '# pass 1' "$RUNNER_TEMP/restore-smoke.tap"

@@ -27,10 +27,17 @@ function backupPath(input, repo = path.resolve(__dirname, '..', '..'), run = com
 }
 
 const probe = `
-fetch('http://127.0.0.1:1880/flows').then(async response => {
-    const flows = response.ok && await response.json();
-    if (!Array.isArray(flows) || flows.length !== Number(process.argv[1])) process.exitCode = 1;
-}).catch(() => { process.exitCode = 1; });
+require('node:http').get('http://127.0.0.1:1880/flows', { headers: { 'Node-RED-API-Version': 'v2' } }, response => {
+    let body = '';
+    response.setEncoding('utf8');
+    response.on('data', chunk => { body += chunk; });
+    response.on('end', () => {
+        try {
+            const { flows } = JSON.parse(body);
+            if (response.statusCode !== 200 || !Array.isArray(flows) || flows.length !== Number(process.argv[1])) process.exitCode = 1;
+        } catch { process.exitCode = 1; }
+    });
+}).on('error', () => { process.exitCode = 1; });
 `;
 
 async function restore(file, { run = command, report, wait = () => new Promise(resolve => setTimeout(resolve, 1000)) }) {
@@ -55,7 +62,8 @@ async function restore(file, { run = command, report, wait = () => new Promise(r
 mkdir /restore/runtime
 printf '%s\\n' 'module.exports = { uiHost: "127.0.0.1", editorTheme: { palette: { editable: false } } };' > /restore/runtime/settings.js
 cp "$1" /restore/runtime/flows.json
-exec node-red --safe --userDir /restore/runtime flows.json >/dev/null 2>&1
+cd /restore/runtime
+exec node /usr/src/node-red/node_modules/node-red/red.js --safe --settings /restore/runtime/settings.js --userDir /restore/runtime /restore/runtime/flows.json >/dev/null 2>&1
 `, 'restore', `${HOME}/.node-red/${restored.flowFile}`]);
         for (let attempt = 0; attempt < 60; attempt++) {
             try {
