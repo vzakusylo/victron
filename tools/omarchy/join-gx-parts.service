@@ -1,0 +1,7 @@
+[Unit]
+Description=Verify and join chunked GX backups
+ConditionPathIsDirectory=%h/gx-backups
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash %h/.local/bin/join-gx-parts.sh %h/gx-backups

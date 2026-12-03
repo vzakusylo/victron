@@ -24,13 +24,37 @@ echo test > /tmp/gx-test.txt && rsync -a -e "ssh -i /data/home/root/.ssh/id_ed25
 
 ## How F7 uses it
 
-- Transfer: `rsync -a -e "ssh -i /data/home/root/.ssh/id_ed25519_gxbackup -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=10" <month archive> user1@<host>:./`
+- Transfers use 1 MiB parts, with up to three attempts per part, followed by `SHA256SUMS` and then `MANIFEST`. The GX uses `rsync` over SSH with strict host-key checking, a 10-second connection timeout, and a 60-second rsync inactivity timeout. A run is bounded to about nine minutes; retry the same unchanged backup to resume. Private staging under `grid-control-backups/.offload-parts` is removed only after the upload completes.
+- Use **Send to Omarchy** next to a full backup to upload it without mailing it or deleting it on the GX. The page shows the current part and the upload result, not the receiver's join result.
 - Set `OFFLOAD_HOST` to the Omarchy DNS name or IPv4 address and `OFFLOAD_CONFIRM_URL` to the full Backup manager dashboard URL, including its tab fragment. Neither value belongs in the repo. The target user is `user1`.
 - Node-RED runs as `nodered`. The owner must provision restricted access to the identity at the path above and verify that the `nodered` account can read it and has the verified Omarchy host key in its own known-hosts file. The root smoke test above does not verify this.
 - Use **Deliver oldest closed month** on the Backup manager page. Delivery sends the complete archive to the configured alert recipient and Omarchy; oversized mail fails without deleting anything. The separate confirmation mail opens the page, where an explicit confirmation is required within seven days. The receipt and audit log are private files under `grid-control-backups/.month-offload`. A leftover `active` marker after an interrupted process fails closed; only remove it after verifying the process has stopped.
 - A confirmed removal consumes the receipt before deleting anything. If removal fails partway through, the old link cannot be reused. Both delivered copies still contain the original month. Check `audit.log` for the failure, fix its cause, and offload the remaining files again.
-- Because the key cannot read back, `rsync` exit 0 plus the size or checksum the GX computes are the proof of delivery.
-  Only after that, and after the owner's mail confirmation, may the month be deleted on the GX.
+- Because the key cannot read back, proof on the GX means only that every part and both metadata files uploaded with rsync exit 0. Before following the confirmation mail to delete a month, check on Omarchy that the final `gx-month-*.tar.gz` exists, that its SHA-256 matches the mail, and that there is no corresponding `JOIN-FAILED` marker.
+
+## Install the joiner on Omarchy
+
+From the repository on Omarchy, run these commands **as `user1`**, not on the GX:
+
+```sh
+install -d -m 700 ~/.local/bin ~/.config/systemd/user ~/gx-backups
+install -m 700 tools/omarchy/join-gx-parts.sh ~/.local/bin/
+install -m 644 tools/omarchy/join-gx-parts.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now join-gx-parts.timer
+systemctl --user list-timers join-gx-parts.timer
+```
+
+For unattended transfers when `user1` is logged out, an Omarchy administrator should enable the user manager
+with `sudo loginctl enable-linger user1`. The timer checks each minute. It verifies all part sizes and SHA-256
+checksums, assembles a private temporary file, verifies its size and whole-file SHA-256, then publishes it without
+overwriting an existing different archive. Only then does it remove `parts-<name>.<sha256>`. On failure the
+staging folder and `JOIN-FAILED` marker remain; inspect them and `journalctl --user -u join-gx-parts.service`.
+After correcting the issue, run `systemctl --user start join-gx-parts.service` to retry immediately.
+
+If parts were lost or corrupted on Omarchy, do not approve F7 deletion. To restart from scratch, ensure no
+transfer or join is active, move the failed receiver folder aside, and remove only the corresponding `.sent`
+file in the GX's private staging folder if it still exists. Then resend the same full backup or rerun F7.
 
 ## Maintenance
 

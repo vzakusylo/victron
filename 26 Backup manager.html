@@ -43,6 +43,7 @@
     <div class="bk-row">
       <button class="bk-btn" ng-click="create()" ng-disabled="st.busy">Create backup now</button>
       <button class="bk-btn small" ng-click="refresh()" ng-disabled="st.busy">Refresh list</button>
+      <div role="status" ng-if="st.transferMessage">{{st.transferMessage}}</div>
     </div>
     <div ng-if="st.disk">
       <div class="bk-bar"><div class="bk-fill" ng-style="{width: st.disk.usePct + '%'}"></div></div>
@@ -86,7 +87,11 @@
           <td>{{b.name}} <span class="bk-tag" ng-class="b.kind" ng-if="b.kind !== 'backup'">{{b.kind === 'safety' ? 'auto before restore' : 'uploaded'}}</span></td>
           <td>{{b.date}}</td>
           <td>{{b.sizeText}}</td>
-          <td style="white-space:nowrap;"><a class="bk-btn small" ng-href="{{downloadUrl(b.name)}}" target="_blank" download>Download</a> <button class="bk-btn small danger" ng-click="remove(b.name)" ng-disabled="st.busy">Delete</button></td>
+          <td style="white-space:nowrap;">
+            <a class="bk-btn small" ng-href="{{downloadUrl(b.name)}}" target="_blank" download>Download</a>
+            <button class="bk-btn small" ng-if="st.transferConfigured && b.kind === 'backup'" ng-click="sendToOmarchy(b.name)" ng-disabled="st.busy">Send to Omarchy</button>
+            <button class="bk-btn small danger" ng-click="remove(b.name)" ng-disabled="st.busy">Delete</button>
+          </td>
         </tr>
       </tbody>
     </table>
@@ -155,6 +160,17 @@
     scope.downloadUrl = function(name) {
         return basePath() + 'grid-backup/download?name=' + encodeURIComponent(name);
     };
+    scope.sendToOmarchy = function(name) {
+        scope.send({ topic: 'backup-command', payload: { action: 'send-omarchy', name: name } });
+    };
+    if (typeof window !== 'undefined') {
+        var progressTimer = window.setInterval(function() {
+            if (scope.st && scope.st.busy === 'send-omarchy') {
+                scope.send({ topic: 'backup-command', payload: { action: 'send-progress' } });
+            }
+        }, 3000);
+        scope.$on('$destroy', function() { window.clearInterval(progressTimer); });
+    }
     scope.refresh = function() {
         scope.send({ topic: 'backup-command', payload: { action: 'refresh' } });
     };
