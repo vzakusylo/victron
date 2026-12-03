@@ -85,3 +85,15 @@ test('compares structural and masked differences without exposing values', t => 
 test('rejects an archive inside the repository before Docker starts', () => {
     assert.throws(() => backupPath(__filename), /outside the repository/);
 });
+
+test('rejects an archive in a sibling Git worktree', t => {
+    const repo = temp(t);
+    const sibling = temp(t);
+    const archive = path.join(sibling, 'backup.tar.gz');
+    const git = (args, cwd = repo) => command('git', args, { cwd });
+    git(['init']);
+    git(['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-m', 'Initial commit']);
+    git(['worktree', 'add', '--detach', sibling]);
+    fs.writeFileSync(archive, '');
+    assert.throws(() => backupPath(archive, repo), /outside the repository/);
+});
