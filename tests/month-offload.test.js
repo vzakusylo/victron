@@ -115,6 +115,25 @@ test('retries a part, preserves staging on failure, and resumes only unsent part
     assert.deepEqual(fs.readdirSync(staging), []);
 });
 
+test('offload removes expired staging and refuses to cut new parts without a disk reserve', t => {
+    const backupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'offload-space-'));
+    t.after(() => fs.rmSync(backupDir, { recursive: true, force: true }));
+    const file = path.join(backupDir, 'grid-backup.tar.gz');
+    fs.writeFileSync(file, 'backup');
+    const root = path.join(backupDir, '.offload-parts');
+    const expired = path.join(root, 'parts-old.tar.gz.' + 'a'.repeat(64));
+    const recent = path.join(root, 'parts-recent.tar.gz.' + 'b'.repeat(64));
+    for (const dir of [expired, recent]) fs.mkdirSync(dir, { recursive: true });
+    fs.utimesSync(expired, 0, 0);
+    t.mock.method(fs, 'statfsSync', () => ({ bavail: 1, bsize: 4096 }));
+    assert.throws(() => sendOffloadParts({ backupDir, host: 'backup.example' }, file, (command, args) => {
+        assert.equal(command, 'sha256sum');
+        return fakeFileCommand(command, args);
+    }), /Insufficient free space/);
+    assert.equal(fs.existsSync(expired), false);
+    assert.equal(fs.existsSync(recent), true);
+});
+
 test('mocked delivery failure keeps data; success allows one confirmation for unchanged files', t => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'month-offload-'));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
