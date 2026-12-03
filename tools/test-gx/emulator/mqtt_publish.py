@@ -8,6 +8,11 @@ def validate_message(body):
     if not isinstance(body, dict):
         raise ValueError('request must be a JSON object')
     topic = body.get('topic')
+    if isinstance(topic, str) and re.fullmatch(r'solar_assistant/(inverter_1|battery_1|total)/[a-z0-9_]+/state', topic):
+        payload = body.get('payload')
+        if not isinstance(payload, str) or len(payload.encode('utf8')) > 1024:
+            raise ValueError('SolarAssistant state must be a string of at most 1024 bytes')
+        return topic, payload
     match = re.fullmatch(r'qingping/(02:00:(?:[0-9a-f]{2}:){3}[0-9a-f]{2}|0200[0-9a-f]{8})/up', topic or '', re.I)
     if not match:
         raise ValueError('topic must be qingping/<fake 02:00 MAC>/up without wildcards')

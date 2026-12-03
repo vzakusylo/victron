@@ -33,10 +33,10 @@ function verify(repo, actual) {
         };
     }
     const brokers = source.filter(node => node.type === 'mqtt-broker');
-    if (brokers.length !== 1 || brokers[0].usetls !== false || brokers[0].credentials !== undefined) {
-        throw new Error('Expected exactly one credential-free, non-TLS MQTT broker');
+    if (!brokers.length || brokers.some(node => node.usetls !== false || node.credentials !== undefined)) {
+        throw new Error('Expected credential-free, non-TLS MQTT brokers');
     }
-    Object.assign(brokers[0], { broker: 'mosquitto', port: '1883' });
+    for (const broker of brokers) Object.assign(broker, { broker: 'mosquitto', port: '1883' });
     for (const node of source) {
         if (node.type === 'tab' && /d#\d+/.test(node.label || '')) node.label += ' TEST-GX';
     }

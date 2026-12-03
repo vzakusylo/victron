@@ -273,7 +273,8 @@ function validateScenario(scenario, source = 'scenario') {
         }
         parseDuration(step.settle === undefined ? '12s' : step.settle, `${source} step ${index + 1} settle`);
         if (!step.expect || typeof step.expect !== 'object' || Array.isArray(step.expect) ||
-            (step.expect.writes === undefined ? !step.expect.outputs?.length && !step.expect.grid?.length : !Array.isArray(step.expect.writes))) {
+            (step.expect.writes === undefined ? !step.expect.outputs?.length && !step.expect.grid?.length &&
+                !step.expect.anenji?.length : !Array.isArray(step.expect.writes))) {
             throw new Error(`${source} step ${index + 1} requires an expect.writes sequence or nonempty expect.outputs or expect.grid`);
         }
         if (step.expect.outputs !== undefined && (!Array.isArray(step.expect.outputs) ||
@@ -296,7 +297,11 @@ function validateScenario(scenario, source = 'scenario') {
                 item.count !== undefined && !(Number.isInteger(item.count) && item.count >= 0)))) {
             throw new Error(`${source} step ${index + 1} expect.log must contain contains and an optional count`);
         }
-        for (const key of ['view', 'bms', 'grid']) if (step.expect[key] !== undefined && (!Array.isArray(step.expect[key]) ||
+        if (step.anenji !== undefined && (!Array.isArray(step.anenji) || step.anenji.some(item =>
+            !item || typeof item.topic !== 'string' ||
+            !/^solar_assistant\/(?:inverter_1|battery_1|total)\/[a-z0-9_]+\/state$/.test(item.topic) ||
+            typeof item.payload !== 'string'))) throw new Error(`${source} step ${index + 1}: invalid Anenji sample`);
+        for (const key of ['view', 'bms', 'grid', 'anenji']) if (step.expect[key] !== undefined && (!Array.isArray(step.expect[key]) ||
             step.expect[key].some(item => !item || typeof item !== 'object' || Array.isArray(item) ||
                 Object.keys(item).some(field => !['path', 'equals', 'contains'].includes(field) &&
                     !(key === 'grid' && ['lessThan', 'greaterThan'].includes(field))) ||
@@ -776,6 +781,9 @@ async function runScenario(scenario, options = {}) {
             if (step.gridExercise) await controller.gridExercise(step.gridExercise);
             await applyActions(api, step);
             inputs = { ...inputs, ...step.inputs };
+            for (const sample of step.anenji || []) {
+                await api.post('/mqtt', sample);
+            }
             if (step.controller) await controller.apply(step.controller);
             if (step.heating) await heating.apply(step.heating);
             const settle = parseDuration(step.settle === undefined ? '12s' : step.settle, 'settle');
@@ -815,6 +823,10 @@ async function runScenario(scenario, options = {}) {
             } else if (logSeen) logSeen = logSnapshot(await readLog());
             if (step.expect.view) {
                 assertView(await admin.readContext('flow', AUTOMATIONS_FLOW, 'dhwView'), step.expect.view, scenario.name, index + 1);
+            }
+            if (step.expect.anenji) {
+                assertView(await admin.readContext('node', 'anenji-model', 'lastView'),
+                    step.expect.anenji, scenario.name, index + 1);
             }
             if (step.expect.bms) {
                 assertView(await admin.readContext('flow', AUTOMATIONS_FLOW, BMS_VIEW), step.expect.bms, scenario.name, index + 1);

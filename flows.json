@@ -2,7 +2,7 @@
   {
     "id": "995ac4ed6222a706",
     "type": "tab",
-    "label": "d#274 Day / Night Grid Control",
+    "label": "d#275 Day / Night Grid Control",
     "disabled": false,
     "info": ""
   },
@@ -6520,6 +6520,144 @@
     "className": "",
     "x": 900,
     "y": 3900,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "anenji-broker",
+    "type": "mqtt-broker",
+    "name": "SolarAssistant",
+    "broker": "${VICTRON_SOLAR_ASSISTANT_HOST}",
+    "port": "1883",
+    "clientid": "victron-anenji-dashboard",
+    "autoConnect": true,
+    "usetls": false,
+    "protocolVersion": "4",
+    "keepalive": "60",
+    "cleansession": true
+  },
+  {
+    "id": "anenji-tab",
+    "type": "ui_tab",
+    "name": "Anenji inverter",
+    "icon": "solar_power",
+    "order": 20
+  },
+  {
+    "id": "anenji-group",
+    "type": "ui_group",
+    "name": "Telemetry",
+    "tab": "anenji-tab",
+    "order": 1,
+    "disp": false,
+    "width": "12"
+  },
+  {
+    "id": "anenji-input-inverter_1",
+    "type": "mqtt in",
+    "z": "995ac4ed6222a706",
+    "name": "SolarAssistant inverter_1",
+    "topic": "solar_assistant/inverter_1/+/state",
+    "qos": "0",
+    "datatype": "utf8",
+    "broker": "anenji-broker",
+    "x": 180,
+    "y": 4400,
+    "wires": [
+      [
+        "anenji-model"
+      ]
+    ]
+  },
+  {
+    "id": "anenji-input-battery_1",
+    "type": "mqtt in",
+    "z": "995ac4ed6222a706",
+    "name": "SolarAssistant battery_1",
+    "topic": "solar_assistant/battery_1/+/state",
+    "qos": "0",
+    "datatype": "utf8",
+    "broker": "anenji-broker",
+    "x": 180,
+    "y": 4440,
+    "wires": [
+      [
+        "anenji-model"
+      ]
+    ]
+  },
+  {
+    "id": "anenji-input-total",
+    "type": "mqtt in",
+    "z": "995ac4ed6222a706",
+    "name": "SolarAssistant total",
+    "topic": "solar_assistant/total/+/state",
+    "qos": "0",
+    "datatype": "utf8",
+    "broker": "anenji-broker",
+    "x": 180,
+    "y": 4480,
+    "wires": [
+      [
+        "anenji-model"
+      ]
+    ]
+  },
+  {
+    "id": "anenji-clock",
+    "type": "inject",
+    "z": "995ac4ed6222a706",
+    "name": "Refresh Anenji data age",
+    "props": [
+      {
+        "p": "topic",
+        "vt": "str"
+      }
+    ],
+    "topic": "anenji-refresh",
+    "repeat": "2",
+    "once": true,
+    "onceDelay": "0.5",
+    "x": 180,
+    "y": 4520,
+    "wires": [
+      [
+        "anenji-model"
+      ]
+    ]
+  },
+  {
+    "id": "anenji-model",
+    "type": "function",
+    "z": "995ac4ed6222a706",
+    "name": "Anenji inverter",
+    "func": "const units = {\n    inverter_1: {\n        pv_power: 'W', pv_voltage_1: 'V', pv_current_1: 'A',\n        battery_voltage: 'V', battery_current: 'A', battery_power: 'W',\n        battery_state_of_charge: '%', grid_power: 'W', grid_voltage: 'V',\n        grid_frequency: 'Hz', load_power: 'W', load_percentage: '%',\n        ac_output_voltage: 'V', ac_output_frequency: 'Hz',\n        temperature: '°C', device_mode: ''\n    },\n    battery_1: { voltage: 'V', current: 'A', power: 'W', state_of_charge: '%' },\n    total: {\n        pv_energy: 'kWh', load_energy: 'kWh', grid_energy_in: 'kWh',\n        grid_energy_out: 'kWh', battery_energy_in: 'kWh', battery_energy_out: 'kWh',\n        battery_state_of_charge: '%'\n    }\n};\n\nconst now = Date.now();\nconst state = flow.get('anenjiTelemetry') || { metrics: {}, receivedAt: null };\nif (msg.topic !== 'anenji-refresh') {\n    const match = /^solar_assistant\\/(inverter_1|battery_1|total)\\/([a-z0-9_]+)\\/state$/.exec(msg.topic);\n    if (!match || !Object.hasOwn(units[match[1]], match[2])) return null;\n    const [, source, metric] = match;\n    const unit = units[source][metric];\n    if (typeof msg.payload !== 'string' && typeof msg.payload !== 'number') return null;\n    const text = String(msg.payload).trim();\n    const value = unit ? Number(text) : text;\n    if (!text || (unit && (!/^[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:e[+-]?\\d+)?$/i.test(text) || !Number.isFinite(value)))) {\n        node.warn('Invalid Anenji telemetry for ' + source + '/' + metric);\n        return null;\n    }\n    state.metrics[source + '/' + metric] = { value, unit, receivedAt: now };\n    state.receivedAt = now;\n    flow.set('anenjiTelemetry', state);\n}\n\nconst last = context.get('lastView');\nif (last && now - last.sentAt < 2000) return null;\nconst age = state.receivedAt === null ? Infinity : now - state.receivedAt;\nconst status = age >= 300000 ? 'offline' : age >= 60000 ? 'stale' : 'online';\nconst payload = { status, receivedAt: state.receivedAt, metrics: { ...state.metrics } };\nconst signature = JSON.stringify(payload);\nif (last && last.signature === signature) return null;\ncontext.set('lastView', { sentAt: now, signature, payload });\nreturn { payload };",
+    "outputs": 1,
+    "x": 460,
+    "y": 4440,
+    "wires": [
+      [
+        "anenji-page"
+      ]
+    ]
+  },
+  {
+    "id": "anenji-page",
+    "type": "ui_template",
+    "z": "995ac4ed6222a706",
+    "name": "Anenji inverter page",
+    "group": "anenji-group",
+    "order": 1,
+    "width": 0,
+    "height": 0,
+    "format": "<div class=\"anenji-page\" layout=\"column\">\n    <h2>Anenji inverter</h2>\n    <p role=\"status\">\n        <strong>{{msg.payload.status || 'offline'}}</strong>\n        <span ng-if=\"msg.payload.receivedAt\"> · Last reading {{msg.payload.receivedAt | date:'mediumTime'}}</span>\n        <span ng-if=\"!msg.payload.receivedAt\"> · Waiting for telemetry</span>\n    </p>\n    <div layout=\"row\" layout-wrap>\n        <md-card ng-repeat=\"section in anenjiSections\">\n            <md-card-content>\n                <h3>{{section.title}}</h3>\n                <dl>\n                    <div ng-repeat=\"row in section.rows\">\n                        <dt>{{row[0]}}</dt>\n                        <dd ng-if=\"reading(row)\">{{reading(row).value}} {{reading(row).unit}}</dd>\n                        <dd ng-if=\"!reading(row)\">—</dd>\n                    </div>\n                </dl>\n            </md-card-content>\n        </md-card>\n    </div>\n</div>\n<style>\n    .anenji-page md-card { min-width: 13em; }\n    .anenji-page dd { margin: 0 0 .5em; font-weight: bold; }\n</style>\n<script>\n    (function (scope) {\n        function section(title, source, rows) {\n            return { title: title, rows: rows.map(function (row) {\n                return [row[0], source + '/' + row[1], row[2]];\n            }) };\n        }\n        scope.reading = function (row) {\n            var metrics = scope.msg && scope.msg.payload && scope.msg.payload.metrics;\n            return metrics && (metrics[row[1]] || metrics[row[2]]);\n        };\n        scope.anenjiSections = [\n            section('PV', 'inverter_1', [['Power', 'pv_power'], ['Voltage', 'pv_voltage_1'], ['Current', 'pv_current_1']]),\n            section('Battery', 'inverter_1', [['State of charge', 'battery_state_of_charge', 'battery_1/state_of_charge'], ['Voltage', 'battery_voltage', 'battery_1/voltage'], ['Current', 'battery_current', 'battery_1/current'], ['Power', 'battery_power', 'battery_1/power']]),\n            section('Grid', 'inverter_1', [['Power', 'grid_power'], ['Voltage', 'grid_voltage'], ['Frequency', 'grid_frequency']]),\n            section('Load and AC output', 'inverter_1', [['Load power', 'load_power'], ['Load', 'load_percentage'], ['Output voltage', 'ac_output_voltage'], ['Output frequency', 'ac_output_frequency']]),\n            section('Inverter', 'inverter_1', [['Mode', 'device_mode'], ['Temperature', 'temperature']]),\n            section('Energy totals (SolarAssistant)', 'total', [['PV', 'pv_energy'], ['Load', 'load_energy'], ['Grid import', 'grid_energy_in'], ['Grid export', 'grid_energy_out'], ['Battery charge', 'battery_energy_in'], ['Battery discharge', 'battery_energy_out']])\n        ];\n    })(scope);\n</script>",
+    "storeOutMessages": true,
+    "fwdInMessages": false,
+    "resendOnRefresh": true,
+    "templateScope": "local",
+    "x": 700,
+    "y": 4440,
     "wires": [
       []
     ]
