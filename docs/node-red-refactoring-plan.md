@@ -290,7 +290,7 @@ work from slow calls. Timing includes time spent in explicit `await`s, but stops
 when returning a Promise), and excludes callbacks after return and On Start code. Overlapping waits can
 inflate totals. Unmanaged palette functions and custom nodes are not instrumented.
 
-Counters roll over after 24 hours. **Reset node load** clears counters and memory samples globally. The
+Counters roll over after 24 hours. **Reset node load and memory history** clears counters and memory samples globally. The
 heap table samples the Node-RED process every ten minutes and retains at most 144 samples. To investigate
 growth, compare the heap trend with the sampled flow/global context keys. Those sizes are approximate
 character counts with bounded depth, key and property budgets, not retained heap sizes or proof of a leak.
