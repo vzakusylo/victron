@@ -42,7 +42,7 @@ test('real capture yields corrected PV readings, metadata, explicit availability
     const run = model();
     const capture = fs.readFileSync(path.join(__dirname, 'fixtures', 'solar-assistant-topics-2026-12-03.txt'), 'utf8');
     const samples = capture.trim().split(/\r?\n/).map(line => line.split(' = '));
-    assert.equal(samples.length, 60);
+    assert.equal(samples.length, 58);
     for (const [topic, value] of samples) assert.equal(run(topic, value, 0).command, null);
     const view = run('anenji-refresh', null, 2000).result.payload;
     for (const [key, value] of Object.entries({
