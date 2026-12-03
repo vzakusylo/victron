@@ -49,8 +49,10 @@ test('warm-up UI persists rounded input and rejects an out-of-range replacement'
     const warm = { at: NOW, until: NOW + 45 * MIN, deltaC: 2.5 };
     assert.deepEqual(JSON.parse(start.result[2].payload).heatWarm, warm);
     assert.equal(c.ui({ on: true, deltaC: 100 }).result, null);
+    assert.match(c.view().warmError, /warm-up out of range/);
     assert.deepEqual(c.settings().heatWarm, warm);
     assert.equal(JSON.parse(c.ui({ on: false }).result[2].payload).heatWarm, null);
+    assert.equal(c.view().warmError, null);
 });
 
 test('Heat Pump page starts and ends a +4 °C warm-up through the command router', () => {
