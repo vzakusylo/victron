@@ -2,7 +2,7 @@
     <h2>Post-deploy health</h2>
     <div ng-if="perf">
         <h3>Node load (since {{perf.since | date:'medium'}})</h3>
-        <button type="button" ng-click="send({topic: 'perf-reset'})">Reset node load</button>
+        <button type="button" ng-click="send({topic: 'perf-reset'})">Reset node load and memory history</button>
         <p ng-if="!perf.enabled">Sampling is disabled.</p>
         <table>
             <thead><tr><th>Node</th><th>Calls</th><th>Total ms</th><th>Avg ms</th><th>Max ms</th><th>Share %</th></tr></thead>
