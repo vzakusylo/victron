@@ -361,24 +361,18 @@ Battery devices on the Devices page can show battery-side DC round-trip efficien
 
 ## Anenji inverter
 
-The read-only Anenji inverter page displays local SolarAssistant MQTT state for
-PV, battery, grid, load, AC output, inverter mode, temperature and reported
-energy totals. It shows missing readings as a dash and marks the connection
-stale after one minute without a valid reading and offline after five minutes.
-The dashboard cannot publish MQTT commands or feed the grid controller.
+The read-only Anenji inverter page shows local SolarAssistant MQTT state for
+PV, battery, grid, load, AC output, inverter settings and reported energy totals.
+Negative battery power or current means discharge. Missing values are shown as
+dashes. SolarAssistant reporting offline or a disconnected MQTT client marks
+the page offline immediately. Otherwise, readings become stale after one
+minute and offline after five, even when SolarAssistant reports online.
+The page cannot publish inverter commands
+or feed the grid controller.
 
-One-time owner setup: add `VICTRON_SOLAR_ASSISTANT_HOST` to the private
-Node-RED `settings-user.js` startup environment, using the SolarAssistant LAN
-host, and update `SECRETFILE_SETTINGS_USER_JS` via the
-[GX secret deployment procedure](../scripts/SECRETS.md). Configure the username
-and password on the SolarAssistant broker config node (`anenji-broker`) in
-Node-RED; Node-RED saves them in the GX's encrypted `flows_cred.json`. Keep the
-matching runtime encryption secret with any private recovery backup. Do not
-put the host or credentials in the tracked flow, and do not replace the live
-credential file with one encrypted by a different runtime.
-
-Until the host and credentials are configured, the page will show `offline`;
-check both settings before diagnosing the inverter itself.
+Set the SolarAssistant host and MQTT credentials in private `settings-user.js`
+using the [GX secret deployment procedure](../scripts/SECRETS.md#solarassistant-mqtt).
+Until the host and credentials are configured, the page remains offline.
 
 To recreate missing Anenji nodes in the tracked flow, run
 `node tools/flows.js sync --install-anenji`.
