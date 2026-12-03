@@ -2,7 +2,13 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { collect, descendants, markdown, parseStat } = require('../tools/gx/perf-baseline');
+const { EventEmitter } = require('node:events');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { PassThrough } = require('node:stream');
+const { collect, descendants, markdown, memoryStatus, parseArgs, parseStat, sampleDelayMs, samplerTimeoutMs } =
+    require('../tools/gx/perf-baseline');
 
 const env = { GX_SSH_HOST: 'root@gx.example', GX_SSH_KEY_PATH: 'private-test-key-path' };
 
@@ -14,33 +20,113 @@ test('parses Linux stat including punctuation in comm and finds only Node-RED de
         { pid: 125, parent: 42, id: '125:458' }], 5), ['123:456', '124:457']);
 });
 
-test('uses one verified SSH session and reports CPU, RSS, distinct spawns and nearest-rank percentiles', () => {
+function fakeSsh(handler) {
+    return (command, args) => {
+        assert.equal(command, 'ssh');
+        assert.ok(args.includes('StrictHostKeyChecking=yes'));
+        const child = Object.assign(new EventEmitter(), {
+            stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough()
+        });
+        child.kill = () => {
+            child.stdout.end();
+            child.emit('close', null, 'SIGTERM');
+        };
+        let input = '';
+        child.stdin.on('data', chunk => { input += chunk; });
+        child.stdin.on('end', () => handler(child, args, input));
+        return child;
+    };
+}
+
+function outputPath(t) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gx-perf-test-'));
+    const output = path.join(dir, 'samples.jsonl');
+    t.after(() => {
+        if (fs.existsSync(output)) fs.unlinkSync(output);
+        fs.rmdirSync(dir);
+    });
+    return output;
+}
+
+test('streams a verified SSH run and reports CPU, RSS slope, spawns and percentiles', async t => {
     const samples = Array.from({ length: 7 }, (_, i) => ({
         atS: i * 10, cpuTicks: 100 + 50 * i, rssKiB: (100 + i) * 1024,
         children: i === 0 ? ['11:100'] : i < 4 ? ['11:100', '12:200'] : ['12:300'],
-        adminTtfbMs: [100, 8, 3, 5, 6, 4, 7][i]
+        adminTtfbMs: [100, 8, 3, 5, 6, 4, 7][i], memoryKiB: { RssAnon: (90 + i) * 1024 }
     }));
-    const { summary } = collect(1, env, (cmd, args, opts) => {
-        assert.equal(cmd, 'ssh');
-        assert.ok(args.includes('StrictHostKeyChecking=yes'));
+    const { summary } = await collect({ minutes: 1, output: outputPath(t) }, env, fakeSsh((child, args, input) => {
         assert.deepEqual(args.slice(-2), ['root@gx.example', 'node -']);
-        assert.match(opts.input, /sampleRemote\(60, 10\)/);
-        assert.doesNotThrow(() => new Function(opts.input));
-        return { status: 0, stdout: JSON.stringify({ hz: 100, samples }) };
-    });
+        assert.match(input, /sampleRemote\(60, 10\)/);
+        assert.doesNotThrow(() => new Function(input));
+        child.stdout.end([{ hz: 100, durationS: 60 }, ...samples].map(p => JSON.stringify(p)).join('\n') + '\n');
+        child.emit('close', 0);
+    }));
     assert.deepEqual(summary, {
-        durationS: 60, intervalS: 10, sampleCount: 7, cpuPct: 5,
+        partial: false, durationS: 60, intervalS: 10, sampleCount: 7, cpuPct: 5,
+        rssSlopeMiBPerHour: 360, rssAnonStartMiB: 90, rssAnonEndMiB: 96,
         rssMeanMiB: 103, rssMaxMiB: 106, observedSpawns: 2, observedSpawnsPerHour: 120,
         adminTtfbMsP50: 6, adminTtfbMsP95: 100
     });
-    assert.match(markdown(summary), /\| 5\.00 \| 103\.00 \| 106\.00 \| 120\.00 \| 6\.00 \| 100\.00 \|/);
+    assert.match(markdown(summary), /\| complete \| 5\.00 \| 103\.00 \| 106\.00 \| 360\.00 \| 90\.00 \| 96\.00 \|/);
 });
 
-test('fails closed on absent SSH configuration, failed probe or incomplete samples', () => {
-    assert.throws(() => collect(1, {}, () => assert.fail('must not start SSH')), /Set GX_SSH_HOST/);
-    assert.throws(() => collect(0, env, () => assert.fail('must not start SSH')), /Duration/);
-    assert.throws(() => collect(1, env, () => ({ status: 1, stderr: 'Node-RED restarted' })), /Node-RED restarted/);
+test('writes samples before SSH disconnects and returns a partial summary even for one sample', async t => {
+    const output = outputPath(t);
     const sample = { atS: 0, cpuTicks: 3, rssKiB: 1024, children: [], adminTtfbMs: 1 };
-    assert.throws(() => collect(1, env, () => ({ status: 0,
-        stdout: JSON.stringify({ hz: 100, samples: [sample, { ...sample, atS: 10 }] }) })), /Incomplete/);
+    const wire = [JSON.stringify({ hz: 100, durationS: 60 }), JSON.stringify(sample), ''].join('\n');
+    const data = await collect({ minutes: 1, output }, env, fakeSsh(child => {
+        child.stdout.write(wire);
+        setImmediate(() => {
+            assert.equal(fs.readFileSync(output, 'utf8'), wire);
+            child.stdout.end();
+            child.emit('close', 255);
+        });
+    }));
+    assert.equal(data.summary.partial, true);
+    assert.equal(data.summary.rssSlopeMiBPerHour, null);
+    assert.deepEqual(data.samples, [sample]);
+    assert.match(data.error, /255/);
+});
+
+test('schedules relative to the original start and scales the long-run timeout', () => {
+    assert.equal(sampleDelayMs(1000, 10, 3500), 7500);
+    assert.equal(sampleDelayMs(1000, 20, 14500), 6500);
+    assert.equal(sampleDelayMs(1000, 20, 22000), 0);
+    assert.equal(samplerTimeoutMs(7200), 7920000);
+    assert.equal(samplerTimeoutMs(60), 120000);
+    assert.deepEqual(memoryStatus('VmRSS:\t100 kB\nRssAnon:\t80 kB\nRssFile:\t20 kB\nVmSwap:\t8 kB\n'),
+        { VmRSS: 100, RssAnon: 80, RssFile: 20, VmSwap: 8 });
+});
+
+test('validates duration, mode combinations and remote IDs', () => {
+    const id = 'a'.repeat(32);
+    assert.deepEqual(parseArgs(['--detach', '--minutes', '1440']), { detach: true, minutes: 1440 });
+    assert.equal(parseArgs(['--fetch', id]).fetch, id);
+    for (const args of [['--minutes', '0'], ['--minutes', '1441'], ['--fetch', '../bad'],
+        ['--fetch', id, '--detach'], ['--fetch', id, '--minutes', '20'], ['--detach', '--output', 'out']]) {
+        assert.throws(() => parseArgs(args));
+    }
+});
+
+test('fetch persists a completed detached partial run before requesting cleanup', async t => {
+    const output = outputPath(t);
+    const id = 'a'.repeat(32);
+    const sample = { atS: 0, cpuTicks: 3, rssKiB: 1024, children: [], adminTtfbMs: 1 };
+    const wire = [JSON.stringify({ hz: 100, durationS: 43200 }), JSON.stringify(sample), ''].join('\n');
+    let calls = 0;
+    const data = await collect(parseArgs(['--fetch', id, '--output', output]), env, fakeSsh((child, args) => {
+        const command = args.at(-1);
+        assert.ok(command.includes(`/tmp/gx-perf-${id}`));
+        if (++calls === 1) {
+            assert.match(command, /test -s done/);
+            child.stdout.end(`${wire}{"remoteExit":1}\n`);
+        } else {
+            assert.match(command, /^rm -- /);
+            assert.equal(fs.readFileSync(output, 'utf8'), wire);
+            child.stdout.end();
+        }
+        child.emit('close', 0);
+    }));
+    assert.equal(calls, 2);
+    assert.equal(data.summary.partial, true);
 });
