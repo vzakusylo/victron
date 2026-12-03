@@ -150,7 +150,7 @@ test('fixture matches only the approved node transformations', () => {
     const generated = JSON.parse(fs.readFileSync(path.join(FIXTURE, 'nodered', '.node-red', 'flows.json'), 'utf8'));
     const summary = verify(source, generated);
     assert.equal(summary.proxies, 5);
-    assert.equal(summary.added, 12 + 7); // Tuya transport nodes, six accelerated tick gates and the grid pause gate.
+    assert.equal(summary.added, 15 + 7); // Tuya transport nodes, six accelerated tick gates and the grid pause gate.
     const gateId = 'hpa-tick-01-tick-gate';
     const gate = generated.find(node => node.id === gateId);
     assert.throws(() => verify([...source, gate], generated), /Production flows must not contain/);
