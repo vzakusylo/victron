@@ -257,8 +257,30 @@ The GX needs `node`, `getconf` and read access to `/proc` and its loopback Node-
 node .\tools\gx\perf-baseline.js --minutes 15 > gx-perf-baseline.json
 ```
 
-Default: 15 minutes, sampled every 10 seconds. JSON goes to stdout and the Markdown table to stderr. Keep the
-raw report local. The script installs nothing and fails if Node-RED restarts or the admin probe fails.
+Runs last 1–1440 minutes (default 15), with samples scheduled every 10 seconds from the original start.
+The final JSON goes to stdout and the Markdown table to stderr. Each sample is also saved immediately to a
+local JSON Lines file (`--output <new-path>` or a generated `gx-perf-*.jsonl`). An SSH failure produces a
+`partial` summary if at least one sample arrived and exits nonzero; forcibly killing the client leaves the
+JSON Lines file but no final summary. Keep raw reports local.
+
+For a long run that must survive a VPN or Wi-Fi disconnect, launch it on the GX and save the printed ID.
+After the requested duration plus time for the final probe, fetch from the same GX (see
+[access paths](gx-access-paths.md)). Detached logs use `/tmp` (RAM on Venus OS) until fetched, with a
+per-file limit of 8192 shell blocks (4–8 MiB depending on shell). This consumes some system memory but
+is not part of Node-RED process RSS. Hitting the limit can produce a partial run. Fetch removes the files
+after local persistence; rebooting the GX can lose a detached run.
+
+```powershell
+node .\tools\gx\perf-baseline.js --minutes 720 --detach
+node .\tools\gx\perf-baseline.js --fetch <run-id> --output gx-perf-long.jsonl > gx-perf-long.json
+```
+
+RSS slope is the least-squares fit over sample times in MiB/h. Compare anonymous RSS at the start and end
+with file-backed RSS and swap in the raw samples (`memoryKiB`). Anonymous RSS includes more than the V8 heap.
+Every ten minutes, `stateBytes` records file sizes for the context root and its immediate scope directories,
+plus top-level regular files in `grid-control-*` directories. These are disk sizes, not memory attribution.
+The existing read-only admin API does not expose the running process's `process.memoryUsage()`, so heap,
+external and array-buffer measurements are unavailable; no endpoint was added.
 
 CPU is the change in Node-RED user + system ticks over actual elapsed time (100% means one full core);
 RSS is the sample mean and max in MiB. The spawn estimate counts distinct sampled descendants by PID and

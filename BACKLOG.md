@@ -174,7 +174,8 @@ after on the GX (NR1 table). Grid control (energy controller) is the top priorit
 | DHW-RESTORE-STATUS | Show safety stop separately from confirmed heating restoration | open | HEATING currently describes the controller mode, not confirmed valve, curve, or DP 2 restoration. Show the stop reason and pending, confirmed, or failed restore separately; reuse HP-M1 confirmation and HP-M2 ownership where applicable. Cover a stop below target, delayed or failed restore, reconnect, and preservation of the defrost bypass. |
 | ARCHIVE-TIMEOUT-COMPAT | Verify the timeout interface if dated archive packing still fails after F4 | superseded | B3-ARCHIVE-TIMEOUT-APPLET confirmed that the GX BusyBox has no `timeout` applet. |
 | F1-DEPLOY-HEALTH | Store every post-deploy health result on the GX, so clicking an item in Deployment history shows its Post-deploy health later | open | Today the health check result lives only in the Deploy GX code run. Persist each result (time, `d#`, commit, checks and outcome) on the GX next to the deployment history, keep a bounded number of entries, and show it in the item's details. |
-| F2-LOAD-TELEMETRY | Record CPU / memory load over time, with enough detail to see which flow or node causes the load | open | For later investigation. Start from the NR1 sampler (`tools/gx/`, refactoring plan section 5); add per-flow / per-node attribution (e.g. message counts and function-node run time), store bounded history on the GX and add a view. Read-only, low overhead. |
+| F2-LOAD-TELEMETRY | Record CPU / memory load over time, with enough detail to see which flow or node causes the load | open | Part 1 done in PERF-MEMORY-2: process memory breakdown and state-file size sampling. Attribution per flow / node, bounded history and a view remain open. |
+| B5-DHW-STUCK-STATE | Bug: DHW state shows HEATING for hours while DHW is blocked (Er03 abort) with no run | open | Live 3 Dec: state HEATING since 08:47, run null, live false, startAt 0, why = "blocked: last cycle aborted at 21:18 (Er03)". Misleads the page and restart checks. Related: DHW-RESTORE-STATUS. Fix in its own PR with a harness test. |
 | F3-ROOM-TEMPS | Rooms temperature control page: all room temperatures in one place, plus room heating control | open | Include every room sensor. Add the **Voksen sover** (adult bedroom) heater: Tuya local (Wi-Fi) `192.168.1.148`, protocol v3.5, device "4-433", four switches (Switch, Switch 2, Switch 3, Switch 4). |
 | F3-VOKSEN-RULE | Voksen heater rule by temperature | open | Below -10 °C: Switch 3; -9 to 0 °C: Switch 2; above 0 °C: Switch 1 (one switch on at a time). To confirm before building: which temperature (outdoor or room), the gap between -10 and -9 °C, hysteresis, and what Switch 4 is for. |
 | F6-HEATPUMP | Evaluate remaining recorder savings | open | Synthetic fixture: 54,546 B/day before existing hourly gzip, 15,378 B/day after; already compacted. |
@@ -230,6 +231,10 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+**B4-PERF-LONG-RUN (#235, d#274 · i#104):** Fixed long-run timeouts with fixed sampling deadlines and proportional SSH slack. Streamed samples remain available on disconnect; detached runs can be fetched later.
+
+**PERF-MEMORY-2 (#235, d#274 · i#104):** Added RSS slope, anonymous/file-backed RSS, swap and state-file sizes. No existing heap endpoint was found; the long live measurement and attribution are still pending.
 
 **T-RESTORE-GX (#234, d#274 · i#103):** Added the local full-archive restore drill and masked, read-only comparison. Synthetic archive extraction is covered by unit tests. Node-RED starts in network-disabled safe mode, without the Venus simulator or credential decryption. First real backup and live comparison remain owner-run.
 
