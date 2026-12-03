@@ -65,14 +65,6 @@ test('restores a Backup page archive and cleans up the isolated runtime', async 
         report: restored => restored.rows
     });
 
-    test('starts isolated Node-RED and serves restored synthetic flows over loopback', {
-        skip: process.env.TEST_GX_RESTORE_SYNTHETIC_DOCKER !== '1'
-    }, async t => {
-        const archive = backupPath(makeArchive(t));
-        const result = await restore(archive, { report: restored => restored.rows });
-        assert.equal(result['flows/count'], 3);
-        assert.equal(result['grid/setpoint/tab/fn.json'], 500);
-    });
     assert.equal(result['flows/count'], 3);
     assert.equal(result['grid/setpoint/tab/fn.json'], 500);
     const user = path.join(extracted, 'data', 'home', 'nodered', '.node-red');
@@ -81,6 +73,15 @@ test('restores a Backup page archive and cleans up the isolated runtime', async 
     assert.ok(calls[0].includes('--log-driver=none'));
     assert.ok(calls.some(args => args.some(arg => arg.includes('node-red --safe'))));
     assert.deepEqual(calls.at(-1), ['rm', '-f', calls[0][calls[0].indexOf('--name') + 1]]);
+});
+
+test('starts isolated Node-RED and serves restored synthetic flows over loopback', {
+    skip: process.env.TEST_GX_RESTORE_SYNTHETIC_DOCKER !== '1'
+}, async t => {
+    const archive = backupPath(makeArchive(t));
+    const result = await restore(archive, { report: restored => restored.rows });
+    assert.equal(result['flows/count'], 3);
+    assert.equal(result['grid/setpoint/tab/fn.json'], 500);
 });
 
 test('compares structural and masked differences without exposing values', t => {
