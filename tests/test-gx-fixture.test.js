@@ -222,7 +222,8 @@ test('fixture fake SMTP failure is reported by the unchanged alert function with
     const mail = JSON.parse(files.get('nodered/grid-control-config/email.json'));
     assert.equal(mail.host, 'smtp.test.invalid');
     const flows = JSON.parse(files.get('nodered/.node-red/flows.json'));
-    const alerts = loadNode('fixture alerts', flows.find(n => n.name === 'Heat pump alerts').func);
+    const alerts = loadNode('fixture alerts', flows.find(n => n.name === 'Heat pump alerts').func,
+        undefined, { __perfProcess: { hrtime: process.hrtime } });
     const result = alerts.run({
         topic: 'result',
         payload: JSON.stringify({ ok: false, error: 'getaddrinfo ENOTFOUND ' + mail.host })
@@ -233,7 +234,8 @@ test('fixture fake SMTP failure is reported by the unchanged alert function with
 test('fixture startup payback defaults satisfy the unchanged statistics parser', () => {
     const files = fixtureFiles();
     const flows = JSON.parse(files.get('nodered/.node-red/flows.json'));
-    const payback = loadNode('fixture payback', flows.find(n => n.name === 'Payback model').func);
+    const payback = loadNode('fixture payback', flows.find(n => n.name === 'Payback model').func,
+        undefined, { __perfProcess: { hrtime: process.hrtime } });
     const result = payback.run({
         topic: 'read',
         payload: '@@CFG\n' + files.get('nodered/grid-control-config/payback.json') +

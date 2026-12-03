@@ -1,5 +1,36 @@
 <section class="victron-health">
     <h2>Post-deploy health</h2>
+    <div ng-if="perf">
+        <h3>Node load (since {{perf.since | date:'medium'}})</h3>
+        <button type="button" ng-click="send({topic: 'perf-reset'})">Reset node load</button>
+        <p ng-if="!perf.enabled">Sampling is disabled.</p>
+        <table>
+            <thead><tr><th>Node</th><th>Calls</th><th>Total ms</th><th>Avg ms</th><th>Max ms</th><th>Share %</th></tr></thead>
+            <tbody><tr ng-repeat="row in perf.rows track by row.name">
+                <td>{{row.name}}</td><td>{{row.calls}}</td><td>{{row.totalMs | number:2}}</td>
+                <td>{{row.avgMs | number:3}}</td><td>{{row.maxMs | number:2}}</td><td>{{row.share | number:1}}</td>
+            </tr></tbody>
+        </table>
+        <h3>Heap trend</h3>
+        <details ng-if="perf.memory.length">
+            <summary>Latest heap used: {{perf.memory[perf.memory.length - 1].heapUsed / 1048576 | number:1}} MiB ({{perf.memory.length}} samples)</summary>
+            <table>
+                <thead><tr><th>Time</th><th>Heap used MiB</th><th>Heap total MiB</th><th>External MiB</th><th>Array buffers MiB</th></tr></thead>
+                <tbody><tr ng-repeat="point in perf.memory track by point.at">
+                    <td>{{point.at | date:'shortTime'}}</td><td>{{point.heapUsed / 1048576 | number:1}}</td>
+                    <td>{{point.heapTotal / 1048576 | number:1}}</td><td>{{point.external / 1048576 | number:1}}</td>
+                    <td>{{point.arrayBuffers / 1048576 | number:1}}</td>
+                </tr></tbody>
+            </table>
+        </details>
+        <h3>Largest sampled context keys</h3>
+        <table>
+            <thead><tr><th>Scope</th><th>Key</th><th>Approx. characters</th></tr></thead>
+            <tbody><tr ng-repeat="item in perf.sizes track by $index">
+                <td>{{item.scope}}</td><td>{{item.key}}</td><td>{{item.chars | number}}</td>
+            </tr></tbody>
+        </table>
+    </div>
     <p ng-if="!msg.payload">Waiting for the health history…</p>
     <p ng-if="msg.payload.message">{{msg.payload.message}}</p>
     <div ng-if="msg.payload.deploys.length">
@@ -38,7 +69,15 @@
         var current = scope.msg && scope.msg.payload && scope.msg.payload.deploys && scope.msg.payload.deploys[0];
         scope.remaining = current ? Math.max(0, Math.ceil((current.endsAt - Date.now()) / 60000)) : null;
     }
-    scope.$watch('msg', update);
+    scope.$watch('msg', function (msg, previous) {
+        if (msg && msg.payload) {
+            scope.perf = msg.payload.perf;
+            if (msg.payload.perfOnly && previous && previous.payload) {
+                msg.payload = Object.assign({}, previous.payload, { perf: scope.perf });
+            }
+        }
+        update();
+    });
     var timer = setInterval(function () { scope.$evalAsync(update); }, 10000);
     scope.$on('$destroy', function () { clearInterval(timer); });
 })(scope);
