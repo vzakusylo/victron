@@ -31,13 +31,11 @@ function fixture(root, token = 'synthetic-only') {
     return home;
 }
 
-test('restores a Backup page archive and cleans up the isolated runtime', async t => {
+function makeArchive(t) {
     const source = temp(t);
-    const extracted = temp(t);
     const home = fixture(source);
     const gx = loadNode('26 Manage backup dashboard.js');
     const [, request] = gx.run({ topic: 'backup-command', payload: { action: 'create' } }).result;
-    const python = process.platform === 'win32' ? 'python' : 'python3';
     const asPosix = value => process.platform === 'win32'
         ? command('wsl.exe', ['--exec', 'wslpath', '-a', value]).trim() : value;
     // The node emits a shell-quoted script. Set its synthetic filesystem root before running it.
@@ -48,7 +46,13 @@ test('restores a Backup page archive and cleans up the isolated runtime', async 
         ? command('wsl.exe', ['--exec', 'bash', asPosix(scriptFile)])
         : command('bash', [scriptFile]);
     assert.match(output, /@@CREATED \S+/, output);
-    const archive = path.join(home, 'grid-control-backups', output.match(/@@CREATED (\S+)/)[1]);
+    return path.join(home, 'grid-control-backups', output.match(/@@CREATED (\S+)/)[1]);
+}
+
+test('restores a Backup page archive and cleans up the isolated runtime', async t => {
+    const archive = makeArchive(t);
+    const extracted = temp(t);
+    const python = process.platform === 'win32' ? 'python' : 'python3';
     const calls = [];
     const result = await restore(archive, {
         run(executable, args, options) {
@@ -59,6 +63,15 @@ test('restores a Backup page archive and cleans up the isolated runtime', async 
             return '';
         },
         report: restored => restored.rows
+    });
+
+    test('starts isolated Node-RED and serves restored synthetic flows over loopback', {
+        skip: process.env.TEST_GX_RESTORE_SYNTHETIC_DOCKER !== '1'
+    }, async t => {
+        const archive = backupPath(makeArchive(t));
+        const result = await restore(archive, { report: restored => restored.rows });
+        assert.equal(result['flows/count'], 3);
+        assert.equal(result['grid/setpoint/tab/fn.json'], 500);
     });
     assert.equal(result['flows/count'], 3);
     assert.equal(result['grid/setpoint/tab/fn.json'], 500);
