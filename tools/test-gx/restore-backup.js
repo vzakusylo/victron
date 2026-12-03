@@ -45,7 +45,9 @@ async function restore(file, { run = command, report, wait = () => new Promise(r
             '--tmpfs', '/restore:uid=1000,gid=1000,mode=0700', '--tmpfs', '/data:uid=1000,gid=1000,mode=0700',
             '--tmpfs', '/tmp:mode=1777', '--entrypoint', '/bin/sh', IMAGE, '-c', 'exec sleep infinity']);
         started = true;
-        docker(['exec', '-i', name, 'python3', '-c', unpack, '/restore'], { stdio: [fd, 'pipe', 'pipe'] });
+        docker(['exec', '-i', name, 'python3', '-c', unpack, '/restore'], {
+            stdio: [fd, 'pipe', 'pipe'], timeout: 15 * 60 * 1000
+        });
         const restored = collect(script => docker(['exec', '-i', name, 'node', '-'], { input: script }), HOME, key);
         // Isolate Node-RED from archived settings, palette metadata and credentials.
         // Load only the restored flow file, with execution stopped.
