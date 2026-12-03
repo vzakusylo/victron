@@ -26,5 +26,12 @@
     "deviceName": "test-only-meter",
     "deviceIp": "",
     "tuyaVersion": "3.5"
+  },
+  "rooms-tuya-01": {
+    "deviceId": "test-only-voksen",
+    "deviceKey": "test-only-key005",
+    "deviceName": "test-only-voksen",
+    "deviceIp": "",
+    "tuyaVersion": "3.5"
   }
 }

@@ -14,5 +14,9 @@
   "test-only-meter": {
     "name": "test-only-meter",
     "key": "test-only-key004"
+  },
+  "test-only-voksen": {
+    "name": "test-only-voksen",
+    "key": "test-only-key005"
   }
 }

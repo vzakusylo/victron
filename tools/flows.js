@@ -184,8 +184,12 @@ function cmdSync(args) {
         installedAnenji = true;
         changed++;
     }
+    const installedRooms = args.includes('--install-rooms') ?
+        require('./rooms-topology').installRooms(flows, versionTab(flows).id) : 0;
+    changed += installedRooms;
     for (const source of listSources()) {
         if (only.length && !only.includes(source.number) &&
+            !(installedRooms && ['71', '72'].includes(source.number)) &&
             !(installedAnenji && ['69', '70'].includes(source.number))) continue;
         const nodes = nodesFor(flows, source);
         if (source.replaceExec && !nodes.length) {
@@ -341,6 +345,6 @@ case 'version': {
     break;
 }
 default:
-    console.error('usage: node tools/flows.js sync [NN ...] [--no-bump] [--install-anenji] | bump | check | version');
+    console.error('usage: node tools/flows.js sync [NN ...] [--no-bump] [--install-anenji] [--install-rooms] | bump | check | version');
     process.exit(2);
 }

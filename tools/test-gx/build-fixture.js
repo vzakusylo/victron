@@ -85,12 +85,20 @@ module.exports = {
     const config = 'nodered/grid-control-config/';
     for (const name of [
         'controller-constants', 'high-voltage-settings', 'files-dashboard-state', 'payback',
-        'tuya-cloud', 'tuya-devices-meta', 'tuya-devices-last', 'tuya-devices-ver',
+        'tuya-cloud', 'tuya-devices-last', 'tuya-devices-ver',
         'tuya-local-sensors', 'tuya-local-sensors-last'
     ]) json(config + name + '.json', {});
     json(config + 'tuya-nodes.json', registry);
     json(config + 'tuya-devices.json', keys);
-    json(config + 'tuya-devices-cloud.json', { at: 0, devices: {} });
+    const roomId = 'test-only-bedroom';
+    const roomAt = Date.UTC(2026, 11, 3, 12);
+    json(config + 'tuya-devices-meta.json', { [roomId]: {
+        name: 'Test Bedroom', battery: true, cloudOnline: true,
+        dps: { 1: { code: 'temp_current', scale: 1 }, 2: { code: 'humidity_value' } }
+    } });
+    json(config + 'tuya-devices-cloud.json', { at: roomAt, devices: {
+        [roomId]: { t: roomAt, dps: { 1: 214, 2: 53 } }
+    } });
     json(config + 'heat-pump-automations.json', { master: false, modes: {} });
     json(config + 'compressor-resource.json', { version: 1, runS: 0 });
     json(config + 'elvenett-statistics.json', {

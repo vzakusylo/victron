@@ -142,14 +142,14 @@ test('fixture proxy functions satisfy the scenario runner integrity check', () =
     const source = JSON.parse(fs.readFileSync(path.join(ROOT, 'flows.json'), 'utf8'));
     const generated = JSON.parse(fs.readFileSync(path.join(FIXTURE, 'nodered', '.node-red', 'flows.json'), 'utf8'));
     const summary = assertFunctionHashes(generated, source);
-    assert.equal(summary.adapters, 4);
+    assert.equal(summary.adapters, 5);
 });
 
 test('fixture matches only the approved node transformations', () => {
     const source = JSON.parse(fs.readFileSync(path.join(ROOT, 'flows.json'), 'utf8'));
     const generated = JSON.parse(fs.readFileSync(path.join(FIXTURE, 'nodered', '.node-red', 'flows.json'), 'utf8'));
     const summary = verify(source, generated);
-    assert.equal(summary.proxies, 4);
+    assert.equal(summary.proxies, 5);
     assert.equal(summary.added, 12 + 7); // Tuya transport nodes, six accelerated tick gates and the grid pause gate.
     const gateId = 'hpa-tick-01-tick-gate';
     const gate = generated.find(node => node.id === gateId);

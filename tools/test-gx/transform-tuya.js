@@ -5,6 +5,7 @@ const DEVICES = Object.freeze({
     'hp-tuya-valve-01': 'valve',
     'hp-tuya-bypass-01': 'bypass',
     'hp-tuya-meter-01': 'meter',
+    'rooms-tuya-01': 'voksen',
 });
 
 function proxySource(device, deviceId, deviceName) {
