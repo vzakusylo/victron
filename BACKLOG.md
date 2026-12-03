@@ -232,6 +232,8 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
+**ANENJI-INVERTER (#236, d#275 · i#105):** Added a read-only SolarAssistant MQTT dashboard isolated from grid control and a synthetic Test GX scenario. Live topics, battery sign convention and energy reset period still require an authenticated broker capture.
+
 **B4-PERF-LONG-RUN (#235, d#274 · i#104):** Fixed long-run timeouts with fixed sampling deadlines and proportional SSH slack. Streamed samples remain available on disconnect; detached runs can be fetched later.
 
 **PERF-MEMORY-2 (#235, d#274 · i#104):** Added RSS slope, anonymous/file-backed RSS, swap and state-file sizes. No existing heap endpoint was found; the long live measurement and attribution are still pending.

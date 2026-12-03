@@ -1,5 +1,5 @@
 {
-  "i": 104,
+  "i": 105,
   "changes": [
     {
       "i": 1,
@@ -624,6 +624,12 @@
       "date": "2026-12-03",
       "pr": null,
       "what": "PERF-MEMORY-2 long sampler and memory breakdown"
+    },
+    {
+      "i": 105,
+      "date": "2026-12-03",
+      "pr": null,
+      "what": "Add read-only Anenji inverter dashboard"
     }
   ]
 }

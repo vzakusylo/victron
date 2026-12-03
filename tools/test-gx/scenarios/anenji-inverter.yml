@@ -1,0 +1,18 @@
+name: Anenji MQTT state reaches the read-only dashboard
+faketime: '@2026-11-16 12:00:00'
+steps:
+  - when: 8s
+    settle: 4s
+    anenji:
+      - topic: solar_assistant/inverter_1/pv_power/state
+        payload: '250.5'
+      - topic: solar_assistant/total/pv_energy/state
+        payload: '1.25'
+    expect:
+      anenji:
+        - path: payload.status
+          equals: online
+        - path: payload.metrics.inverter_1/pv_power.value
+          equals: 250.5
+        - path: payload.metrics.total/pv_energy.unit
+          equals: kWh

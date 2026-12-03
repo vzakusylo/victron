@@ -150,12 +150,22 @@ function bump(flows) {
 }
 
 function cmdSync(args) {
+    const { anenjiTopology } = require('./anenji-topology');
     const noBump = args.includes('--no-bump');
     const only = args.filter((a) => /^\d\d$/.test(a));
     const { flows, eol } = readFlows();
     let changed = 0;
+    const installAnenji = args.includes('--install-anenji');
+    let installedAnenji = false;
+    for (const node of installAnenji ? anenjiTopology(versionTab(flows).id) : []) {
+        if (flows.some((existing) => existing.id === node.id)) continue;
+        flows.push(node);
+        installedAnenji = true;
+        changed++;
+    }
     for (const source of listSources()) {
-        if (only.length && !only.includes(source.number)) continue;
+        if (only.length && !only.includes(source.number) &&
+            !(installedAnenji && ['69', '70'].includes(source.number))) continue;
         const nodes = nodesFor(flows, source);
         if (source.replaceExec && !nodes.length) {
             const matches = flows.filter(n => n.type === 'exec' && n.name === source.name);
@@ -307,6 +317,6 @@ case 'version': {
     break;
 }
 default:
-    console.error('usage: node tools/flows.js sync [NN ...] [--no-bump] | bump | check | version');
+    console.error('usage: node tools/flows.js sync [NN ...] [--no-bump] [--install-anenji] | bump | check | version');
     process.exit(2);
 }
