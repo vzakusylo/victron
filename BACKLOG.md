@@ -232,6 +232,8 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
+- **F7-CHUNKED-OFFLOAD** (#237, d#278 · i#106): Resume 1 MiB uploads for the oldest closed month and full backups. Omarchy verifies the parts and whole archive before publishing it; the owner checks the joined copy before confirming F7 deletion. Unit coverage includes chunk boundaries, retries, resume, disk reserve, and dashboard command validation.
+
 **ANENJI-INVERTER (#236, d#275 · i#105):** Added a read-only SolarAssistant MQTT dashboard isolated from grid control and a synthetic Test GX scenario. Live topics, battery sign convention and energy reset period still require an authenticated broker capture.
 
 **B4-PERF-LONG-RUN (#235, d#274 · i#104):** Fixed long-run timeouts with fixed sampling deadlines and proportional SSH slack. Streamed samples remain available on disconnect; detached runs can be fetched later.
