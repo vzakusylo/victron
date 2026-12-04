@@ -27,6 +27,7 @@ test('Stua requires opt-in, fresh temperatures, strict thresholds and ten minute
     assert.deepEqual(sample(20.49, 10)[1], set(true));
     report(true, 10);
     assert.equal(sample(22, 19)[1], null);
+    assert.equal(sample(22, 20, 16)[1], null, 'stale readings must not switch off an energized socket');
     assert.equal(sample(21.5, 20)[1], null);
     assert.deepEqual(sample(21.51, 20)[1], set(false));
     report(false, 20);

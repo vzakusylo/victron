@@ -1,3 +1,4 @@
+// Missing or stale temperature data holds the last relay state; it must not trigger a write.
 const now = Date.now();
 const dwell = 10 * 60_000;
 const stale = 15 * 60_000;
