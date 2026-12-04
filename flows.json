@@ -1848,7 +1848,7 @@
     "outputs": 4,
     "timeout": 0,
     "noerr": 0,
-    "initialize": "",
+    "initialize": "// An in-flight filesystem operation cannot survive a node restart.\ncontext.set(\"gridHourCheckpoint\", undefined);",
     "finalize": "",
     "libs": [
       {
