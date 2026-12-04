@@ -291,7 +291,8 @@ that a load step stays under the tier if the GX cannot see or offset that load.
 The VE.Bus current-limit calculation now divides the scheduled target plus
 headroom by the five-minute median of VE.Bus active-input L1 voltage (the
 MultiPlus grid input, one reading per ten
-seconds, clamped to 200–250 V). If there is no valid reading in the past minute
+seconds; readings outside 180–260 V are rejected, and accepted readings are
+clamped to 200–250 V). If there is no valid reading in the past minute
 it uses `GRID_NOMINAL_VOLTAGE`. For the winter day target, 217 V gives 25 A
 instead of the nominal 23.5 A at 230 V. Values are rounded to 0.5 A and capped
 at `GRID_CURRENT_MAX_A`. Changed targets are paced at one per minute; the

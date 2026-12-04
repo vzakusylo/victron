@@ -17,11 +17,11 @@ function controller() {
 
 test('measured voltage changes the rounded current limit, with nominal fallback', () => {
     for (const [voltage, expected, amp] of [[217, 217, 25], [230, 230, 23.5],
-        [100, 200, 27], [270, 250, 22], [null, 230, 23.5]]) {
+        [190, 200, 27], [255, 250, 22], [100, 230, 23.5], [270, 230, 23.5], [null, 230, 23.5]]) {
         const node = controller();
         node.volts(voltage, 0);
         const decision = node.decision(0);
-        assert.deepEqual(decision.lineVoltage, { volts: expected, measured: voltage !== null });
+        assert.deepEqual(decision.lineVoltage, { volts: expected, measured: voltage >= 180 && voltage <= 260 });
         assert.equal(decision.gridCurrentLimitA, amp);
         assert.deepEqual(node.decision(61).lineVoltage, { volts: 230, measured: false });
     }
