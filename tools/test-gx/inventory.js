@@ -19,7 +19,7 @@ const COVERAGE = {
   'victron-output': { status: 'emulated', by: 'D-Bus emulator (/writes)' },
   'tuya-smart-device': { status: 'emulated', by: 'Tuya proxy over MQTT (automations only, not the local protocol)' },
   'mqtt in': { status: 'emulated', by: 'internal mosquitto + emulator POST /mqtt' },
-  'mqtt out': { status: 'emulated', by: 'Tuya commands recorded in /writes, or connect-only for Anenji' },
+  'mqtt out': { status: 'emulated', by: 'Tuya and Anenji MQTT commands recorded in /writes' },
   'http request': { status: 'planned', by: 'forecast stub (B-forecast)' },
   'inject': { status: 'emulated', by: 'real Node-RED timers (libfaketime for clock scenarios)' },
   'http in': { status: 'emulated', by: 'real Node-RED HTTP endpoints' },

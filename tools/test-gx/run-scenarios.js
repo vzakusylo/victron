@@ -301,6 +301,19 @@ function validateScenario(scenario, source = 'scenario') {
             !item || typeof item.topic !== 'string' ||
             !/^solar_assistant\/(?:status|(?:inverter_1|battery_1|total)\/[a-z0-9_]+\/state)$/.test(item.topic) ||
             typeof item.payload !== 'string'))) throw new Error(`${source} step ${index + 1}: invalid Anenji sample`);
+        if (step.anenjiRepeat !== undefined && (!step.anenji?.length ||
+            !Number.isInteger(step.anenjiRepeat) || step.anenjiRepeat < 1 || step.anenjiRepeat > 48)) {
+            throw new Error(`${source} step ${index + 1}: anenjiRepeat requires 1–48 batches of Anenji samples`);
+        }
+        if (step.anenjiUi !== undefined && (!step.anenjiUi || !['save', 'mode'].includes(step.anenjiUi.action))) {
+            throw new Error(`${source} step ${index + 1}: invalid Anenji dashboard action`);
+        }
+        if (step.expect.anenjiWrites !== undefined && (!Array.isArray(step.expect.anenjiWrites) ||
+            step.expect.anenjiWrites.some(write => !write ||
+                !/^solar_assistant\/inverter_1\/[a-z_]+\/set$/.test(write.path) ||
+                typeof write.value !== 'string' || write.retain !== false))) {
+            throw new Error(`${source} step ${index + 1}: invalid expected Anenji write`);
+        }
         for (const key of ['view', 'bms', 'grid', 'anenji']) if (step.expect[key] !== undefined && (!Array.isArray(step.expect[key]) ||
             step.expect[key].some(item => !item || typeof item !== 'object' || Array.isArray(item) ||
                 Object.keys(item).some(field => !['path', 'equals', 'contains'].includes(field) &&
@@ -542,6 +555,14 @@ function createAdmin(baseUrl = DEFAULT_ADMIN, fetchImpl = globalThis.fetch,
     }
     return {
         async ready() { await request('GET', '/flows'); },
+        async anenjiUi(payload) {
+            return request('POST', '/inject/anenji-clock', {
+                __user_inject_props__: [
+                    { p: 'topic', v: 'anenji-ui', vt: 'str' },
+                    { p: 'payload', v: JSON.stringify(payload), vt: 'json' }
+                ]
+            });
+        },
         async deployElapsed() {
             const route = `/context/node/${DEPLOY_GATE}/${DEPLOY_KEY}`;
             const response = await fetchImpl(new URL(route, baseUrl), { signal: AbortSignal.timeout(10000) });
@@ -714,6 +735,7 @@ async function runScenario(scenario, options = {}) {
     let failure;
     let stopped = false;
     let activeStep;
+    const anenjiUi = scenario.steps.some(step => step.anenjiUi);
     try {
         if (scenario.controller) {
             if (options.waitReady !== false) await waitReady(api, options.readyTimeoutMs, signal);
@@ -738,7 +760,7 @@ async function runScenario(scenario, options = {}) {
             await waitReady(api, options.readyTimeoutMs, signal);
             await waitReady({ getState: admin.ready }, options.readyTimeoutMs, signal);
         }
-        if (scenario.settings || scenario.controller) {
+        if (scenario.settings || scenario.controller || anenjiUi) {
             saved = await admin.preserveSettings();
             if (scenario.settings) heating = await admin.loadSettings(scenario.settings, scenario.steps.some(step => step.heating));
             if (scenario.controller) {
@@ -781,15 +803,24 @@ async function runScenario(scenario, options = {}) {
             if (step.gridExercise) await controller.gridExercise(step.gridExercise);
             await applyActions(api, step);
             inputs = { ...inputs, ...step.inputs };
-            for (const sample of step.anenji || []) {
-                await api.post('/mqtt', sample);
+            for (let i = 0; i < (step.anenjiRepeat ?? 1); i++) {
+                if (i) {
+                    const delay = due + i * 30000 / rate - Date.now();
+                    if (delay > 0) await wait(delay);
+                }
+                for (const sample of step.anenji || []) await api.post('/mqtt', sample);
             }
+            if (step.anenjiUi) await admin.anenjiUi(step.anenjiUi);
             if (step.controller) await controller.apply(step.controller);
             if (step.heating) await heating.apply(step.heating);
             const settle = parseDuration(step.settle === undefined ? '12s' : step.settle, 'settle');
             if (settle) await wait(settle / rate);
             if (scenario.controller && options.waitReady !== false) await admin.verifyControllerInputs(inputs);
             const writes = await api.getWrites();
+            if (step.expect.anenjiWrites) {
+                assertWrites(writes.slice(cursor).filter(write => write.service === 'solar_assistant'),
+                    step.expect.anenjiWrites, scenario.name, index + 1);
+            }
             const current = writes.slice(cursor).filter(write => scenario.observe
                 ? scenario.observe.some(selector => write.service === selector.service && write.path === selector.path)
                 : write.operation === 'SET');
@@ -845,6 +876,9 @@ async function runScenario(scenario, options = {}) {
         throw error;
     } finally {
         const errors = [];
+        if (anenjiUi && saved) {
+            try { await admin.anenjiUi({ action: 'mode', mode: 'Test' }); } catch (error) { errors.push(error); }
+        }
         for (const state of [heating, controller, saved]) {
             if (state) {
                 try { await state.restore(); } catch (error) { errors.push(error); }
