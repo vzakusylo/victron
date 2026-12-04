@@ -177,7 +177,7 @@ test('cadence coalesces sensor bursts, but a CT step over 1 kW runs immediately'
     assert.deepEqual(run(1), run(100));
 });
 
-test('one 2 s inject and six periodic Victron inputs feed the controller directly', () => {
+test('one 2 s inject and seven periodic Victron inputs feed the controller directly', () => {
     const flows = require('../flows.json');
     const id = 'e4766632305fb432';
     const upstream = flows.filter(node => node.wires?.flat().includes(id));
@@ -187,7 +187,8 @@ test('one 2 s inject and six periodic Victron inputs feed the controller directl
     ]);
     const inputs = upstream.filter(node => node.type.startsWith('victron-input-'));
     assert.deepEqual(inputs.map(node => node.name).sort(), [
-        '', 'AC Loads power', 'Battery SmartShunt consumed Ah', 'DC System Power', 'GRID CT import power', 'PV Charger Power'
+        '', 'AC Loads power', 'Battery SmartShunt consumed Ah', 'DC System Power', 'GRID CT import power',
+        'Grid live battery current', 'PV Charger Power'
     ]);
     assert.ok(inputs.every(node => node.onlyChanges === false));
     const readings = {
@@ -201,7 +202,10 @@ test('one 2 s inject and six periodic Victron inputs feed the controller directl
     const { control } = loadGrid();
     const now = new Date('2026-11-12T23:00:00+01:00');
     const emittedTopic = node => node.name || `${node.serviceObj.name} - ${node.pathObj.name}`;
-    for (const node of inputs) {
+    const currentInput = inputs.find(node => node.name === 'Grid live battery current');
+    assert.equal(currentInput.path, '/Dc/0/Current');
+    assert.equal(currentInput.service, inputs.find(node => node.id === '07c74490cafdc55a').service);
+    for (const node of inputs.filter(node => node !== currentInput)) {
         const [key, payload, expected] = readings[node.id];
         control.run({ topic: emittedTopic(node), payload }, { now });
         assert.equal(control.context.get(key), expected, `${node.id} (${emittedTopic(node)})`);
