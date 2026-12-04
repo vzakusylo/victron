@@ -26,8 +26,8 @@
 //   cover the rest; MORNING charges whatever is left. Charging runs at MAX_CHARGE_CURRENT.
 // - Grid setpoint: the tariff season plan (summer tier 1, winter tier 2 by default). Day setpoint =
 //   tier limit - margin, night setpoint = day + night extra % (night hours are billed at
-//   TARIFF_NIGHT_BILLING_PCT). The VE.Bus input current limit is the setpoint + headroom at the
-//   nominal grid voltage, rounded to 0.5 A and capped at GRID_CURRENT_MAX_A.
+//   TARIFF_NIGHT_BILLING_PCT). The VE.Bus input current limit uses the schedule target + headroom
+//   at the measured median (nominal if unavailable), rounded to 0.5 A and capped at GRID_CURRENT_MAX_A.
 // - High-voltage protection: above `start` V the setpoint tapers down towards the measured grid import
 //   (fully at `full` V), released at `release` V. One recalculation moves the setpoint by at most
 //   MAX_GRID_STEP_W. While it is active, Grid CT support lets the battery carry `gridSupportW` of the load.
@@ -61,9 +61,14 @@
 // #include lib/grid/bookkeeping-handoff.js
 // #include lib/grid/live-record.js
 // #include lib/grid/live-seconds.js
+// #include lib/grid/line-voltage.js
 
 const now = new Date();
 const nowTs = now.getTime();
+if (msg.topic === "Grid L1 voltage") {
+    gridLineVoltageSample(msg.payload, nowTs);
+    return null;
+}
 if (msg.topic === "grid-live-second") {
     gridLiveSecondsTick(now, nowTs);
     return null;

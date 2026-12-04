@@ -116,7 +116,7 @@ def build(name):
         svc.add_path('/ActiveBmsService', None)
     elif name == 'vebus':
         svc.add_path('/Ac/In/1/CurrentLimit', 25.0, writeable=True, onchangecallback=writer)
-        for p, v in (('/State', 3), ('/Mode', 3), ('/Soc', 60.0), ('/Ac/ActiveIn/Connected', 1),
+        for p, v in (('/State', 3), ('/Mode', 3), ('/Soc', 60.0), ('/Ac/ActiveIn/Connected', 1), ('/Ac/ActiveIn/L1/V', 230.0),
                      ('/Ac/ActiveIn/L1/P', 0.0), ('/Ac/Out/L1/P', 0.0), ('/Dc/0/Voltage', 51.2), ('/Dc/0/Current', 0.0), ('/VebusError', 0)):
             svc.add_path(p, v)
         svc.add_path('/Alarms/BmsConnectionLost', 0)

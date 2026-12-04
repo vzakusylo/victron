@@ -178,7 +178,7 @@ test('cadence coalesces sensor bursts, but a CT step over 1 kW runs immediately'
     assert.deepEqual(run(1), run(100));
 });
 
-test('independent control and recording cadence and seven periodic Victron inputs feed the controller', () => {
+test('independent control and recording cadence and eight periodic Victron inputs feed the controller', () => {
     const flows = require('../flows.json');
     const id = 'e4766632305fb432';
     const upstream = flows.filter(node => node.wires?.flat().includes(id));
@@ -189,7 +189,7 @@ test('independent control and recording cadence and seven periodic Victron input
     const inputs = upstream.filter(node => node.type.startsWith('victron-input-'));
     assert.deepEqual(inputs.map(node => node.name).sort(), [
         '', 'AC Loads power', 'Battery SmartShunt consumed Ah', 'DC System Power', 'GRID CT import power',
-        'Grid live battery current', 'PV Charger Power'
+        'Grid L1 voltage', 'Grid live battery current', 'PV Charger Power'
     ]);
     assert.ok(inputs.every(node => node.onlyChanges === false));
     const readings = {
@@ -206,7 +206,10 @@ test('independent control and recording cadence and seven periodic Victron input
     const currentInput = inputs.find(node => node.name === 'Grid live battery current');
     assert.equal(currentInput.path, '/Dc/0/Current');
     assert.equal(currentInput.service, inputs.find(node => node.id === '07c74490cafdc55a').service);
-    for (const node of inputs.filter(node => node !== currentInput)) {
+    const voltageInput = inputs.find(node => node.name === 'Grid L1 voltage');
+    assert.equal(voltageInput.path, '/Ac/ActiveIn/L1/V');
+    assert.equal(voltageInput.service, flows.find(node => node.id === '66951950bfa6d862').service);
+    for (const node of inputs.filter(node => node !== currentInput && node !== voltageInput)) {
         const [key, payload, expected] = readings[node.id];
         control.run({ topic: emittedTopic(node), payload }, { now });
         assert.equal(control.context.get(key), expected, `${node.id} (${emittedTopic(node)})`);

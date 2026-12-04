@@ -288,6 +288,16 @@ The controller evaluates every two seconds or immediately for a CT change over
 1 kW; its change log isn't the loop cadence. No software setpoint can guarantee
 that a load step stays under the tier if the GX cannot see or offset that load.
 
+The VE.Bus current-limit calculation now divides the scheduled target plus
+headroom by the five-minute median of VE.Bus active-input L1 voltage (the
+MultiPlus grid input, one reading per ten
+seconds, clamped to 200–250 V). If there is no valid reading in the past minute
+it uses `GRID_NOMINAL_VOLTAGE`. For the winter day target, 217 V gives 25 A
+instead of the nominal 23.5 A at 230 V. Values are rounded to 0.5 A and capped
+at `GRID_CURRENT_MAX_A`. Changed targets are paced at one per minute; the
+existing hourly reassertion and read-back remain for an unchanged limit. The
+dashboard identifies both the voltage and whether it is measured or nominal.
+
 The `force-charge-tier-spike.yml` Test GX regression starts at about 4.95 kW
 grid import with a 105 Ah deficit, then holds a 6.7 kW AC load for three simulated
 minutes. It checks the zero-DVCC write within six real seconds, battery support
