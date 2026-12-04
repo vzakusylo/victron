@@ -2,7 +2,9 @@
   faketime: '@2026-11-16 12:00:00 x15'
   steps:
     - when: 60s
-      settle: 30s
+      # At x15, 30 fake seconds matches one real 2 s dashboard refresh.
+      # Allow another refresh after the last sample in the MQTT burst.
+      settle: 65s
       anenji:
         - topic: solar_assistant/status
           payload: online
@@ -29,7 +31,7 @@
             equals: kWh
           - path: payload.batteryDirection
             equals: Discharging
-    - when: 100s
+    - when: 130s
       settle: 25s
       anenjiRepeat: 22
       anenji:
