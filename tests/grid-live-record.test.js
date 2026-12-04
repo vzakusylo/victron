@@ -164,6 +164,16 @@ test('one-second writer keeps only breached hours using the active seasonal tier
     assert.equal(state.previous, null);
     assert.equal(writes.length, 1);
 
+    const fold = Date.parse('2026-10-25T00:00:00Z');
+    for (const at of [fold, fold + 3600000]) {
+        send('grid-power', 5001, at);
+        second(at);
+        await drain();
+    }
+    second(fold + 7200000);
+    await drain();
+    assert.deepEqual(writes.slice(1), ['2026-10-25-02+2.csv', '2026-10-25-02+1.csv']);
+
     const winter = Date.parse('2026-11-16T12:00:00Z');
     send('grid-power', 5000, winter);
     send('ac-load-power', 5000, winter);
