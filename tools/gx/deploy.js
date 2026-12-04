@@ -312,8 +312,8 @@ async function apply(target, original, originalText, label, jobs, sameDeployment
         if (hasCredentials(original.flows)) fail('GET /flows unexpectedly returned credentials.');
         const preparedBase = flow.prepared(base, plan.base.sha, prepareFlows, stampDeployment, plan.base.infraVersion);
         const preparedTarget = flow.prepared(target, plan.sha, prepareFlows, stampDeployment, plan.infraVersion);
-        const heater = preparedTarget.find(node => node.id === 'rooms-tuya-01');
-        if (heater) loadEnvironment({ flows: [heater], environment: {} });
+        const roomSockets = preparedTarget.filter(node => ['rooms-tuya-01', 'stua-tuya-01'].includes(node.id));
+        if (roomSockets.length) loadEnvironment({ flows: roomSockets, environment: {} });
         const liveHashes = flow.fingerprints(original.flows);
         const targetHashes = flow.fingerprints(preparedTarget);
         const matchesBase = flow.checkDrift(flow.fingerprints(preparedBase), liveHashes, plan.base.sha, {

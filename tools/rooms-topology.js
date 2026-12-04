@@ -35,4 +35,31 @@ function installRooms(flows, z) {
     return nodes.length + 1;
 }
 
-module.exports = { installRooms };
+function installStua(flows, z) {
+    if (flows.some(n => n.id === 'stua-model')) return 0;
+    flows.find(n => n.id === 'dv-fn-01').wires[0].push('stua-model');
+    flows.find(n => n.id === 'temps-page-01').wires[0] = ['stua-ui'];
+    const nodes = [
+        { id: 'stua-model', type: 'function', z, name: 'Stua socket model', func: '', outputs: 2,
+            x: 540, y: 4760, wires: [['temps-page-01'], ['stua-tuya-01']] },
+        { id: 'stua-ui', type: 'switch', z, name: 'Allow Temperatures dashboard actions', property: 'topic',
+            propertyType: 'msg', rules: ['ui', 'stua-action'].map(v => ({ t: 'eq', v, vt: 'str' })),
+            checkall: 'false', outputs: 2, x: 230, y: 4760, wires: [['temps-fn-01'], ['stua-model']] },
+        { id: 'stua-clock', type: 'inject', z, name: 'Check Stua socket automation', repeat: '15',
+            props: [{ p: 'topic', vt: 'str' }], topic: 'stua-tick', once: true, onceDelay: '1',
+            x: 230, y: 4800, wires: [['stua-model']] },
+        { id: 'stua-tuya-01', type: 'tuya-smart-device', z, deviceName: 'Stua hun',
+            disableAutoStart: false, deviceId: '', deviceKey: '', deviceIp: '', storeAsCreds: true,
+            retryTimeout: '5000', findTimeout: '10000', tuyaVersion: '3.3', eventMode: 'event-both',
+            logLevel: 'log-level-error', x: 780, y: 4800, wires: [['stua-data'], ['stua-status']] },
+        ...['data', 'status'].map((type, i) => ({
+            id: 'stua-' + type, type: 'change', z, name: 'Stua socket ' + type,
+            rules: [{ t: 'set', p: 'topic', pt: 'msg', to: 'stua-' + type, tot: 'str' }],
+            x: 230, y: 4840 + i * 40, wires: [['stua-model']]
+        }))
+    ];
+    flows.push(...nodes);
+    return nodes.length + 2;
+}
+
+module.exports = { installRooms, installStua };

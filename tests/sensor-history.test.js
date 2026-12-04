@@ -14,6 +14,23 @@ const dashboardBundle = 'g.menu.length>0&&e("left")&&e("left").close();' +
 const dashboardIndex = '<body ng-swipe-right="onSwipeRight();" ng-swipe-left="onSwipeLeft();" ' +
     'ng-attr-ng-swipe-disable-mouse="{{main.allowSwipe !== \'mouse\' ? \'\' : undefined}}">Dashboard</body>';
 
+test('temperature chart includes Stair, excludes Temp hp and joins readings only across short gaps', () => {
+    const meta = { stair: { name: 'stair', dps: { 1: { code: 'temp_current', scale: 1 } } } };
+    const device = loadNode('50 Devices model.js').run({ topic: 'read', payload:
+        '@@ROOM_EXCLUSIONS\n' + roomPolicy(meta) + '\n@@META\n' + JSON.stringify(meta) + '\n@@DBUSJSON {"services":[]}'
+    }, { now: t }).result[0].payload.temperatureSensors.find(s => s.key === 'stair:Temperature');
+    assert.equal(device?.name, 'stair / Temperature');
+    const sensors = [{ key: 'stair:Temperature', name: 'stair / Temperature' }, { key: 'plug:Temperature', name: 'Temp hp / Temperature' }];
+    const rows = [0, 900, 3000, 3900].map(sec => ({ key: sensors[0].key, sec, value: 20 }));
+    rows.push({ key: sensors[1].key, sec: 60, value: 90 });
+    const model = build(day, { sensors }, rows, [], false, []);
+    assert.deepEqual(model.series.map(s => s.key), [sensors[0].key]);
+    assert.equal(model.series[0].lines.length, 2);
+    const template = fs.readFileSync(path.join(__dirname, '..', '59 Temperatures page.html'), 'utf8');
+    assert.match(template, /<polyline ng-repeat="line in r\.lines/);
+    assert.doesNotMatch(template, /<circle ng-repeat="p in r\.points/);
+});
+
 function roomPolicy(meta = {}) {
     const request = loadNode('50 Devices model.js').run({ topic: 'tick' }, { now: t }).result[1];
     // Unwrap the outer sh -c argument, then execute only its local Node classifier, not the device polling.

@@ -187,9 +187,13 @@ function cmdSync(args) {
     const installedRooms = args.includes('--install-rooms') ?
         require('./rooms-topology').installRooms(flows, versionTab(flows).id) : 0;
     changed += installedRooms;
+    const installedStua = args.includes('--install-stua') ?
+        require('./rooms-topology').installStua(flows, versionTab(flows).id) : 0;
+    changed += installedStua;
     for (const source of listSources()) {
         if (only.length && !only.includes(source.number) &&
             !(installedRooms && ['71', '72'].includes(source.number)) &&
+            !(installedStua && ['59', '73'].includes(source.number)) &&
             !(installedAnenji && ['69', '70'].includes(source.number))) continue;
         const nodes = nodesFor(flows, source);
         if (source.replaceExec && !nodes.length) {

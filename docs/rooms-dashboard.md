@@ -28,3 +28,32 @@ verified IDs in switch order before reloading. Compare the dashboard's four
 reported states with Smart Life before using manual controls. The dashboard
 shows confirmation only after matching feedback from the device. It does not
 implement an automatic switching rule or force other switches off.
+
+## Temperatures and Stua hun
+
+The Temperatures chart uses the existing room catalogue, including the Smart
+Life Stair temperature sensor. If Stair is missing, verify its private Tuya
+metadata has a temperature datapoint and that the sensor has reported locally
+or through the cloud. The chart excludes Temp hp without removing its data
+elsewhere. A series breaks after a gap longer than 30 minutes.
+
+Provision `stua-tuya-01` the same way as the Rooms heater, using the private
+Smart Life **Stua hun** record, `"node": true`, and protocol `"3.3"`. Confirm
+that cutting and restoring power is supported by the air-to-air unit and that
+the socket is rated for its load before enabling this feature. Verify the
+boolean relay DP (default `1`; override with `VICTRON_STUA_SWITCH_DP`). The
+temperature source defaults to the unique room sensor named `stue`;
+`VICTRON_STUA_SENSOR` can select its private device ID instead.
+
+Automation starts disabled. The target starts at 21 °C and is adjusted in
+0.5 °C steps. Settings are stored in Node-RED context; retention across
+restarts requires a persistent context store. Automation switches on strictly
+below target minus 0.5 °C and off strictly above target plus 0.5 °C. Both
+manual and automatic switching wait at least ten minutes after the last
+observed change or initial connection. Missing, stale, or ambiguous
+temperatures and an offline or unknown socket block automation.
+
+An accepted manual command holds the chosen state until a fresh reading
+enters a threshold zone again (returning from the deadband or crossing
+straight to the opposite zone). An unavailable sensor cannot clear the
+override. The dashboard confirms a command only after matching feedback.
