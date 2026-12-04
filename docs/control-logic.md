@@ -248,15 +248,31 @@ lines with available one-second data for breached hours and marks each
 over-tier second; hourly energy totals remain based on the 30-second series.
 No missing seconds are interpolated in storage.
 
-An ESS setpoint is a regulation target, not a hard site import cap. FORCE-CHARGE
-reduces its DVCC charge target as AC load consumes the grid budget, but a battery
-with a roughly 105 Ah deficit may have limited discharge headroom; deficit alone
-does not establish the BMS discharge limit. A DVCC read-back mismatch means the
-configured charge-current value was not verified. It does not show whether actual
-grid power followed the ESS target, and the earlier warning is not evidence that
-it caused the reported spike. The 23.5 A VE.Bus input limit is about 5.4 kVA at
-230 V, not 5 kW or a limit at the external grid CT. The controller recalculates
-every two seconds and immediately on CT changes over 1 kW, but DVCC and ESS
-writes are rate-gated (about 10 seconds) and physical regulation can lag load
-steps. Hourly totals cannot distinguish these effects or establish the spike's
-cause. No control policy was changed.
+An ESS setpoint is a regulation target, not a hard site import cap. The controller
+uses the GX system's `/Ac/Grid/L1/Power` (the configured grid CT) and
+`/Ac/Consumption/L1/Power` (system AC consumption, not an AC-out-only measurement).
+The utility meter can include loads the GX misses if the CT is not at the main
+feed. Neither the controller log nor those aggregate paths establish where the
+18:57 load was connected. The preceding setpoint moves explain a changing
+target, not the physical cause of the later ~6.7 kW spike.
+
+Previously FORCE-CHARGE reduced DVCC from reported AC load alone. A CT-only
+overrun could leave charging enabled; when AC load did cut the target to zero,
+the write could still wait for the roughly 10-second rate gate or pending
+verification. Now a fresh CT or AC-load sample above the configured tier holds
+FORCE-CHARGE at zero DVCC and caps the ESS target at the lower of its existing
+target and the day tier target. Actual reductions bypass both write gates once;
+normal pacing and read-back remain in place. Charging resumes only after fresh
+CT and load stay at least 300 W below the tier for 10 seconds. Manual discharge
+and export protection retain priority.
+
+Zero DVCC limits charging, not discharging. The force-charge voltage limiter
+only controls the charge target; it does not set a discharge limit. ESS can
+discharge only if its mode, minimum SoC, BMS discharge limit, and inverter
+headroom permit it. The ~105 Ah deficit alone doesn't establish any of these.
+The earlier DVCC mismatch (`4.6 A` requested, `4 A` read back) verifies neither
+physical charge nor grid power, and predates the spike. The 23.5 A VE.Bus input
+limit is about 5.4 kVA at 230 V on that input, not a 5 kW whole-house limit.
+The controller evaluates every two seconds or immediately for a CT change over
+1 kW; its change log isn't the loop cadence. No software setpoint can guarantee
+that a load step stays under the tier if the GX cannot see or offset that load.

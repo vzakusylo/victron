@@ -129,6 +129,18 @@ function gridLiveWiring(flows, check = false) {
     return changed;
 }
 
+function gridTierGuardWiring(flows, check = false) {
+    const controller = flows.find(node => node.id === 'e4766632305fb432');
+    if (!controller) return 0;
+    const wires = [...controller.wires.slice(0, 10), ['902ee92400d4d4af'], ['b85e512d33d6a7cc']];
+    if (controller.outputs === wires.length && isDeepStrictEqual(controller.wires, wires)) return 0;
+    if (!check) {
+        controller.outputs = wires.length;
+        controller.wires = wires;
+    }
+    return 1;
+}
+
 function healthWiring(flows, check = false) {
     const page = flows.find(node => node.id === 'health-page-01');
     const wires = [['health-read-01']];
@@ -195,7 +207,7 @@ function cmdSync(args) {
     const noBump = args.includes('--no-bump');
     const only = args.filter((a) => /^\d\d$/.test(a));
     const { flows, eol } = readFlows();
-    let changed = healthWiring(flows) + gridLiveWiring(flows);
+    let changed = healthWiring(flows) + gridLiveWiring(flows) + gridTierGuardWiring(flows);
     const installAnenji = args.includes('--install-anenji');
     let installedAnenji = false;
     for (const node of installAnenji ? anenjiTopology(versionTab(flows).id) : []) {
@@ -293,6 +305,7 @@ function cmdCheck() {
     if (!versionTab(flows)) problems.push('no tab label with d#<n>');
     if (healthWiring(flows, true)) problems.push('Health reset wiring differs - run: node tools/flows.js sync');
     if (gridLiveWiring(flows, true)) problems.push('Grid live current wiring differs - run: node tools/flows.js sync');
+    if (gridTierGuardWiring(flows, true)) problems.push('Grid tier guard wiring differs - run: node tools/flows.js sync');
 
     for (const source of listSources()) {
         const nodes = nodesFor(flows, source);
