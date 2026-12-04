@@ -45,13 +45,20 @@ test('load alone trips the hold at the seasonal tier; recovery requires fresh he
     send('ac-load-power', 2001, 2);
     assert.equal(tick(2)[10]?.payload, 0);
     assert.equal(tick(13)[7].tick.decision.finalChargeCurrent, 0, 'stale telemetry cannot clear a hold');
-    for (const time of [14, 23, 24]) {
+    for (const time of [14, 24]) {
         send('grid-power', 1500, time);
         send('ac-load-power', 900, time);
+        assert.equal(tick(time)[7].tick.decision.finalChargeCurrent, 0,
+            'headroom must accommodate charging, not just the load while charging is suspended');
+    }
+    for (const time of [25, 34, 35]) {
+        send('grid-power', 200, time);
+        send('ac-load-power', 200, time);
         const decision = tick(time)[7].tick.decision;
-        if (time < 24) assert.equal(decision.finalChargeCurrent, 0);
+        if (time < 35) assert.equal(decision.finalChargeCurrent, 0);
         else assert.ok(decision.finalChargeCurrent > 0);
     }
+    assert.equal(send('grid-power', 2100, 36).result[10].payload, 0, 'a new spike still trips immediately');
 });
 
 test('a night target above the tier is lowered immediately while its read-back is pending', () => {
@@ -63,4 +70,9 @@ test('a night target above the tier is lowered immediately while its read-back i
     assert.equal(outputs[1], null);
     assert.deepEqual(outputs[11], { topic: 'grid-setpoint', payload: 4950 });
     assert.equal(outputs[7].tick.decision.finalChargeCurrent, 0);
+    send('ac-load-power', 1000, 3);
+    const later = tick(3);
+    assert.ok(later[7].tick.decision.finalGridSetpoint < 4950);
+    assert.equal(later[1], null);
+    assert.equal(later[11], null, 'further below-tier refinements use the normal ESS cadence');
 });
