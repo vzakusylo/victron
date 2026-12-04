@@ -17,8 +17,8 @@ test('repository flow has no unapproved unwired inputs', () => {
 test('flows check rejects unwired inputs and injects but accepts a wired inject', t => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flows-check-'));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-    fs.mkdirSync(path.join(dir, 'tools'));
-    for (const file of ['flows.js', 'includes.js']) {
+    fs.mkdirSync(path.join(dir, 'tools', 'perf'), { recursive: true });
+    for (const file of ['flows.js', 'includes.js', path.join('perf', 'wrap-node.js')]) {
         fs.copyFileSync(path.join(root, 'tools', file), path.join(dir, 'tools', file));
     }
     const flows = [

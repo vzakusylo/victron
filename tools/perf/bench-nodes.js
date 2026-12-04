@@ -2,7 +2,15 @@
 
 // Run with node --expose-gc tools/perf/bench-nodes.js for retained heap after GC.
 const { performance } = require('node:perf_hooks');
-const { loadNode } = require('../../tests/harness');
+const { loadNode: loadSource, readSource } = require('../../tests/harness');
+const { wrapNode } = require('./wrap-node');
+
+const instrument = process.argv.includes('--instrumented');
+const perfProcess = { hrtime: process.hrtime };
+function loadNode(file) {
+    if (!instrument) return loadSource(file);
+    return loadSource(file, wrapNode(readSource(file), file), undefined, { __perfProcess: perfProcess });
+}
 
 process.env.TZ = 'Europe/Oslo';
 const start = Date.parse('2026-11-22T23:00:00+01:00');
@@ -50,7 +58,7 @@ function measure(name, interval, tick, dashboardPorts = []) {
     console.log(`${name}\t${(elapsed / 1000).toFixed(4)}\t${((process.memoryUsage().heapUsed - heap) / 1024).toFixed(1)}\t${(bytes / 1000).toFixed(1)}`);
 }
 
-console.log(`Node ${process.version} | node\tms/tick\theap delta KiB (${global.gc ? 'after GC' : 'GC uncontrolled'})\tdashboard payload bytes/tick`);
+console.log(`Node ${process.version} (${instrument ? 'instrumented' : 'baseline'}) | node\tms/tick\theap delta KiB (${global.gc ? 'after GC' : 'GC uncontrolled'})\tdashboard payload bytes/tick`);
 measure('01 grid control', 2000, now => grid.run({ topic: 'grid-control-tick' }, { now }), [9]);
 measure('34 heat pump state', 5000, now => {
     const call = state.run(hp, { now });
@@ -75,3 +83,19 @@ const temperatures = loadNode('57 Sensor history.js');
 measure('57 temperature history request', 5000, now => temperatures.run({ topic: 'ui' }, { now }), [0]);
 const historyRead = JSON.stringify({ day: '2026-11-22', sensors: [{ key: 'room', points: [[start, 21.4]] }] });
 measure('57 temperature history result', 5000, now => temperatures.run({ topic: 'read', payload: historyRead }, { now }), [0]);
+
+const noop = 'return msg;';
+const nodeArgs = ['msg', 'env', '__perfProcess'];
+const baseline = new Function(...nodeArgs, noop);
+const wrapped = new Function(...nodeArgs, wrapNode(noop, 'wrapper benchmark'));
+const benchmarkEnv = { get: () => undefined };
+function perCall(handler) {
+    const count = 100000;
+    const begin = performance.now();
+    for (let i = 0; i < count; i++) handler(hp, benchmarkEnv, perfProcess);
+    return (performance.now() - begin) / count;
+}
+perCall(baseline);
+perCall(wrapped);
+const deltas = Array.from({ length: 5 }, () => perCall(wrapped) - perCall(baseline)).sort((a, b) => a - b);
+console.log(`Wrapper-only median overhead: ${deltas[2].toFixed(5)} ms/call`);

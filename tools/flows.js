@@ -24,6 +24,7 @@ const fs = require('fs');
 const path = require('path');
 const { isDeepStrictEqual } = require('node:util');
 const { expand, includesOf } = require('./includes');
+const { wrapNode, perfLib } = require('./perf/wrap-node');
 
 const ROOT = path.resolve(__dirname, '..');
 const FLOWS = path.join(ROOT, 'flows.json');
@@ -76,7 +77,7 @@ function listSources() {
             type: kind === '.html' ? 'ui_template' : 'function',
             prop: kind === '.html' ? 'format' : (kind === '.init.js' ? 'initialize' : 'func'),
             // `// #include lib/…js` lines are replaced by the file's text (tools/includes.js)
-            text: normalize(expand(text, ROOT)),
+            text: normalize(kind === '.js' ? wrapNode(expand(text, ROOT), m[2]) : expand(text, ROOT)),
             libs,
             noReplay,
             bypassExec,
@@ -93,7 +94,21 @@ function nodesFor(flows, source) {
         const found = flows.filter((n) => n.type === source.type && n.name === name);
         if (found.length) return found;
     }
+
     return [];
+}
+
+function sourceLibs(source, node) {
+    if (source.prop !== 'func') return source.libs;
+    return [...(source.libs ?? node.libs ?? []).filter(lib => lib.var !== perfLib.var), perfLib];
+}
+
+function healthWiring(flows, check = false) {
+    const page = flows.find(node => node.id === 'health-page-01');
+    const wires = [['health-read-01']];
+    if (!page || isDeepStrictEqual(page.wires, wires)) return 0;
+    if (!check) page.wires = wires;
+    return 1;
 }
 
 function readFlows() {
@@ -154,7 +169,7 @@ function cmdSync(args) {
     const noBump = args.includes('--no-bump');
     const only = args.filter((a) => /^\d\d$/.test(a));
     const { flows, eol } = readFlows();
-    let changed = 0;
+    let changed = healthWiring(flows);
     const installAnenji = args.includes('--install-anenji');
     let installedAnenji = false;
     for (const node of installAnenji ? anenjiTopology(versionTab(flows).id) : []) {
@@ -199,10 +214,11 @@ function cmdSync(args) {
                 console.log('SYNCED    ' + source.file + ' -> ' + template.name + ' (dashboard replay)');
             }
             const codeChanged = node[source.prop] !== source.text;
-            const libsChanged = source.libs !== undefined && !isDeepStrictEqual(node.libs, source.libs);
+            const libs = sourceLibs(source, node);
+            const libsChanged = libs !== undefined && !isDeepStrictEqual(node.libs, libs);
             if (!codeChanged && !libsChanged) continue;
             if (codeChanged) node[source.prop] = source.text;
-            if (libsChanged) node.libs = source.libs;
+            if (libsChanged) node.libs = libs;
             changed++;
             const fields = [codeChanged && source.prop, libsChanged && 'libs'].filter(Boolean).join(', ');
             console.log('SYNCED    ' + source.file + ' -> ' + node.name + ' (' + fields + ')');
@@ -241,6 +257,7 @@ function cmdCheck() {
     if (ids.size !== flows.length) problems.push('duplicate node ids');
     const tabs = flows.filter((n) => n.type === 'tab');
     if (!versionTab(flows)) problems.push('no tab label with d#<n>');
+    if (healthWiring(flows, true)) problems.push('Health reset wiring differs - run: node tools/flows.js sync');
 
     for (const source of listSources()) {
         const nodes = nodesFor(flows, source);
@@ -253,7 +270,8 @@ function cmdCheck() {
                 }
             }
             if (node[source.prop] !== source.text) problems.push(source.file + ': differs from node "' + node.name + '" (' + source.prop + ') - run: node tools/flows.js sync');
-            if (source.libs !== undefined && !isDeepStrictEqual(node.libs, source.libs)) {
+            const libs = sourceLibs(source, node);
+            if (libs !== undefined && !isDeepStrictEqual(node.libs, libs)) {
                 problems.push(source.file + ': differs from node "' + node.name + '" (libs) - run: node tools/flows.js sync');
             }
         }
