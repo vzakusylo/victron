@@ -220,3 +220,33 @@ This prevents rewriting Victron settings every second.
 ---
 
 ← [Overview & architecture](overview.md) | [Grid tariffs in Norway](tariffs-norway.md) →
+## Grid live diagnostics and interpreting spikes
+
+The Grid control status dashboard plots the previous and current hour from
+completed 30-second windows. Grid power is positive for import; SmartShunt
+current and derived DC power are positive for discharge. The graph shows only
+the discharge portion. Grid and AC load maxima use all samples the controller
+received in the window, not just the end-of-window readings. Samples more than
+60 seconds old are shown as missing. Hourly values are 30-second estimates, not
+billing measurements. A shaded window requires discharge above 50 W, load above
+the ESS target and measured grid at or below it. The shaded energy estimate is
+the lesser of battery discharge and load above target, before conversion losses.
+
+Records are batched asynchronously every five minutes to
+`grid-control-logs/grid-live/YYYY-MM-DD.jsonl` by Oslo date, capped at 2 MiB/day.
+`GRID_LIVE_RETENTION_DAYS` accepts 2–90 days (default 14). A restart can lose the
+unflushed batch; the dashboard restores flushed samples on its next completed
+window. No extra D-Bus polling is used; current comes from a SmartShunt subscription.
+
+An ESS setpoint is a regulation target, not a hard site import cap. FORCE-CHARGE
+reduces its DVCC charge target as AC load consumes the grid budget, but a battery
+with a roughly 105 Ah deficit may have limited discharge headroom; deficit alone
+does not establish the BMS discharge limit. A DVCC read-back mismatch means the
+configured charge-current value was not verified. It does not show whether actual
+grid power followed the ESS target, and the earlier warning is not evidence that
+it caused the reported spike. The 23.5 A VE.Bus input limit is about 5.4 kVA at
+230 V, not 5 kW or a limit at the external grid CT. The controller recalculates
+every two seconds and immediately on CT changes over 1 kW, but DVCC and ESS
+writes are rate-gated (about 10 seconds) and physical regulation can lag load
+steps. Hourly totals cannot distinguish these effects or establish the spike's
+cause. No control policy was changed.

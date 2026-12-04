@@ -1,4 +1,4 @@
-// #libs [{"var":"dbus","module":"dbus-native-victron","version":"0.4.13"},{"var":"gridClock","module":"process"}]
+// #libs [{"var":"dbus","module":"dbus-native-victron","version":"0.4.13"},{"var":"gridClock","module":"process"},{"var":"gridLiveFs","module":"fs"}]
 // ==========================
 // BATTERY + GRID CONTROLLER
 // ==========================
@@ -59,6 +59,7 @@
 // #include lib/grid/tracking.js
 // #include lib/grid/output-stage.js
 // #include lib/grid/bookkeeping-handoff.js
+// #include lib/grid/live-record.js
 
 const now = new Date();
 const nowTs = now.getTime();
@@ -69,5 +70,8 @@ const nowTs = now.getTime();
 // #include lib/grid/decision-stage.js
 
 const legacy = gridBookkeepingSeed();
+if (msg.topic === CADENCE_TOPIC) gridLiveTick(decision, nowTs);
 const { commands, alarm, logMessage, dashboard } = gridOutputStage(decision, hourKey, waiting, now, nowTs);
+const live = context.get("gridLiveModel");
+if (dashboard && live) dashboard.payload.gridLive = live;
 return gridOutputMessages(commands, alarm, gridBookkeepingTick(), logMessage, dashboard);

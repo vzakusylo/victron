@@ -103,6 +103,23 @@ function sourceLibs(source, node) {
     return [...(source.libs ?? node.libs ?? []).filter(lib => lib.var !== perfLib.var), perfLib];
 }
 
+function gridLiveWiring(flows, check = false) {
+    const voltage = flows.find(node => node.id === '07c74490cafdc55a');
+    if (!voltage) return 0;
+    const id = 'grid-live-current-01';
+    const path = '/Dc/0/Current';
+    const { g, ...input } = voltage;
+    const wanted = { ...input, id, path, name: 'Grid live battery current', y: voltage.y + 35,
+        pathObj: { path, type: 'float', name: 'Battery current (A)' }, roundValues: '2' };
+    const index = flows.findIndex(node => node.id === id);
+    if (isDeepStrictEqual(flows[index], wanted)) return 0;
+    if (!check) {
+        if (index < 0) flows.push(wanted);
+        else flows[index] = wanted;
+    }
+    return 1;
+}
+
 function healthWiring(flows, check = false) {
     const page = flows.find(node => node.id === 'health-page-01');
     const wires = [['health-read-01']];
@@ -169,7 +186,7 @@ function cmdSync(args) {
     const noBump = args.includes('--no-bump');
     const only = args.filter((a) => /^\d\d$/.test(a));
     const { flows, eol } = readFlows();
-    let changed = healthWiring(flows);
+    let changed = healthWiring(flows) + gridLiveWiring(flows);
     const installAnenji = args.includes('--install-anenji');
     let installedAnenji = false;
     for (const node of installAnenji ? anenjiTopology(versionTab(flows).id) : []) {
@@ -266,6 +283,7 @@ function cmdCheck() {
     const tabs = flows.filter((n) => n.type === 'tab');
     if (!versionTab(flows)) problems.push('no tab label with d#<n>');
     if (healthWiring(flows, true)) problems.push('Health reset wiring differs - run: node tools/flows.js sync');
+    if (gridLiveWiring(flows, true)) problems.push('Grid live current wiring differs - run: node tools/flows.js sync');
 
     for (const source of listSources()) {
         const nodes = nodesFor(flows, source);

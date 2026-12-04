@@ -35,6 +35,28 @@
       </tr>
     </tbody>
   </table>
+  <h4>Grid live (W)</h4>
+  <p>Grid (blue), load (orange), battery discharge (green), ESS target (purple), tier (gray).
+    Dots mark window maxima; green shading marks peak shaving.</p>
+  <p ng-if="!msg.payload.gridLive.points.length">Waiting for the first 30-second sample.</p>
+  <svg ng-if="msg.payload.gridLive.points.length" viewBox="0 0 600 200" style="width: 100%; height: auto"
+       role="img" aria-label="Grid power, last and current hour">
+    <path ng-attr-d="{{live.bands}}" fill="#16a34a" opacity=".18"></path>
+    <path ng-repeat="line in live.lines" ng-attr-d="{{line.path}}" ng-attr-stroke="{{line.color}}"
+          fill="none" stroke-width="2"></path>
+    <path ng-repeat="line in live.spikes" ng-attr-d="{{line.path}}" ng-attr-stroke="{{line.color}}"
+          fill="none" stroke-width="3" stroke-linecap="round"></path>
+    <text x="5" y="13" fill="currentColor">{{live.high}} W</text>
+    <text x="5" y="196" fill="currentColor">{{live.low}} W</text>
+  </svg>
+  <table ng-if="msg.payload.gridLive.points.length">
+    <thead><tr><th>Hour</th><th>Grid import (kWh)</th><th>Peak shaved (kWh)</th></tr></thead>
+    <tbody><tr ng-repeat="hour in msg.payload.gridLive.hours">
+      <th scope="row">{{hour.at | date:'shortTime'}}</th>
+      <td>{{hour.samples ? (hour.gridKWh | number:3) : '—'}}</td>
+      <td>{{hour.samples ? (hour.shavedKWh | number:3) : '—'}}</td>
+    </tr></tbody>
+  </table>
   <h4>Input ages (last update received)</h4>
   <ul>
     <li ng-repeat="name in ['Battery voltage', 'BMS consumed Ah', 'Grid CT', 'AC load', 'DC power', 'PV charger'] track by $index">
@@ -48,6 +70,32 @@
 (function(scope) {
     let now = Date.now();
     scope.inputAge = arrival => arrival == null ? 'Not seen' : Math.max(0, Math.floor((now - arrival) / 1000)) + ' s';
+    scope.$watch('msg.payload.gridLive', model => {
+        if (!model?.points.length) return;
+        const colors = ['#2563eb', '#ea580c', '#16a34a', '#9333ea', '#6b7280'];
+        const keys = ['gridW', 'loadW', 'batteryW', 'setpointW', 'tierW', 'maxGridW', 'maxLoadW'];
+        const values = model.points.flatMap(row => keys.map(key => row[key])).filter(Number.isFinite);
+        const high = Math.ceil(Math.max(1000, ...values) / 1000) * 1000;
+        const low = Math.floor(Math.min(0, ...values) / 1000) * 1000;
+        const x = at => 60 + (at - model.start) * 532 / (model.end - model.start);
+        const y = w => 191 - (w - low) * 178 / (high - low);
+        const plot = (key, color, dots) => {
+            let last = -Infinity;
+            const path = model.points.map(row => {
+                if (!Number.isFinite(row[key])) return '';
+                const watts = key === 'batteryW' ? Math.max(0, row[key]) : row[key];
+                const cmd = !dots && row.at - last === 30000 ? 'L' : 'M';
+                last = row.at;
+                return `${cmd}${x(row.at)},${y(watts)}${dots ? 'h.1' : ''}`;
+            }).join(' ');
+            return { color, path };
+        };
+        scope.live = {
+            high, low, lines: keys.slice(0, 5).map((key, index) => plot(key, colors[index], false)),
+            spikes: keys.slice(5).map((key, index) => plot(key, colors[index], true)),
+            bands: model.bands.map(at => `M${x(at)},13H${x(at + 30000)}V191H${x(at)}Z`).join(' ')
+        };
+    });
     const timer = setInterval(() => {
         now = Date.now();
         scope.$evalAsync();

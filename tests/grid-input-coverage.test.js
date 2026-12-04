@@ -19,7 +19,7 @@ test('invalid sensor payloads and unrelated topics do not replace readings or re
     assert.equal(send(control, 'unrelated', 1234, 1000).result, null);
     assert.equal(control.context.get('gridPowerW'), -450);
     assert.deepEqual(control.context.get('gridInputArrivals'), { gridPowerW: at });
-    assert.deepEqual(Object.keys(control.context.data).sort(), ['gridInputArrivals', 'gridPowerW']);
+    assert.deepEqual(Object.keys(control.context.data).sort(), ['gridInputArrivals', 'gridLiveMaxima', 'gridPowerW']);
 });
 
 test('a falling CT step compares against the last decision, not the last stored sample', () => {
