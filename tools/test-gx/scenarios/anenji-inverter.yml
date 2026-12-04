@@ -1,8 +1,9 @@
 - name: Anenji MQTT readback and PV ramp in default Test mode
-  faketime: '@2026-11-16 12:00:00 x15'
+  faketime: '@2026-11-16 12:00:00 x10'
   steps:
     - when: 60s
-      settle: 30s
+      # Allow two real 2 s dashboard refreshes without hitting the 60 s fake-time stale threshold.
+      settle: 45s
       anenji:
         - topic: solar_assistant/status
           payload: online
@@ -29,7 +30,7 @@
             equals: kWh
           - path: payload.batteryDirection
             equals: Discharging
-    - when: 100s
+    - when: 130s
       settle: 25s
       anenjiRepeat: 22
       anenji:

@@ -65,7 +65,8 @@ test('control still emits all actuator messages without running Grid bookkeeping
     assert.deepEqual(result.slice(0, 3).map(m => m.topic), ['charge-current-limit', 'grid-setpoint', 'ac-input-current-limit']);
     assert.deepEqual(result.slice(3, 7), [null, null, null, null]);
     assert.ok(result[7].tick.decision);
-    assert.equal(result.length, 10);
+    assert.equal(result.length, 12);
+    assert.deepEqual(result.slice(10), [null, null]);
     assert.equal(result[8], null);
     assert.match(control.run(cadence, { now }).status.text,
         /NIGHT 6440 W .*25 A DVCC .*31 A AC/);
@@ -177,17 +178,18 @@ test('cadence coalesces sensor bursts, but a CT step over 1 kW runs immediately'
     assert.deepEqual(run(1), run(100));
 });
 
-test('one 2 s inject and six periodic Victron inputs feed the controller directly', () => {
+test('independent control and recording cadence and eight periodic Victron inputs feed the controller', () => {
     const flows = require('../flows.json');
     const id = 'e4766632305fb432';
     const upstream = flows.filter(node => node.wires?.flat().includes(id));
     const injects = upstream.filter(node => node.type === 'inject');
     assert.deepEqual(injects.filter(node => node.repeat || node.crontab).map(node => [node.topic, node.repeat]), [
-        ['grid-control-tick', '2']
+        ['grid-control-tick', '2'], ['grid-live-second', '1']
     ]);
     const inputs = upstream.filter(node => node.type.startsWith('victron-input-'));
     assert.deepEqual(inputs.map(node => node.name).sort(), [
-        '', 'AC Loads power', 'Battery SmartShunt consumed Ah', 'DC System Power', 'GRID CT import power', 'PV Charger Power'
+        '', 'AC Loads power', 'Battery SmartShunt consumed Ah', 'DC System Power', 'GRID CT import power',
+        'Grid L1 voltage', 'Grid live battery current', 'PV Charger Power'
     ]);
     assert.ok(inputs.every(node => node.onlyChanges === false));
     const readings = {
@@ -201,7 +203,13 @@ test('one 2 s inject and six periodic Victron inputs feed the controller directl
     const { control } = loadGrid();
     const now = new Date('2026-11-12T23:00:00+01:00');
     const emittedTopic = node => node.name || `${node.serviceObj.name} - ${node.pathObj.name}`;
-    for (const node of inputs) {
+    const currentInput = inputs.find(node => node.name === 'Grid live battery current');
+    assert.equal(currentInput.path, '/Dc/0/Current');
+    assert.equal(currentInput.service, inputs.find(node => node.id === '07c74490cafdc55a').service);
+    const voltageInput = inputs.find(node => node.name === 'Grid L1 voltage');
+    assert.equal(voltageInput.path, '/Ac/ActiveIn/L1/V');
+    assert.equal(voltageInput.service, flows.find(node => node.id === '66951950bfa6d862').service);
+    for (const node of inputs.filter(node => node !== currentInput && node !== voltageInput)) {
         const [key, payload, expected] = readings[node.id];
         control.run({ topic: emittedTopic(node), payload }, { now });
         assert.equal(control.context.get(key), expected, `${node.id} (${emittedTopic(node)})`);
@@ -221,6 +229,7 @@ test('the split is an additive deployment, preserving old wires and consumer des
     const current = flows.find(n => n.name === 'Battery + Grid Controller');
     assert.deepEqual(current.wires[3], ['233d4e08d8a8fe38', '58e14304c415b27e']);
     assert.deepEqual(current.wires[8], ['hpa-logfile-01', 'hpl-fn-01', 'hpal-fn-01']);
+    assert.deepEqual(current.wires.slice(10), [['902ee92400d4d4af'], ['b85e512d33d6a7cc']]);
     // Reconstruct the historical G1 split before the G3 alarm and G4 history rewiring.
     const source = { ...current, outputs: 8, wires: current.wires.slice(0, 8).map((w, i) => i === 3 ? w.slice(0, 1) : w) };
     const group = flows.find(n => n.id === source.g);

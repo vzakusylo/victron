@@ -1,3 +1,23 @@
+- name: force charging curtails within seconds after an above-tier load step
+  faketime: '@2026-11-16 18:56:30'
+  controller: {"protection":{"forceChargeEnabled":true,"forceChargeGridW":1000,"exportGuardEnabled":false}}
+  observe: [{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent"}]
+  initial: {"inputs":{"batt_v":53,"consumed_ah":-105,"load_w":3600,"pv_w":0,"soc":40}}
+  steps:
+    - when: 0s
+      settle: 20s
+      expect:
+        outputs: [{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":19}]
+    - when: 21s
+      inputs: {"load_w":6700}
+      settle: 75s
+      expect:
+        if_changed: true
+        maxWriteDelay: 6s
+        writes: [{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":0}]
+        outputs: [{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":0}]
+        grid: [{"path":"gridLiveView.latestPeakShaving","equals":true}]
+
 - name: charging force mode overrides the outside window
   faketime: '@2026-11-16 13:00:00'
   controller: {"protection":{"forceChargeEnabled":true,"forceChargeGridW":1000}}

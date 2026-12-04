@@ -1,4 +1,4 @@
-// #libs [{"var":"dbus","module":"dbus-native-victron","version":"0.4.13"},{"var":"gridClock","module":"process"}]
+// #libs [{"var":"dbus","module":"dbus-native-victron","version":"0.4.13"},{"var":"gridClock","module":"process"},{"var":"gridLiveFs","module":"fs"}]
 // ==========================
 // BATTERY + GRID CONTROLLER
 // ==========================
@@ -7,7 +7,7 @@
 //
 // Outputs 1-3: DVCC, ESS and VE.Bus (existing Victron writers and rate gates).
 // Output 4: GX alarm; 5-7: legacy, silent; 8: bookkeeping; 9: Automation log and alert digest.
-// Output 10: read-only dashboard status.
+// Output 10: read-only dashboard status; 11-12: urgent DVCC/ESS reductions.
 //
 // Inputs (msg.topic):
 //   battery-voltage, battery-consumed-ah, grid-power (signed, negative = export), ac-load-power,
@@ -26,8 +26,8 @@
 //   cover the rest; MORNING charges whatever is left. Charging runs at MAX_CHARGE_CURRENT.
 // - Grid setpoint: the tariff season plan (summer tier 1, winter tier 2 by default). Day setpoint =
 //   tier limit - margin, night setpoint = day + night extra % (night hours are billed at
-//   TARIFF_NIGHT_BILLING_PCT). The VE.Bus input current limit is the setpoint + headroom at the
-//   nominal grid voltage, rounded to 0.5 A and capped at GRID_CURRENT_MAX_A.
+//   TARIFF_NIGHT_BILLING_PCT). The VE.Bus input current limit uses the schedule target + headroom
+//   at the measured median (nominal if unavailable), rounded to 0.5 A and capped at GRID_CURRENT_MAX_A.
 // - High-voltage protection: above `start` V the setpoint tapers down towards the measured grid import
 //   (fully at `full` V), released at `release` V. One recalculation moves the setpoint by at most
 //   MAX_GRID_STEP_W. While it is active, Grid CT support lets the battery carry `gridSupportW` of the load.
@@ -59,9 +59,20 @@
 // #include lib/grid/tracking.js
 // #include lib/grid/output-stage.js
 // #include lib/grid/bookkeeping-handoff.js
+// #include lib/grid/live-record.js
+// #include lib/grid/live-seconds.js
+// #include lib/grid/line-voltage.js
 
 const now = new Date();
 const nowTs = now.getTime();
+if (msg.topic === "Grid L1 voltage") {
+    gridLineVoltageSample(msg.payload, nowTs);
+    return null;
+}
+if (msg.topic === "grid-live-second") {
+    gridLiveSecondsTick(now, nowTs);
+    return null;
+}
 // The input stage may return early; otherwise it binds C, the stored readings, and manual-discharge state.
 // #include lib/grid/inputs.js
 
@@ -69,5 +80,12 @@ const nowTs = now.getTime();
 // #include lib/grid/decision-stage.js
 
 const legacy = gridBookkeepingSeed();
-const { commands, alarm, logMessage, dashboard } = gridOutputStage(decision, hourKey, waiting, now, nowTs);
-return gridOutputMessages(commands, alarm, gridBookkeepingTick(), logMessage, dashboard);
+context.set("gridLiveSetpoint", { at: nowTs, value: decision?.finalGridSetpoint ?? null });
+if (msg.topic === CADENCE_TOPIC) gridLiveTick(decision, nowTs);
+const { commands, urgentCommands, alarm, logMessage, dashboard } = gridOutputStage(decision, hourKey, waiting, now, nowTs);
+const live = context.get("gridLiveModel");
+if (dashboard && live && context.get("gridLivePublished") !== live.points.at(-1)?.at) {
+    context.set("gridLivePublished", live.points.at(-1)?.at);
+    dashboard.payload.gridLive = { ...live, seconds: gridLiveHighResolution(live) };
+}
+return gridOutputMessages(commands, alarm, gridBookkeepingTick(), logMessage, dashboard, urgentCommands);
