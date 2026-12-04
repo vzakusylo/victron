@@ -82,13 +82,20 @@ function writePlan(live, commit, file, summary, tools, overwriteDrift) {
         live: { label: live.label, rev: live.rev, source: { dashboard: live.base, automations: live.base } },
         repo: { label, commit }
     }) + '\n');
-    const targetHashes = flow.fingerprints(flow.prepared(after, commit, prepareFlows, stampDeployment));
-    flow.checkDrift(flow.fingerprints(flow.prepared(before, live.base, prepareFlows, stampDeployment)),
+    const ledger = 'tools/infra-version.json';
+    const infraVersion = sha => git('ls-tree', sha, '--', ledger).length ?
+        JSON.parse(git('show', `${sha}:${ledger}`)).i : undefined;
+    const targetInfra = infraVersion(commit);
+    // Older deployments have a ledger but did not stamp its value into the flow.
+    const baseInfra = / \[i#[1-9]\d*\] \[/.test(live.label) ? infraVersion(live.base) : undefined;
+    const targetHashes = flow.fingerprints(flow.prepared(after, commit, prepareFlows, stampDeployment, targetInfra));
+    flow.checkDrift(flow.fingerprints(flow.prepared(before, live.base, prepareFlows, stampDeployment, baseInfra)),
         live.fingerprints, live.base, { overwrite: overwriteDrift, target: targetHashes });
     flow.report(flow.differences(live.fingerprints, targetHashes), [...before, ...after]);
     const plan = {
         repo: 'vzakusylo/victron', sha: commit, expectRev: live.rev, overwriteDrift,
-        base: { sha: live.base, flowsSha256: sha256(base) },
+        base: { sha: live.base, flowsSha256: sha256(base), infraVersion: baseInfra },
+        infraVersion: targetInfra,
         flowsSha256: sha256(target), stampSha256: sha256(git('show', commit + ':tools/deploy-version.js')),
         prepareSha256: sha256(git('show', commit + ':tools/victron-secrets.js')),
         tools: Object.fromEntries(tools.map(tool => [tool, sha256(git('show', commit + ':' + tool))]))

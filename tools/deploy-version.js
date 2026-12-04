@@ -7,6 +7,7 @@ const START = '<!-- victron-deployment-source -->';
 const END = '<!-- /victron-deployment-source -->';
 const SCOPES = ['dashboard', 'automations'];
 const SUFFIX = / \[(?:git [a-f0-9]{12}|local [a-f0-9]{12}|UI (?:[a-f0-9]{12}|local [a-f0-9]{12}|unrecorded); Auto (?:[a-f0-9]{12}|local [a-f0-9]{12}|unrecorded))\]$/;
+const INFRA_SUFFIX = / \[i#([1-9]\d*)\]$/;
 
 function commitSha(value) {
     if (typeof value === 'string' && /^local:[a-f0-9]{64}$/.test(value)) return value;
@@ -64,7 +65,7 @@ function tabInfo(tab) {
     return tab.info || '';
 }
 
-function stampDeployment(input, commits, liveSnapshot) {
+function stampDeployment(input, commits, liveSnapshot, infraVersion) {
     flowNodes(input);
     if (!commits || !Object.keys(commits).length ||
         Object.keys(commits).some((scope) => !SCOPES.includes(scope))) {
@@ -100,7 +101,15 @@ function stampDeployment(input, commits, liveSnapshot) {
     const suffix = record.dashboard && record.dashboard === record.automations
         ? ' [' + (record.dashboard.startsWith('local:') ? short(record.dashboard) : 'git ' + short(record.dashboard)) + ']'
         : ' [UI ' + short(record.dashboard) + '; Auto ' + short(record.automations) + ']';
-    tab.label = tab.label.replace(SUFFIX, '') + suffix;
+    const label = tab.label.replace(SUFFIX, '');
+    if (infraVersion === undefined && liveSnapshot !== undefined) {
+        const prior = versionTab(flowNodes(liveSnapshot)).label.replace(SUFFIX, '').match(INFRA_SUFFIX);
+        infraVersion = prior ? Number(prior[1]) : undefined;
+    }
+    if (infraVersion !== undefined && (!Number.isSafeInteger(infraVersion) || infraVersion < 1)) {
+        throw new Error('Infrastructure version must be a positive integer.');
+    }
+    tab.label = label.replace(INFRA_SUFFIX, '') + (infraVersion ? ` [i#${infraVersion}]` : '') + suffix;
     // Remove legacy suffixes already in a selective deployment's live snapshot.
     base.site.name = base.site.name.replace(SUFFIX, '');
     for (const page of pages) page.name = page.name.replace(SUFFIX, '');

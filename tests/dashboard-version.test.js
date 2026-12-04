@@ -20,9 +20,11 @@ function badge(label) {
 
 test('badge displays the d# and the dashboard Git SHA from real deployment labels', () => {
     for (const automations of [dashboardSha, automationSha]) {
-        const stamped = stampDeployment(flows, { dashboard: dashboardSha, automations });
+        const stamped = stampDeployment(flows, { dashboard: dashboardSha, automations }, undefined, 109);
         const tab = stamped.find((node) => node.type === 'tab' && /d#\d+/.test(node.label));
-        assert.equal(badge(tab.label), tab.label.match(/d#\d+/)[0] + ' \u00b7 0123456');
+        assert.equal(badge(tab.label), tab.label.match(/d#\d+/)[0] + ' \u00b7 i#109 \u00b7 0123456');
+        const legacy = stampDeployment(flows, { dashboard: dashboardSha, automations });
+        assert.equal(badge(legacy.find(node => node.id === tab.id).label), tab.label.match(/d#\d+/)[0] + ' \u00b7 0123456');
     }
 });
 
@@ -30,6 +32,7 @@ test('badge displays only the d# when the dashboard Git SHA is not recorded', ()
     assert.equal(badge('d#187 Day / Night Grid Control'), 'd#187');
     assert.equal(badge('d#187 Day / Night Grid Control [UI unrecorded; Auto aaaaaaaaaaaa]'), 'd#187');
     assert.equal(badge('d#187 Day / Night Grid Control [local bbbbbbbbbbbb]'), 'd#187');
+    assert.equal(badge('d#187 Day / Night Grid Control [i#92] [UI unrecorded; Auto aaaaaaaaaaaa]'), 'd#187 \u00b7 i#92');
 });
 
 test('badge is empty without a flow version, even if a SHA is present', () => {
