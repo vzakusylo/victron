@@ -60,9 +60,14 @@
 // #include lib/grid/output-stage.js
 // #include lib/grid/bookkeeping-handoff.js
 // #include lib/grid/live-record.js
+// #include lib/grid/live-seconds.js
 
 const now = new Date();
 const nowTs = now.getTime();
+if (msg.topic === "grid-live-second") {
+    gridLiveSecondsTick(now, nowTs);
+    return null;
+}
 // The input stage may return early; otherwise it binds C, the stored readings, and manual-discharge state.
 // #include lib/grid/inputs.js
 
@@ -70,8 +75,12 @@ const nowTs = now.getTime();
 // #include lib/grid/decision-stage.js
 
 const legacy = gridBookkeepingSeed();
+context.set("gridLiveSetpoint", { at: nowTs, value: decision?.finalGridSetpoint ?? null });
 if (msg.topic === CADENCE_TOPIC) gridLiveTick(decision, nowTs);
 const { commands, alarm, logMessage, dashboard } = gridOutputStage(decision, hourKey, waiting, now, nowTs);
 const live = context.get("gridLiveModel");
-if (dashboard && live) dashboard.payload.gridLive = live;
+if (dashboard && live && context.get("gridLivePublished") !== live.points.at(-1)?.at) {
+    context.set("gridLivePublished", live.points.at(-1)?.at);
+    dashboard.payload.gridLive = { ...live, seconds: gridLiveHighResolution(live) };
+}
 return gridOutputMessages(commands, alarm, gridBookkeepingTick(), logMessage, dashboard);

@@ -238,6 +238,16 @@ Records are batched asynchronously every five minutes to
 unflushed batch; the dashboard restores flushed samples on its next completed
 window. No extra D-Bus polling is used; current comes from a SmartShunt subscription.
 
+An independent one-second sampler keeps up to 3,600 compact rows for the
+current hour. If grid import or AC load strictly exceeds the configured seasonal
+tier in any sample, the completed hour is written once to
+`grid-control-logs/grid-live-1s/YYYY-MM-DD-HH+offset.csv` (1 MiB cap, same local-day
+retention). Including Oslo's UTC offset distinguishes the two autumn 02:00
+hours. Otherwise the buffer is discarded. The dashboard replaces the coarse
+lines with available one-second data for breached hours and marks each
+over-tier second; hourly energy totals remain based on the 30-second series.
+No missing seconds are interpolated in storage.
+
 An ESS setpoint is a regulation target, not a hard site import cap. FORCE-CHARGE
 reduces its DVCC charge target as AC load consumes the grid budget, but a battery
 with a roughly 105 Ah deficit may have limited discharge headroom; deficit alone
