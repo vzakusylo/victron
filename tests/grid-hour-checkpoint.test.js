@@ -2,7 +2,7 @@
 process.env.TZ = 'Europe/Oslo';
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { loadNode } = require('./harness');
+const { loadNode, readSource } = require('./harness');
 
 const hour = Date.parse('2026-12-04T07:00:00+01:00');
 const turn = () => new Promise(resolve => setImmediate(resolve));
@@ -94,4 +94,24 @@ test('invalid and older-hour checkpoints cannot contaminate the current hour', a
     const output = corrupt.tick(3180);
     assert.match(output.warnings.join('\n'), /Grid hour restore failed/);
     assert.equal(corrupt.book.context.get('hourBudget').usedWh, 0);
+});
+
+test('On Start clears a stale write marker without overwriting surviving totals', async () => {
+    const disk = storage();
+    const runtime = freshRuntime(disk);
+    runtime.seed(0);
+    runtime.tick(0);
+    runtime.tick(15);
+    const budget = runtime.book.context.get('hourBudget');
+    runtime.book.context.set('gridHourCheckpoint', { writing: true });
+
+    new Function('context', readSource('63 Grid bookkeeping.init.js'))(runtime.book.context);
+    runtime.tick(15);
+    assert.deepEqual(runtime.book.context.get('hourBudget'), budget);
+    runtime.tick(45);
+    await turn();
+
+    assert.equal(disk.files.size, 1);
+    const [saved] = disk.files.values();
+    assert.equal(JSON.parse(saved).hourBudget.usedWh, 33.75);
 });
