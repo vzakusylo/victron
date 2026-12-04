@@ -1,7 +1,10 @@
 'use strict';
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const test = require('node:test');
-const { loadNode, readSource } = require('./harness');
+const vm = require('node:vm');
+const path = require('node:path');
+const { loadNode, readSource, ROOT } = require('./harness');
 
 const start = Date.parse('2026-11-16T12:59:30Z');
 
@@ -101,4 +104,90 @@ test('batch storage rotates at Oslo midnight, retains local days and caps a dail
     assert.equal(files.get('2026-11-17.jsonl'), 2 * 1024 * 1024);
     assert.deepEqual(state.pending, []);
     assert.match(batch.warnings[0], /daily size limit/);
+});
+
+test('one-second writer keeps only breached hours using the active seasonal tier', async () => {
+    const files = new Map([
+        ['2026-07-01-12+2.csv', 'outdated'], ['2026-07-03-12+2.csv', 'retained']
+    ]);
+    const name = path => path.split('/').at(-1);
+    const writes = [];
+    const gridLiveFs = { promises: {
+        mkdir: async () => {},
+        stat: async () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }); },
+        writeFile: async (path, text) => { writes.push(name(path)); files.set(name(path), text); },
+        readdir: async () => [...files.keys()],
+        unlink: async path => files.delete(name(path))
+    } };
+    const control = loadNode('01 Battery + Grid Controller.js', undefined, undefined, { gridLiveFs });
+    const summer = Date.parse('2026-07-16T10:00:00Z');
+    const send = (topic, payload, at) => control.run({ topic, payload }, { now: at });
+    const second = at => send('grid-live-second', null, at);
+    const drain = () => new Promise(resolve => setImmediate(resolve));
+    for (let i = 0; i < 3600; i++) {
+        const at = summer + i * 1000;
+        if (i % 30 === 0 || i === 31) {
+            send('grid-power', 2000, at);
+            send('ac-load-power', i === 30 ? 2001 : 2000, at);
+        }
+        assert.equal(second(at).result, null);
+    }
+    second(summer + 3599999);
+    const state = control.context.get('gridLiveSeconds');
+    assert.equal(state.current.rows.length, 3600);
+    assert.equal(state.current.rows[29][8], 0);
+    assert.equal(state.current.rows[30][8], 1);
+    assert.equal(state.current.rows[31][8], 0);
+    assert.equal(state.current.rows[30][6], 2000);
+    assert.deepEqual(writes, []);
+    second(summer + 3600000);
+    await drain();
+    assert.equal(state.previous.rows.length, 3600);
+    assert.equal(state.current.rows.length, 1);
+    assert.deepEqual(writes, ['2026-07-16-12+2.csv']);
+    assert.equal(files.get(writes[0]).trim().split('\n').length, 3601);
+    assert.equal(files.has('2026-07-01-12+2.csv'), false);
+    assert.equal(files.has('2026-07-03-12+2.csv'), true);
+
+    send('grid-power', 2000, summer + 3601000);
+    send('ac-load-power', 2000, summer + 3601000);
+    second(summer + 3601000);
+    second(summer + 7200000);
+    await drain();
+    assert.equal(state.previous, null);
+    assert.equal(writes.length, 1);
+
+    const winter = Date.parse('2026-11-16T12:00:00Z');
+    send('grid-power', 5000, winter);
+    send('ac-load-power', 5000, winter);
+    second(winter);
+    assert.equal(state.current.rows[0][6], 5000);
+    assert.equal(state.current.over, false);
+    send('grid-power', 5001, winter + 1000);
+    second(winter + 1000);
+    assert.equal(state.current.over, true);
+});
+
+test('dashboard renders detailed hours, preserves coarse spikes, and marks over-tier seconds', () => {
+    const template = fs.readFileSync(path.join(ROOT, '65 Grid control status.html'), 'utf8');
+    let update;
+    const scope = { $watch: (_, handler) => { update = handler; }, $on() {} };
+    vm.runInNewContext(template.match(/<script>([\s\S]+)<\/script>/)[1], { scope, setInterval() {} });
+    const hour = 3600000;
+    const model = {
+        start: 0, end: hour * 2, bands: [0, hour],
+        points: [{ at: 0, gridW: 3500 }, { at: hour, gridW: 4000, maxGridW: 8000 }],
+        seconds: [{ hour, rows: [
+            [0, 4000, 4500, 0, 0, 4950, 5000, 0, 0],
+            [1, 4500, 5500, 20, 1000, 4950, 5000, 1, 1]
+        ] }]
+    };
+    update(model);
+    assert.match(scope.live.lines[0].path, /^M\S+ M\S+ L\S+$/);
+    assert.match(scope.live.spikes[0].path, /h\.1$/);
+    assert.equal(scope.live.high, 8000);
+    assert.equal(scope.live.bands.split(' ').length, 2);
+    assert.match(scope.live.overTier, /^M[\d.]+,14v6$/);
+    update(undefined);
+    assert.equal(scope.liveModel, model);
 });

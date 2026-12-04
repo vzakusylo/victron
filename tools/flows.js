@@ -104,20 +104,29 @@ function sourceLibs(source, node) {
 }
 
 function gridLiveWiring(flows, check = false) {
-    const voltage = flows.find(node => node.id === '07c74490cafdc55a');
-    if (!voltage) return 0;
-    const id = 'grid-live-current-01';
-    const path = '/Dc/0/Current';
-    const { g, ...input } = voltage;
-    const wanted = { ...input, id, path, name: 'Grid live battery current', y: voltage.y + 35,
-        pathObj: { path, type: 'float', name: 'Battery current (A)' }, roundValues: '2' };
-    const index = flows.findIndex(node => node.id === id);
-    if (isDeepStrictEqual(flows[index], wanted)) return 0;
-    if (!check) {
-        if (index < 0) flows.push(wanted);
-        else flows[index] = wanted;
+    let changed = 0;
+    function reconcile(source, properties) {
+        if (!source) return;
+        const { g, ...node } = source;
+        const wanted = { ...node, ...properties };
+        const index = flows.findIndex(node => node.id === wanted.id);
+        if (isDeepStrictEqual(flows[index], wanted)) return;
+        changed++;
+        if (!check) {
+            if (index < 0) flows.push(wanted);
+            else flows[index] = wanted;
+        }
     }
-    return 1;
+    const path = '/Dc/0/Current';
+    reconcile(flows.find(node => node.id === '07c74490cafdc55a'), {
+        id: 'grid-live-current-01', path, name: 'Grid live battery current', x: 235, y: 172,
+        pathObj: { path, type: 'float', name: 'Battery current (A)' }, roundValues: '2'
+    });
+    reconcile(flows.find(node => node.id === 'grid-cadence-inject-01'), {
+        id: 'grid-live-second-01', topic: 'grid-live-second', name: 'Grid live every 1 s',
+        repeat: '1', x: 730, y: 117
+    });
+    return changed;
 }
 
 function healthWiring(flows, check = false) {

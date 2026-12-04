@@ -37,21 +37,22 @@
   </table>
   <h4>Grid live (W)</h4>
   <p>Grid (blue), load (orange), battery discharge (green), ESS target (purple), tier (gray).
-    Dots mark window maxima; green shading marks peak shaving.</p>
-  <p ng-if="!msg.payload.gridLive.points.length">Waiting for the first 30-second sample.</p>
-  <svg ng-if="msg.payload.gridLive.points.length" viewBox="0 0 600 200" style="width: 100%; height: auto"
+    Dots mark window maxima; green shading marks peak shaving. Red ticks mark seconds above the tier.</p>
+  <p ng-if="!liveModel.points.length">Waiting for the next grid sample.</p>
+  <svg ng-if="liveModel.points.length" viewBox="0 0 600 200" style="width: 100%; height: auto"
        role="img" aria-label="Grid power, last and current hour">
     <path ng-attr-d="{{live.bands}}" fill="#16a34a" opacity=".18"></path>
     <path ng-repeat="line in live.lines" ng-attr-d="{{line.path}}" ng-attr-stroke="{{line.color}}"
           fill="none" stroke-width="2"></path>
     <path ng-repeat="line in live.spikes" ng-attr-d="{{line.path}}" ng-attr-stroke="{{line.color}}"
           fill="none" stroke-width="3" stroke-linecap="round"></path>
+    <path ng-attr-d="{{live.overTier}}" stroke="#dc2626" fill="none" stroke-width="1"></path>
     <text x="5" y="13" fill="currentColor">{{live.high}} W</text>
     <text x="5" y="196" fill="currentColor">{{live.low}} W</text>
   </svg>
-  <table ng-if="msg.payload.gridLive.points.length">
+  <table ng-if="liveModel.points.length">
     <thead><tr><th>Hour</th><th>Grid import (kWh)</th><th>Peak shaved (kWh)</th></tr></thead>
-    <tbody><tr ng-repeat="hour in msg.payload.gridLive.hours">
+    <tbody><tr ng-repeat="hour in liveModel.hours">
       <th scope="row">{{hour.at | date:'shortTime'}}</th>
       <td>{{hour.samples ? (hour.gridKWh | number:3) : '—'}}</td>
       <td>{{hour.samples ? (hour.shavedKWh | number:3) : '—'}}</td>
@@ -72,28 +73,43 @@
     scope.inputAge = arrival => arrival == null ? 'Not seen' : Math.max(0, Math.floor((now - arrival) / 1000)) + ' s';
     scope.$watch('msg.payload.gridLive', model => {
         if (!model?.points.length) return;
+        scope.liveModel = model;
         const colors = ['#2563eb', '#ea580c', '#16a34a', '#9333ea', '#6b7280'];
         const keys = ['gridW', 'loadW', 'batteryW', 'setpointW', 'tierW', 'maxGridW', 'maxLoadW'];
-        const values = model.points.flatMap(row => keys.map(key => row[key])).filter(Number.isFinite);
+        const hour = at => Math.floor(at / 3600000) * 3600000;
+        const detailedHours = new Set(model.seconds.map(segment => segment.hour));
+        const coarse = model.points.filter(row => !detailedHours.has(hour(row.at)));
+        const fine = model.seconds.flatMap(segment => segment.rows.map(
+            ([second, gridW, loadW, , batteryW, setpointW, tierW, peakShaving, overTier]) =>
+                ({ at: segment.hour + second * 1000, gridW, loadW, batteryW, setpointW, tierW,
+                    step: 1000, peakShaving, overTier })));
+        const points = [...coarse, ...fine].sort((a, b) => a.at - b.at);
+        const values = [...points, ...model.points].flatMap(row => keys.map(key => row[key])).filter(Number.isFinite);
         const high = Math.ceil(Math.max(1000, ...values) / 1000) * 1000;
-        const low = Math.floor(Math.min(0, ...values) / 1000) * 1000;
+        const low = Math.floor(Math.min(0, ...points.map(row => row.gridW ?? 0)) / 1000) * 1000;
         const x = at => 60 + (at - model.start) * 532 / (model.end - model.start);
         const y = w => 191 - (w - low) * 178 / (high - low);
         const plot = (key, color, dots) => {
-            let last = -Infinity;
-            const path = model.points.map(row => {
-                if (!Number.isFinite(row[key])) return '';
+            let next = -Infinity;
+            const path = (dots ? model.points : points).map(row => {
+                if (!Number.isFinite(row[key])) {
+                    next = -Infinity;
+                    return '';
+                }
                 const watts = key === 'batteryW' ? Math.max(0, row[key]) : row[key];
-                const cmd = !dots && row.at - last === 30000 ? 'L' : 'M';
-                last = row.at;
-                return `${cmd}${x(row.at)},${y(watts)}${dots ? 'h.1' : ''}`;
+                const cmd = !dots && row.at === next ? 'L' : 'M';
+                next = row.at + (row.step || 30000);
+                return `${cmd}${x(row.at).toFixed(2)},${y(watts).toFixed(2)}${dots ? 'h.1' : ''}`;
             }).join(' ');
             return { color, path };
         };
+        const band = (at, step) => `M${x(at).toFixed(2)},13H${x(at + step).toFixed(2)}V191H${x(at).toFixed(2)}Z`;
         scope.live = {
             high, low, lines: keys.slice(0, 5).map((key, index) => plot(key, colors[index], false)),
             spikes: keys.slice(5).map((key, index) => plot(key, colors[index], true)),
-            bands: model.bands.map(at => `M${x(at)},13H${x(at + 30000)}V191H${x(at)}Z`).join(' ')
+            bands: [...model.bands.filter(at => !detailedHours.has(hour(at))).map(at => band(at, 30000)),
+                ...fine.filter(row => row.peakShaving).map(row => band(row.at, 1000))].join(' '),
+            overTier: fine.filter(row => row.overTier).map(row => `M${x(row.at).toFixed(2)},14v6`).join(' ')
         };
     });
     const timer = setInterval(() => {
