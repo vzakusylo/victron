@@ -28,17 +28,18 @@ function anenjiTopology(z) {
             x: 180, y: 4640, wires: [[model]] },
         { id: model, type: 'function', z, name: 'Anenji inverter', func: '', outputs: 2,
             x: 460, y: 4440, wires: [[page], ['anenji-output']] },
-        { id: 'anenji-output', type: 'mqtt out', z, name: 'SolarAssistant connection only',
+        { id: 'anenji-output', type: 'mqtt out', z, name: 'SolarAssistant connection and PV gate',
             topic: '', qos: '0', retain: 'false', broker, x: 730, y: 4480, wires: [] },
         { id: page, type: 'ui_template', z, name: 'Anenji inverter page', group, order: 1,
-            width: 0, height: 0, format: '', storeOutMessages: true, fwdInMessages: false,
-            resendOnRefresh: true, templateScope: 'local', x: 700, y: 4440, wires: [[]] }
+            width: 0, height: 0, format: '', storeOutMessages: false, fwdInMessages: false,
+            resendOnRefresh: true, templateScope: 'local', x: 700, y: 4440, wires: [[model]] }
     ];
 }
 
 const anenjiTopologyUpdates = {
     'anenji-broker': ['autoConnect'],
-    'anenji-model': ['outputs', 'wires']
+    'anenji-model': ['outputs', 'wires'],
+    'anenji-page': ['storeOutMessages', 'wires']
 };
 
 module.exports = { anenjiTopology, anenjiTopologyUpdates };

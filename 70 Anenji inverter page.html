@@ -20,10 +20,52 @@
             </md-card-content>
         </md-card>
     </div>
+    <md-card ng-if="msg.payload.gate">
+        <md-card-content>
+            <h3>PV charge gate</h3>
+            <p><strong>{{msg.payload.gate.mode}} · {{msg.payload.gate.state}}</strong> — {{msg.payload.gate.reason}}</p>
+            <p>10-minute PV average: {{msg.payload.gate.average == null ? '—' : msg.payload.gate.average + ' W'}}.
+                Effective SoC floor: {{msg.payload.gate.socMin == null ? '—' : msg.payload.gate.socMin + '%'}}.
+                <span ng-if="msg.payload.gate.nextAt">Next possible change: {{msg.payload.gate.nextAt | date:'mediumTime'}}.</span></p>
+            <p role="status" ng-if="msg.payload.gate.status">{{msg.payload.gate.status}}</p>
+            <p ng-if="msg.payload.gate.lastLog">{{msg.payload.gate.lastLog}}</p>
+            <p role="alert" ng-if="msg.payload.gate.error">{{msg.payload.gate.error}}</p>
+            <md-button ng-click="setGateMode('Off')" ng-disabled="msg.payload.gate.mode === 'Off'">Off</md-button>
+            <md-button ng-click="setGateMode('Test')" ng-disabled="msg.payload.gate.mode === 'Test'">Test</md-button>
+            <md-button ng-click="setGateMode('On')" ng-disabled="msg.payload.gate.mode === 'On' || !msg.payload.gate.settings.target">On</md-button>
+            <form ng-if="gateDraft" ng-submit="saveGate()" layout="column">
+                <fieldset ng-disabled="msg.payload.gate.mode === 'On'">
+                    <legend>PV gate settings</legend>
+                    <label>Start (W) <input type="number" min="1" max="20000" ng-model="gateDraft.startW" required></label>
+                    <label>Stop (W) <input type="number" min="0" max="19999" ng-model="gateDraft.stopW" required></label>
+                    <label>Hold (min) <input type="number" min="1" max="120" ng-model="gateDraft.holdMin" required></label>
+                    <label>Minimum interval (min) <input type="number" min="15" max="120" ng-model="gateDraft.minIntervalMin" required></label>
+                    <label>SoC ceiling (%) <input type="number" min="1" max="100" ng-model="gateDraft.socMax" required></label>
+                    <label>SoC floor (%; empty = inverter shutdown + 5)
+                        <input type="number" min="0" max="99" ng-model="gateDraft.socMin"></label>
+                    <label>Inverter setting
+                        <select ng-model="gateDraft.target" ng-options="target as target for (target, values) in msg.payload.gate.options">
+                            <option value="">None — simulate only</option>
+                        </select>
+                    </label>
+                    <label ng-if="gateDraft.target">Wait value
+                        <select ng-model="gateDraft.waitValue" ng-options="value for value in msg.payload.gate.options[gateDraft.target]" required></select>
+                    </label>
+                    <label ng-if="gateDraft.target">Charge value
+                        <select ng-model="gateDraft.chargeValue" ng-options="value for value in msg.payload.gate.options[gateDraft.target]" required></select>
+                    </label>
+                    <md-button type="submit">Save settings</md-button>
+                </fieldset>
+            </form>
+            <p>No target is verified to keep AC loads powered. On can interrupt AC output.
+                Verify both inverter values and load behavior before arming. Restarting Node-RED returns the gate to Test.</p>
+        </md-card-content>
+    </md-card>
 </div>
 <style>
     .anenji-page md-card { min-width: 13em; }
     .anenji-page dd { margin: 0 0 .5em; font-weight: bold; }
+    .anenji-page fieldset label { display: block; margin: .5em 0; }
 </style>
 <script>
     (function (scope) {
@@ -38,6 +80,22 @@
             for (var i = 1; i < row.length; i++) {
                 if (metrics[row[i]]) return metrics[row[i]];
             }
+        };
+        scope.$watch('msg.payload.gate.settings', function (settings) {
+            if (settings) scope.gateDraft = angular.copy(settings);
+        }, true);
+        scope.saveGate = function () {
+            var settings = angular.copy(scope.gateDraft);
+            settings.target = settings.target || '';
+            if (settings.socMin == null) settings.socMin = null;
+            scope.send({topic: 'anenji-ui', payload: {action: 'save', settings: settings}});
+        };
+        scope.setGateMode = function (mode) {
+            var cfg = scope.msg.payload.gate.settings;
+            if (mode === 'On' && !window.confirm(
+                'Arm ' + cfg.target + '? Wait sets "' + cfg.waitValue + '"; charge sets "' + cfg.chargeValue +
+                '". This may interrupt AC loads. Continue only if both values are verified safe.')) return;
+            scope.send({topic: 'anenji-ui', payload: {action: 'mode', mode: mode, confirmed: mode === 'On'}});
         };
         scope.anenjiSections = [
             section('PV', 'inverter_1', [['Power', 'pv_power'], ['Voltage', 'pv_voltage'], ['Current', 'pv_current']]),

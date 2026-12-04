@@ -10,7 +10,8 @@ const { gateTickInjects } = require('./tick-gate');
 
 const SETTINGS_FILES = [
     '/data/home/nodered/grid-control-config/heat-pump-automations.json',
-    '/data/home/nodered/grid-control-config/high-voltage-settings.json'
+    '/data/home/nodered/grid-control-config/high-voltage-settings.json',
+    '/data/home/nodered/grid-control-config/anenji-pv-gate.json'
 ];
 const TEMP_LABEL = 'Temporary Test GX scenario';
 

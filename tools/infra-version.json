@@ -1,5 +1,5 @@
 {
-  "i": 108,
+  "i": 109,
   "changes": [
     {
       "i": 1,
@@ -648,6 +648,12 @@
       "date": "2026-12-03",
       "pr": null,
       "what": "Add runtime-only Node-RED node load telemetry"
+    },
+    {
+      "i": 109,
+      "date": "2026-12-04",
+      "pr": null,
+      "what": "Add the opt-in Anenji PV charge gate and emulator feedback"
     }
   ]
 }
