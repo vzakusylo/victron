@@ -627,6 +627,7 @@ function createAdmin(baseUrl = DEFAULT_ADMIN, fetchImpl = globalThis.fetch,
             const flow = await request('POST', '/flow', { label: 'Temporary Rooms scenario action', nodes: [{
                 id, type: 'inject', name: 'Rooms action', props: [{ p: 'payload' }, { p: 'topic', vt: 'str' }],
                 payload: JSON.stringify(payload), payloadType: 'json', topic,
+                once: true, onceDelay: 0.1, repeat: '', crontab: '',
                 x: 120, y: 80, wires: [[sensor?.id || target]]
             }, ...(sensor ? [sensor] : [])] });
             if (!flow || typeof flow.id !== 'string') throw new Error('Node-RED did not return the temporary room action flow id');
@@ -634,12 +635,8 @@ function createAdmin(baseUrl = DEFAULT_ADMIN, fetchImpl = globalThis.fetch,
                 const deployed = await request('GET', `/flow/${flow.id}`);
                 const inject = deployed.nodes?.find(node => node.name === 'Rooms action' && node.type === 'inject');
                 if (!inject) throw new Error('Node-RED did not deploy the room action inject node');
-                await request('POST', `/inject/${inject.id}`, {
-                    __user_inject_props__: [
-                        { p: 'payload', v: JSON.stringify(payload), vt: 'json' },
-                        { p: 'topic', v: topic, vt: 'str' }
-                    ]
-                });
+                // Let the deploy-time inject fire without relying on the editor's /inject route.
+                await wait(1000);
             } finally {
                 await request('DELETE', `/flow/${flow.id}`);
             }
