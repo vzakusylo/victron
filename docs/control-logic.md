@@ -164,6 +164,13 @@ Meaning:
 
 If tracking started exactly at the top of the hour, the status also shows the remaining average watts left in the hour. This is informational only and does not change any outputs.
 
+The grid, AC load, solar and peak counters are checkpointed atomically every
+30 seconds. A restart in the same clock hour restores that snapshot and resumes
+without extrapolating across the gap. The logged `min` column excludes the
+unmeasured gap. An older-hour checkpoint is not replayed over completed history.
+An interrupted or uncheckpointed interval cannot be reconstructed without a
+meter counter, and this does not retroactively restore the missing 07:00 data.
+
 ### Energy history files
 
 Every closed hour is appended to one CSV per month, `/data/home/nodered/grid-control-logs/energy-YYYY-MM.csv`:
@@ -251,10 +258,13 @@ No missing seconds are interpolated in storage.
 An ESS setpoint is a regulation target, not a hard site import cap. The controller
 uses the GX system's `/Ac/Grid/L1/Power` (the configured grid CT) and
 `/Ac/Consumption/L1/Power` (system AC consumption, not an AC-out-only measurement).
-The utility meter can include loads the GX misses if the CT is not at the main
-feed. Neither the controller log nor those aggregate paths establish where the
-18:57 load was connected. The preceding setpoint moves explain a changing
-target, not the physical cause of the later ~6.7 kW spike.
+The owner's Dec 4 comparison from 00:00 to 17:00 Oslo shows GX readings about
+3% above the utility in the 17 intact hours, strong evidence that the GX meter
+covers the whole house. The exception (07:00: 0.09 vs 2.49 kWh) coincides with
+the 07:53 Node-RED restart. Hourly agreement does not independently verify the
+GX's instantaneous 18:57 reading or locate the load relative to the MultiPlus.
+The preceding setpoint moves explain a changing target, not the physical cause
+of the later ~6.7 kW spike.
 
 Previously FORCE-CHARGE reduced DVCC from reported AC load alone. A CT-only
 overrun could leave charging enabled; when AC load did cut the target to zero,
@@ -262,8 +272,9 @@ the write could still wait for the roughly 10-second rate gate or pending
 verification. Now a fresh CT or AC-load sample above the configured tier holds
 FORCE-CHARGE at zero DVCC and caps the ESS target at the lower of its existing
 target and the day tier target. Actual reductions bypass both write gates once;
-normal pacing and read-back remain in place. Charging resumes only after fresh
-CT and load stay at least 300 W below the tier for 10 seconds. Manual discharge
+normal pacing and read-back remain in place. Charging resumes only after the
+higher of fresh CT import and AC load, plus the requested charge power, stays
+at least 300 W below the tier for 10 seconds. Manual discharge
 and export protection retain priority.
 
 Zero DVCC limits charging, not discharging. The force-charge voltage limiter
