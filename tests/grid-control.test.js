@@ -65,7 +65,8 @@ test('control still emits all actuator messages without running Grid bookkeeping
     assert.deepEqual(result.slice(0, 3).map(m => m.topic), ['charge-current-limit', 'grid-setpoint', 'ac-input-current-limit']);
     assert.deepEqual(result.slice(3, 7), [null, null, null, null]);
     assert.ok(result[7].tick.decision);
-    assert.equal(result.length, 10);
+    assert.equal(result.length, 12);
+    assert.deepEqual(result.slice(10), [null, null]);
     assert.equal(result[8], null);
     assert.match(control.run(cadence, { now }).status.text,
         /NIGHT 6440 W .*25 A DVCC .*31 A AC/);
@@ -225,6 +226,7 @@ test('the split is an additive deployment, preserving old wires and consumer des
     const current = flows.find(n => n.name === 'Battery + Grid Controller');
     assert.deepEqual(current.wires[3], ['233d4e08d8a8fe38', '58e14304c415b27e']);
     assert.deepEqual(current.wires[8], ['hpa-logfile-01', 'hpl-fn-01', 'hpal-fn-01']);
+    assert.deepEqual(current.wires.slice(10), [['902ee92400d4d4af'], ['b85e512d33d6a7cc']]);
     // Reconstruct the historical G1 split before the G3 alarm and G4 history rewiring.
     const source = { ...current, outputs: 8, wires: current.wires.slice(0, 8).map((w, i) => i === 3 ? w.slice(0, 1) : w) };
     const group = flows.find(n => n.id === source.g);

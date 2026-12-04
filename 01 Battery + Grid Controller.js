@@ -7,7 +7,7 @@
 //
 // Outputs 1-3: DVCC, ESS and VE.Bus (existing Victron writers and rate gates).
 // Output 4: GX alarm; 5-7: legacy, silent; 8: bookkeeping; 9: Automation log and alert digest.
-// Output 10: read-only dashboard status.
+// Output 10: read-only dashboard status; 11-12: urgent DVCC/ESS reductions.
 //
 // Inputs (msg.topic):
 //   battery-voltage, battery-consumed-ah, grid-power (signed, negative = export), ac-load-power,
@@ -77,10 +77,10 @@ if (msg.topic === "grid-live-second") {
 const legacy = gridBookkeepingSeed();
 context.set("gridLiveSetpoint", { at: nowTs, value: decision?.finalGridSetpoint ?? null });
 if (msg.topic === CADENCE_TOPIC) gridLiveTick(decision, nowTs);
-const { commands, alarm, logMessage, dashboard } = gridOutputStage(decision, hourKey, waiting, now, nowTs);
+const { commands, urgentCommands, alarm, logMessage, dashboard } = gridOutputStage(decision, hourKey, waiting, now, nowTs);
 const live = context.get("gridLiveModel");
 if (dashboard && live && context.get("gridLivePublished") !== live.points.at(-1)?.at) {
     context.set("gridLivePublished", live.points.at(-1)?.at);
     dashboard.payload.gridLive = { ...live, seconds: gridLiveHighResolution(live) };
 }
-return gridOutputMessages(commands, alarm, gridBookkeepingTick(), logMessage, dashboard);
+return gridOutputMessages(commands, alarm, gridBookkeepingTick(), logMessage, dashboard, urgentCommands);
