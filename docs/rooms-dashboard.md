@@ -51,7 +51,9 @@ restarts requires a persistent context store. Automation switches on strictly
 below target minus 0.5 °C and off strictly above target plus 0.5 °C. Both
 manual and automatic switching wait at least ten minutes after the last
 observed change or initial connection. Missing, stale, or ambiguous
-temperatures and an offline or unknown socket block automation.
+temperatures and an offline or unknown socket block automation. A stale
+reading holds the last relay state, even if it is on; it does not force the
+heat pump off. Check the socket manually if the sensor stops reporting.
 
 An accepted manual command holds the chosen state until a fresh reading
 enters a threshold zone again (returning from the deadband or crossing
