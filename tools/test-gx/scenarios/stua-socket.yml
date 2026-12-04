@@ -1,0 +1,25 @@
+name: Stua temperature crossings switch the fake heat-pump socket
+faketime: '@2026-12-03 12:01:00 x10'
+steps:
+  - when: 1m
+    stua: enable
+    expect:
+      writes: []
+  - when: 13m
+    stua: 20
+    expect:
+      writes:
+        - device: stua
+          operation: SET
+          dps: '1'
+          value: true
+          applied: true
+  - when: 25m
+    stua: 22
+    expect:
+      writes:
+        - device: stua
+          operation: SET
+          dps: '1'
+          value: false
+          applied: true

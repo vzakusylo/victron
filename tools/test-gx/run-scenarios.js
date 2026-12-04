@@ -317,6 +317,9 @@ function validateScenario(scenario, source = 'scenario') {
         if (step.rooms !== undefined && (!step.rooms || !Number.isInteger(step.rooms.switch) ||
             step.rooms.switch < 1 || step.rooms.switch > 4 || typeof step.rooms.on !== 'boolean' ||
             Object.keys(step.rooms).length !== 2)) throw new Error(`${source} step ${index + 1}: invalid Rooms action`);
+        if (step.stua !== undefined && step.stua !== 'enable' && !Number.isFinite(step.stua)) {
+            throw new Error(`${source} step ${index + 1}: invalid Stua action or temperature`);
+        }
         for (const key of ['view', 'bms', 'grid', 'anenji', 'rooms']) if (step.expect[key] !== undefined && (!Array.isArray(step.expect[key]) ||
             step.expect[key].some(item => !item || typeof item !== 'object' || Array.isArray(item) ||
                 Object.keys(item).some(field => !['path', 'equals', 'contains'].includes(field) &&
@@ -614,13 +617,18 @@ function createAdmin(baseUrl = DEFAULT_ADMIN, fetchImpl = globalThis.fetch,
         },
         preserveSettings: () => preserveSettings(request, wait),
         preserveController: scenario => preserveController(request, wait, scenario),
-        async injectRooms(payload) {
+        async injectRoomAction(topic, payload, target) {
             const id = randomBytes(8).toString('hex');
+            const sensor = topic === 'model' ? {
+                id: randomBytes(8).toString('hex'), type: 'function', name: 'Synthetic Stue sensor',
+                func: "msg.payload = {temperatureSensors:[{key:'test-only-stue:Temperature',name:'stue / Temperature',value:msg.payload,t:Date.now(),online:true}]}; return msg;",
+                outputs: 1, x: 340, y: 80, wires: [[target]]
+            } : null;
             const flow = await request('POST', '/flow', { label: 'Temporary Rooms scenario action', nodes: [{
                 id, type: 'inject', name: 'Rooms action', props: [{ p: 'payload' }, { p: 'topic', vt: 'str' }],
-                payload: JSON.stringify(payload), payloadType: 'json', topic: 'rooms-set',
-                x: 120, y: 80, wires: [['rooms-ui-input']]
-            }] });
+                payload: JSON.stringify(payload), payloadType: 'json', topic,
+                x: 120, y: 80, wires: [[sensor?.id || target]]
+            }, ...(sensor ? [sensor] : [])] });
             try {
                 await request('POST', `/inject/${id}`, {});
             } finally {
@@ -829,7 +837,9 @@ async function runScenario(scenario, options = {}) {
             if (step.anenjiUi) await admin.anenjiUi(step.anenjiUi);
             if (step.controller) await controller.apply(step.controller);
             if (step.heating) await heating.apply(step.heating);
-            if (step.rooms) await admin.injectRooms(step.rooms);
+            if (step.rooms) await admin.injectRoomAction('rooms-set', step.rooms, 'rooms-ui-input');
+            if (step.stua === 'enable') await admin.injectRoomAction('stua-action', 'enable', 'stua-ui');
+            else if (step.stua !== undefined) await admin.injectRoomAction('model', step.stua, 'stua-model');
             const settle = parseDuration(step.settle === undefined ? '12s' : step.settle, 'settle');
             if (settle) await wait(settle / rate);
             if (scenario.controller && options.waitReady !== false) await admin.verifyControllerInputs(inputs);
