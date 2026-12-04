@@ -39,13 +39,15 @@ const timestamp = (t) => Number.isFinite(t) && t > 0 && t <= 8640000000000000;
 // The Devices model calls this same predicate when building the temperature catalog.
 const NON_ROOM_IDS = ['hp', 'acc', 'plate'];
 const isRoomSensorKey = (key) => typeof key === 'string' && !NON_ROOM_IDS.includes(key.split(':')[0]);
+const isChartSensor = (s) => isRoomSensorKey(s.key) && !/^temp hp(?:\s*\/|$)/i.test(s.name || '');
 const colors = ['#1f77b4', '#d62728', '#2ca02c', '#ff7f0e', '#9467bd', '#17becf', '#e377c2', '#8c564b', '#bcbd22'];
 function build(day, catalog, samples, reports, available, days, invalidRows = 0) {
     validateDay(day);
     const buckets = new Map(), seen = new Set();
+    const excluded = new Set((catalog.sensors || []).filter(s => !isChartSensor(s)).map(s => s.key));
     const sensors = new Map((catalog.sensors || []).filter((s) => isRoomSensorKey(s.key)).map((s) => [s.key, { ...s, samples: 0 }]));
     for (const s of samples) {
-        if (s && typeof s.key === 'string' && !isRoomSensorKey(s.key)) continue;
+        if (s && typeof s.key === 'string' && (excluded.has(s.key) || !isChartSensor(s))) continue;
         if (!s || typeof s.key !== 'string' || !s.key || !Number.isFinite(s.value) ||
             (s.sec === undefined ? !timestamp(s.t) : !Number.isFinite(s.sec) || s.sec < 0 || s.sec >= 86400)) {
             invalidRows++;
@@ -73,12 +75,12 @@ function build(day, catalog, samples, reports, available, days, invalidRows = 0)
     const y = (v) => +(235 - (v - lo) / (hi - lo) * 225).toFixed(2);
     const series = [...buckets].map(([key, list], index) => {
         const points = [...list].sort((a, b) => a[0] - b[0]).map(([i, b]) => ({
-            x: x(i * 120 + 60), y: y(b.sum / b.n), value: +(b.sum / b.n).toFixed(2),
+            bucket: i, x: x(i * 120 + 60), y: y(b.sum / b.n), value: +(b.sum / b.n).toFixed(2),
             time: String(Math.floor(i / 30)).padStart(2, '0') + ':' + String(i % 30 * 2).padStart(2, '0')
         }));
         const lines = []; let line = [];
         for (const p of points) {
-            if (line.length && p.x - line.at(-1).x > 708 * 300 / 86400) { if (line.length > 1) lines.push(line.map((v) => v.x + ',' + v.y).join(' ')); line = []; }
+            if (line.length && (p.bucket - line.at(-1).bucket) * 120 > 1800) { if (line.length > 1) lines.push(line.map((v) => v.x + ',' + v.y).join(' ')); line = []; }
             line.push(p);
         }
         if (line.length > 1) lines.push(line.map((v) => v.x + ',' + v.y).join(' '));

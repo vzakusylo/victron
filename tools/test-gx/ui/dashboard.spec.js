@@ -62,6 +62,32 @@ test('runtime menu matches the page inventory', async ({ page }) => {
     }
 });
 
+test('Rooms shows sensor and heater feedback at phone width', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const errors = [];
+    const timing = { clicked: false, opening: true };
+    try {
+        const rooms = visible.find(entry => entry.id === 'rooms-tab');
+        const items = await openDashboard(page, errors, timing);
+        await items.nth(rooms.menuIndex).click();
+        const sensor = page.locator('.rooms-card').filter({ has: page.getByRole('heading', { name: 'Test Bedroom' }) });
+        await expect(sensor).toContainText('21.4 °C');
+        await expect(sensor).toContainText('Humidity: 53 %');
+        const heater = page.locator('.rooms-card').filter({ has: page.getByRole('heading', { name: 'Voksen sover heater' }) });
+        await expect(heater).toContainText('Connection: CONNECTED');
+        const on = heater.getByRole('button', { name: 'Turn switch 4 on' });
+        const off = heater.getByRole('button', { name: 'Turn switch 4 off' });
+        if (await off.isEnabled()) await off.click();
+        await on.click();
+        await expect(heater.getByRole('status')).toHaveText('Switch 4 on confirmed.');
+        await off.click();
+        await expect(heater.getByRole('status')).toHaveText('Switch 4 off confirmed.');
+        expect(await page.locator('.rooms-grid').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    } finally {
+        assertErrors(errors, [], timing);
+    }
+});
+
 test('Backup mail button returns an archive result on Test GX', async ({ page }) => {
     const backup = visible.find(entry => entry.id === 'ui-tab-backup-01');
     const items = await openDashboard(page, [], { clicked: false, opening: true });

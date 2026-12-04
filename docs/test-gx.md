@@ -71,7 +71,7 @@ synthetic-fixture comparator.
 | SSH as `root`, admin API | sshd in the same container | Yes, `tools/gx/*` and `scripts/gx-*.ps1` run unchanged |
 | Victron D-Bus services | [`victronenergy/venus-docker`](https://github.com/victronenergy/venus-docker), simulation `e` (MultiPlus + BMV) | Partly: demo values, other device instances |
 | Qingping MQTT | Internal Mosquitto + emulator `/mqtt` publications | Real MQTT and flow parsing; synthetic readings |
-| Four native Tuya devices | Same-ID MQTT proxies + four emulator models | Automation contracts only; native palette/protocol not tested |
+| Five native Tuya devices | Same-ID MQTT proxies + five emulator models | Flow contracts only; native palette/protocol not tested |
 | DHW boiler tank | Heat-pump pump DPS 108 | Tank-temperature and automation path emulated |
 | Boiler Tuya valve | `valve` model, DPS 1 | Routing and automation path emulated |
 | Exec-based local Tuya poll | Omitted; coverage remains planned | Local sensor protocol and file contract not tested |

@@ -1,0 +1,41 @@
+<style>
+    .rooms-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 12px; }
+    .rooms-card { padding: 14px; border: 1px solid currentColor; border-radius: 8px; overflow-wrap: anywhere; }
+    .rooms-stale { opacity: .6; }
+    .rooms-switch { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px; }
+    .rooms-switch .md-button { min-width: 44px; margin: 4px; }
+</style>
+<div ng-init="send({topic:'rooms-refresh'})">
+    <h2>Rooms</h2>
+    <p ng-if="!msg.payload.rooms.length">Waiting for room sensors.</p>
+    <div class="rooms-grid">
+        <section class="rooms-card" ng-repeat="room in msg.payload.rooms track by room.key"
+                 ng-class="{'rooms-stale': room.stale}">
+            <h3 title="{{room.label}}">{{room.name}}</h3>
+            <p>
+                <strong>{{room.value == null ? 'Unknown' : (room.value | number:1) + ' °C'}}</strong>
+                <span ng-if="room.trend !== null" title="Trend over the last 30 minutes">
+                    {{room.trend > 0 ? '↑' : room.trend < 0 ? '↓' : '→'}}
+                </span>
+            </p>
+            <p ng-if="room.humidity">Humidity: {{room.humidity}}</p>
+            <p>{{room.age === null ? 'No reading' : (room.age / 60000 | number:0) + ' min ago'}}{{room.stale ? ' · stale' : ''}}</p>
+        </section>
+    </div>
+    <section class="rooms-card" style="margin-top: 12px">
+        <h3>Voksen sover heater</h3>
+        <p>Connection: {{msg.payload.heater.connection || 'UNKNOWN'}}</p>
+        <div class="rooms-switch" ng-repeat="state in msg.payload.heater.states track by $index">
+            <span>Switch {{$index + 1}}: {{state === null ? 'Unknown' : state ? 'On' : 'Off'}}</span>
+            <span>
+                <md-button class="md-raised" aria-label="Turn switch {{$index + 1}} on"
+                           ng-disabled="msg.payload.heater.busy || state !== false"
+                           ng-click="send({topic:'rooms-set', payload:{switch:$index + 1, on:true}})">On</md-button>
+                <md-button class="md-raised" aria-label="Turn switch {{$index + 1}} off"
+                           ng-disabled="msg.payload.heater.busy || state !== true"
+                           ng-click="send({topic:'rooms-set', payload:{switch:$index + 1, on:false}})">Off</md-button>
+            </span>
+        </div>
+        <p role="status">{{msg.payload.heater.result || 'No command sent.'}}</p>
+    </section>
+</div>
