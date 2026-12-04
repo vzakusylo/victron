@@ -1,5 +1,5 @@
 {
-  "i": 109,
+  "i": 110,
   "changes": [
     {
       "i": 1,
@@ -654,6 +654,12 @@
       "date": "2026-12-04",
       "pr": null,
       "what": "Add the opt-in Anenji PV charge gate and emulator feedback"
+    },
+    {
+      "i": 110,
+      "date": "2026-12-04",
+      "pr": null,
+      "what": "Rooms, temperature chart, Stua socket and infrastructure badge"
     }
   ]
 }
