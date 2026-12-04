@@ -13,7 +13,7 @@
   <span ng-if="busy">Loading...</span>
   <p class="error" ng-if="s.error">{{s.error}}</p>
   <p class="error" ng-if="s.invalidRows">{{s.invalidRows}} invalid archive rows were skipped; displayed history is incomplete.</p>
-  <p class="note">Local Oslo time. Dots are two-minute averages; gaps are not interpolated. On the autumn clock change repeated hours overlap on this clock axis. Exact timestamps remain in recorded data.</p>
+  <p class="note">Local Oslo time. Lines connect two-minute averages; gaps over 30 minutes break the line. On the autumn clock change repeated hours overlap on this clock axis.</p>
   <div>
     <span ng-repeat="r in s.series" class="key" ng-class="{off:hidden[r.key]}" ng-click="hidden[r.key]=!hidden[r.key]" ng-style="{color:r.color}">{{r.name}}</span>
   </div>
@@ -25,9 +25,19 @@
     <g ng-repeat="t in s.hours"><line ng-attr-x1="{{t.x}}" ng-attr-x2="{{t.x}}" y1="10" y2="235" stroke="#8883"></line><text ng-attr-x="{{t.x}}" y="255" text-anchor="middle">{{t.label}}</text></g>
     <g ng-repeat="r in s.series" ng-if="!hidden[r.key]">
       <polyline ng-repeat="line in r.lines track by $index" ng-attr-points="{{line}}" fill="none" ng-attr-stroke="{{r.color}}" stroke-width="1.5"></polyline>
-      <circle ng-repeat="p in r.points track by $index" ng-attr-cx="{{p.x}}" ng-attr-cy="{{p.y}}" r="2" ng-attr-fill="{{r.color}}"><title>{{r.name}}: {{p.value}} °C at {{p.time}}</title></circle>
     </g>
   </svg>
+  <section ng-if="socket">
+    <h4>Stua hun heat-pump socket</h4>
+    <p>{{socket.connection}} · {{socket.on === null ? 'Unknown' : (socket.on ? 'On' : 'Off')}}</p>
+    <button ng-click="stua('on')" ng-disabled="!socket.canSwitch">On</button>
+    <button ng-click="stua('off')" ng-disabled="!socket.canSwitch">Off</button>
+    <label><input type="checkbox" ng-checked="socket.enabled" ng-click="stua(socket.enabled ? 'disable' : 'enable')"> Automatic control</label>
+    <button ng-click="stua('down')" aria-label="Lower Stua target">−</button>
+    <span>{{socket.target}} °C</span>
+    <button ng-click="stua('up')" aria-label="Raise Stua target">+</button>
+    <p>{{socket.reason}} {{socket.result}}</p>
+  </section>
   <h4>Motion in front of the toilet</h4>
   <p class="note" ng-if="s.day && !s.motion.available">No sensor event archive for this day.</p>
   <p class="note" ng-if="s.day && s.motion.available && !s.motion.targetKnown">Waiting for the local toilet sensor to identify itself.</p>
@@ -46,6 +56,7 @@
 (function(scope) {
     scope.s = {days:[], series:[], sensors:[], motion:{events:[]}};
     scope.hidden = {};
+    scope.stua = function(action) { scope.send({topic:'stua-action',payload:action}); };
     var requestedDay = null;
     scope.loadTemp = function(day) {
         if (scope.busy || (day !== undefined && !day)) return;
@@ -54,6 +65,7 @@
         scope.send({topic:'ui',payload:day ? {day:day} : {}});
     };
     scope.$watch('msg',function(m) {
+        if (m && m.topic === 'stua-view') { scope.socket = m.payload; return; }
         if (!m || m.topic !== 'sensorHistory') return;
         if (m.payload.day && requestedDay && m.payload.day !== requestedDay) return;
         if (m.payload.error) {

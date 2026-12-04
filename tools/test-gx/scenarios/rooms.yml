@@ -1,0 +1,28 @@
+name: Rooms shows a room sensor and controls the fake bedroom heater
+faketime: '@2026-12-03 12:01:00'
+steps:
+  - when: 35s
+    settle: 1s
+    expect:
+      rooms:
+        - path: rooms.1.name
+          equals: Test Bedroom
+        - path: rooms.1.value
+          equals: 21.4
+        - path: heater.states.2
+          equals: false
+  - when: 38s
+    rooms: {"switch": 3, "on": true}
+    settle: 3s
+    expect:
+      writes:
+        - device: voksen
+          operation: SET
+          dps: '3'
+          value: true
+          applied: true
+      rooms:
+        - path: heater.states.2
+          equals: true
+        - path: heater.result
+          equals: Switch 3 on confirmed.

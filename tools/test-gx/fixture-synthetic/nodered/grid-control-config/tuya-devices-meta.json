@@ -1,1 +1,16 @@
-{}
+{
+  "test-only-bedroom": {
+    "name": "Test Bedroom",
+    "battery": true,
+    "cloudOnline": true,
+    "dps": {
+      "1": {
+        "code": "temp_current",
+        "scale": 1
+      },
+      "2": {
+        "code": "humidity_value"
+      }
+    }
+  }
+}

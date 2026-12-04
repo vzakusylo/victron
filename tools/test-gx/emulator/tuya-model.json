@@ -55,6 +55,15 @@
     "19":{"code":"cur_power","default":0,"min":0,"max":36800},
     "20":{"code":"cur_voltage","default":2300,"min":0,"max":3000}
   },
+  "stua": {
+    "1":{"code":"switch_1","default":false,"type":"boolean","write":true}
+  },
+  "voksen": {
+    "1":{"code":"switch_1","default":false,"type":"boolean","write":true},
+    "2":{"code":"switch_2","default":false,"type":"boolean","write":true},
+    "3":{"code":"switch_3","default":false,"type":"boolean","write":true},
+    "4":{"code":"switch_4","default":false,"type":"boolean","write":true}
+  },
   "meter": {
     "1":{"code":"forward_energy_total","default":176615,"min":0,"max":100000000},
     "6":{"code":"phase_a","default":"CO4AAjMAAHs=","type":"base64"},

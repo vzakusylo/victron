@@ -64,7 +64,8 @@ test('the repository flows.json and tools/ pass the leftover scan (LAN broker ad
   for (const f of execFileSync('git', ['ls-files', 'tools'], { cwd: REPO, encoding: 'utf8' }).split(/\r?\n/).filter(Boolean)) {
     if (/\.(js|ps1|sh|py|json|md|yml)$/.test(f)) tools[f] = fs.readFileSync(path.join(REPO, f), 'utf8');
   }
-  const registry = Object.fromEntries(['pump', 'valve', 'bypass', 'meter'].map(role => ['hp-tuya-' + role + '-01', { deviceId: 'fake-' + role }]));
+  const { DEVICES } = require('../tools/test-gx/transform-tuya.js');
+  const registry = Object.fromEntries(Object.entries(DEVICES).map(([id, role]) => [id, { deviceId: 'fake-' + role }]));
   const tar = makeBackup('repo-flow', { ...tools, '.node-red/flows.json': fs.readFileSync(path.join(REPO, 'flows.json'), 'utf8'),
     'grid-control-config/tuya-nodes.json': JSON.stringify(registry) });
   const r = run(tar, path.join(tmp, 'repo-flow-out'));

@@ -38,7 +38,7 @@ Object.assign(COVERAGE, {
 
 // Types that are pure logic, UI or configuration: no external input/output. Any other type must have a COVERAGE entry.
 const INTERNAL = new Set(['tab', 'group', 'subflow', 'victron-client', 'ui_base', 'function', 'json', 'link out', 'link in', 'delay',
-  'change', 'debug', 'catch', 'status', 'comment', 'http response', 'mqtt-broker']);
+  'change', 'switch', 'debug', 'catch', 'status', 'comment', 'http response', 'mqtt-broker']);
 const isInternal = (t) => INTERNAL.has(t) || /^ui_/.test(t) || /^subflow:/.test(t);
 
 // D-Bus pairs that exec scripts need and the emulator does not provide yet. Each entry must stay explicit; delete it when emulated.

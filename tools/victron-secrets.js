@@ -5,6 +5,7 @@ const path = require('path');
 
 const CONFIG_DIR = '/data/home/nodered/grid-control-config';
 const FIELDS = ['deviceId', 'deviceKey', 'deviceIp', 'tuyaVersion'];
+const SOCKET_PROTOCOLS = { 'rooms-tuya-01': '3.5', 'stua-tuya-01': '3.3' };
 // Verified Smart Life names differ from the dashboard labels for these nodes.
 const DEVICE_NAMES = {
     'hp-tuya-valve-01': 'Boiler',
@@ -28,7 +29,7 @@ function prepareFlows(flows) {
             variables.add(name);
             // Node-RED leaves an empty environment reference unresolved. An
             // unconfigured IP must remain empty so TuyAPI uses discovery.
-            node[field] = field === 'deviceIp' && !node.deviceIp ? '' : '${' + name + '}';
+            node[field] = field === 'deviceIp' && !node.deviceIp && !SOCKET_PROTOCOLS[node.id] ? '' : '${' + name + '}';
         }
         node.storeAsCreds = false;
         delete node.credentials;
@@ -50,7 +51,8 @@ function prepareNodeSettings(flows, devices) {
             matches = Object.entries(devices).filter(([, device]) => device.name === DEVICE_NAMES[node.id]);
         }
         if (matches.length !== 1) throw new Error('Unique private device-name mapping required for node ' + node.id + '.');
-        settings[node.id] = { deviceId: matches[0][0], deviceIp: node.deviceIp || '',
+        settings[node.id] = { deviceId: matches[0][0],
+            deviceIp: node.deviceIp || (SOCKET_PROTOCOLS[node.id] ? matches[0][1].ip || '' : ''),
             tuyaVersion: node.tuyaVersion };
     }
     if (!Object.keys(settings).length) throw new Error('No Tuya nodes found.');
@@ -61,7 +63,7 @@ function prepareNodeSettings(flows, devices) {
 // Only enabled with an explicitly prepared flow file; existing credential-based
 // flows are left unchanged.
 function loadEnvironment(options = {}) {
-    const flows = readJson(options.flowsFile || '/data/home/nodered/.node-red/flows.json', 'flows');
+    const flows = options.flows || readJson(options.flowsFile || '/data/home/nodered/.node-red/flows.json', 'flows');
     const nodes = flows.filter((n) => n.type === 'tuya-smart-device' &&
         n.deviceKey === '${' + variable(n.id, 'deviceKey') + '}');
     if (!nodes.length) return false;
@@ -87,6 +89,10 @@ function loadEnvironment(options = {}) {
             (setting.deviceIp && setting.deviceIp.split('.').some((part) => Number(part) > 255)) ||
             !['3.3', '3.4', '3.5'].includes(setting.tuyaVersion)) {
             throw new Error('Invalid private Tuya connection settings for node ' + node.id + '.');
+        }
+        const protocol = SOCKET_PROTOCOLS[node.id];
+        if (protocol && (!setting.deviceIp || setting.tuyaVersion !== protocol || device.node !== true)) {
+            throw new Error(`Provision the private ${node.id === 'rooms-tuya-01' ? 'Rooms heater' : 'Stua socket'} IP, protocol ${protocol} and node flag before deployment.`);
         }
         const config = { deviceId: setting.deviceId, deviceKey: device.key,
             deviceIp: setting.deviceIp, tuyaVersion: setting.tuyaVersion };

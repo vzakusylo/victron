@@ -274,7 +274,7 @@ function validateScenario(scenario, source = 'scenario') {
         parseDuration(step.settle === undefined ? '12s' : step.settle, `${source} step ${index + 1} settle`);
         if (!step.expect || typeof step.expect !== 'object' || Array.isArray(step.expect) ||
             (step.expect.writes === undefined ? !step.expect.outputs?.length && !step.expect.grid?.length &&
-                !step.expect.anenji?.length : !Array.isArray(step.expect.writes))) {
+                !step.expect.anenji?.length && !step.expect.rooms?.length : !Array.isArray(step.expect.writes))) {
             throw new Error(`${source} step ${index + 1} requires an expect.writes sequence or nonempty expect.outputs or expect.grid`);
         }
         if (step.expect.outputs !== undefined && (!Array.isArray(step.expect.outputs) ||
@@ -314,7 +314,13 @@ function validateScenario(scenario, source = 'scenario') {
                 typeof write.value !== 'string' || write.retain !== false))) {
             throw new Error(`${source} step ${index + 1}: invalid expected Anenji write`);
         }
-        for (const key of ['view', 'bms', 'grid', 'anenji']) if (step.expect[key] !== undefined && (!Array.isArray(step.expect[key]) ||
+        if (step.rooms !== undefined && (!step.rooms || !Number.isInteger(step.rooms.switch) ||
+            step.rooms.switch < 1 || step.rooms.switch > 4 || typeof step.rooms.on !== 'boolean' ||
+            Object.keys(step.rooms).length !== 2)) throw new Error(`${source} step ${index + 1}: invalid Rooms action`);
+        if (step.stua !== undefined && step.stua !== 'enable' && !Number.isFinite(step.stua)) {
+            throw new Error(`${source} step ${index + 1}: invalid Stua action or temperature`);
+        }
+        for (const key of ['view', 'bms', 'grid', 'anenji', 'rooms']) if (step.expect[key] !== undefined && (!Array.isArray(step.expect[key]) ||
             step.expect[key].some(item => !item || typeof item !== 'object' || Array.isArray(item) ||
                 Object.keys(item).some(field => !['path', 'equals', 'contains'].includes(field) &&
                     !(key === 'grid' && ['lessThan', 'greaterThan'].includes(field))) ||
@@ -611,6 +617,30 @@ function createAdmin(baseUrl = DEFAULT_ADMIN, fetchImpl = globalThis.fetch,
         },
         preserveSettings: () => preserveSettings(request, wait),
         preserveController: scenario => preserveController(request, wait, scenario),
+        async injectRoomAction(topic, payload, target) {
+            const id = randomBytes(8).toString('hex');
+            const sensor = topic === 'model' ? {
+                id: randomBytes(8).toString('hex'), type: 'function', name: 'Synthetic Stue sensor',
+                func: "msg.payload = {temperatureSensors:[{key:'test-only-stue:Temperature',name:'stue / Temperature',value:msg.payload,t:Date.now(),online:true}]}; return msg;",
+                outputs: 1, x: 340, y: 80, wires: [[target]]
+            } : null;
+            const flow = await request('POST', '/flow', { label: 'Temporary Rooms scenario action', nodes: [{
+                id, type: 'inject', name: 'Rooms action', props: [{ p: 'payload' }, { p: 'topic', vt: 'str' }],
+                payload: JSON.stringify(payload), payloadType: 'json', topic,
+                once: true, onceDelay: 0.1, repeat: '', crontab: '',
+                x: 120, y: 80, wires: [[sensor?.id || target]]
+            }, ...(sensor ? [sensor] : [])] });
+            if (!flow || typeof flow.id !== 'string') throw new Error('Node-RED did not return the temporary room action flow id');
+            try {
+                const deployed = await request('GET', `/flow/${flow.id}`);
+                const inject = deployed.nodes?.find(node => node.name === 'Rooms action' && node.type === 'inject');
+                if (!inject) throw new Error('Node-RED did not deploy the room action inject node');
+                // Let the deploy-time inject fire without relying on the editor's /inject route.
+                await wait(1000);
+            } finally {
+                await request('DELETE', `/flow/${flow.id}`);
+            }
+        },
         async loadSettings(settings, keepInject = false) {
             const inject = randomBytes(8).toString('hex');
             const flow = {
@@ -813,6 +843,9 @@ async function runScenario(scenario, options = {}) {
             if (step.anenjiUi) await admin.anenjiUi(step.anenjiUi);
             if (step.controller) await controller.apply(step.controller);
             if (step.heating) await heating.apply(step.heating);
+            if (step.rooms) await admin.injectRoomAction('rooms-set', step.rooms, 'rooms-ui-input');
+            if (step.stua === 'enable') await admin.injectRoomAction('stua-action', 'enable', 'stua-ui');
+            else if (step.stua !== undefined) await admin.injectRoomAction('model', step.stua, 'stua-model');
             const settle = parseDuration(step.settle === undefined ? '12s' : step.settle, 'settle');
             if (settle) await wait(settle / rate);
             if (scenario.controller && options.waitReady !== false) await admin.verifyControllerInputs(inputs);
@@ -858,6 +891,11 @@ async function runScenario(scenario, options = {}) {
             if (step.expect.anenji) {
                 assertView(await admin.readContext('node', 'anenji-model', 'lastView'),
                     step.expect.anenji, scenario.name, index + 1);
+            }
+            if (step.expect.rooms) {
+                const rooms = await admin.readContext('node', 'rooms-model', 'rooms');
+                const heater = await admin.readContext('node', 'rooms-model', 'heater');
+                assertView({ rooms, heater }, step.expect.rooms, scenario.name, index + 1);
             }
             if (step.expect.bms) {
                 assertView(await admin.readContext('flow', AUTOMATIONS_FLOW, BMS_VIEW), step.expect.bms, scenario.name, index + 1);
