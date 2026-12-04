@@ -287,3 +287,13 @@ limit is about 5.4 kVA at 230 V on that input, not a 5 kW whole-house limit.
 The controller evaluates every two seconds or immediately for a CT change over
 1 kW; its change log isn't the loop cadence. No software setpoint can guarantee
 that a load step stays under the tier if the GX cannot see or offset that load.
+
+The `force-charge-tier-spike.yml` Test GX regression starts at about 4.95 kW
+grid import with a 105 Ah deficit, then holds a 6.7 kW AC load for three simulated
+minutes. It checks the zero-DVCC write within six real seconds, battery support
+and grid import at or below the 5 kW tier, and no observed over-tier run longer
+than ten sampled seconds. Recovery first sees insufficient charging headroom,
+then enough headroom to resume. After rollover it checks that the one-second
+hour was saved with peak shaving marked. The simulator models the 6.7 kW
+figure as a load step; it does not force the site meter to read 6.7 kW after
+the controller and inverter respond.

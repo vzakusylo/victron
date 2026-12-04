@@ -130,6 +130,11 @@ test('one-second writer keeps only breached hours using the active seasonal tier
             send('grid-power', 2000, at);
             send('ac-load-power', i === 30 ? 2001 : 2000, at);
         }
+        if (i === 30) {
+            send('battery-voltage', 53, at);
+            send('Grid live battery current', -2, at);
+            control.context.set('gridLiveSetpoint', { value: 2000, at });
+        }
         assert.equal(second(at).result, null);
     }
     second(summer + 3599999);
@@ -137,6 +142,7 @@ test('one-second writer keeps only breached hours using the active seasonal tier
     assert.equal(state.current.rows.length, 3600);
     assert.equal(state.current.rows[29][8], 0);
     assert.equal(state.current.rows[30][8], 1);
+    assert.equal(state.current.rows[30][7], 1);
     assert.equal(state.current.rows[31][8], 0);
     assert.equal(state.current.rows[30][6], 2000);
     assert.deepEqual(writes, []);
@@ -146,6 +152,7 @@ test('one-second writer keeps only breached hours using the active seasonal tier
     assert.equal(state.current.rows.length, 1);
     assert.deepEqual(writes, ['2026-07-16-12+2.csv']);
     assert.equal(files.get(writes[0]).trim().split('\n').length, 3601);
+    assert.deepEqual(control.context.get('gridLiveSavedHour'), { hour: summer, peakShaving: true });
     assert.equal(files.has('2026-07-01-12+2.csv'), false);
     assert.equal(files.has('2026-07-03-12+2.csv'), true);
 
@@ -166,6 +173,9 @@ test('one-second writer keeps only breached hours using the active seasonal tier
     send('grid-power', 5001, winter + 1000);
     second(winter + 1000);
     assert.equal(state.current.over, true);
+    second(winter + 2000);
+    second(winter + 4000);
+    assert.equal(state.current.longestGridOver, 2, 'missing seconds break a measured over-tier run');
 });
 
 test('dashboard renders detailed hours, preserves coarse spikes, and marks over-tier seconds', () => {
