@@ -629,8 +629,17 @@ function createAdmin(baseUrl = DEFAULT_ADMIN, fetchImpl = globalThis.fetch,
                 payload: JSON.stringify(payload), payloadType: 'json', topic,
                 x: 120, y: 80, wires: [[sensor?.id || target]]
             }, ...(sensor ? [sensor] : [])] });
+            if (!flow || typeof flow.id !== 'string') throw new Error('Node-RED did not return the temporary room action flow id');
             try {
-                await request('POST', `/inject/${id}`, {});
+                const deployed = await request('GET', `/flow/${flow.id}`);
+                const inject = deployed.nodes?.find(node => node.name === 'Rooms action' && node.type === 'inject');
+                if (!inject) throw new Error('Node-RED did not deploy the room action inject node');
+                await request('POST', `/inject/${inject.id}`, {
+                    __user_inject_props__: [
+                        { p: 'payload', v: JSON.stringify(payload), vt: 'json' },
+                        { p: 'topic', v: topic, vt: 'str' }
+                    ]
+                });
             } finally {
                 await request('DELETE', `/flow/${flow.id}`);
             }
