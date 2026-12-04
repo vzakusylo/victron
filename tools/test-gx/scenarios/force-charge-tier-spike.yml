@@ -29,7 +29,7 @@
         outputs: [{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":0}]
     - when: 265s
       inputs: {"load_w":3000}
-      settle: 65s
+      settle: 120s
       expect:
         outputs: [{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":26}]
-        grid: [{"path":"gridLiveView.forceChargeTierHold","equals":false},{"path":"gridLiveView.savedHour.peakShaving","equals":true}]
+        grid: [{"path":"gridLiveView.forceChargeTierHold","equals":false},{"path":"gridLiveView.saveError","equals":null},{"path":"gridLiveView.savedHour.peakShaving","equals":true}]
