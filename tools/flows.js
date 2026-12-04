@@ -126,6 +126,15 @@ function gridLiveWiring(flows, check = false) {
         id: 'grid-live-second-01', topic: 'grid-live-second', name: 'Grid live every 1 s',
         repeat: '1', x: 730, y: 117
     });
+    const writer = flows.find(node => node.id === '66951950bfa6d862');
+    const gridInput = flows.find(node => node.id === '751d13b6d943e5e5');
+    const voltagePath = '/Ac/ActiveIn/L1/V';
+    if (writer) reconcile(gridInput, {
+        id: 'grid-line-voltage-01', type: 'victron-input-vebus', name: 'Grid L1 voltage',
+        service: writer.service, serviceObj: writer.serviceObj, path: voltagePath,
+        pathObj: { path: voltagePath, type: 'float', name: 'Active AC input L1 voltage (V)' },
+        roundValues: '1', y: 256
+    });
     return changed;
 }
 

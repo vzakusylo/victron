@@ -35,6 +35,8 @@
       </tr>
     </tbody>
   </table>
+  <p ng-if="msg.payload.lineVoltage">VE.Bus limit calculation: {{msg.payload.lineVoltage.volts | number:1}} V
+    ({{msg.payload.lineVoltage.measured ? 'measured median' : 'nominal fallback'}}).</p>
   <h4>Grid live (W)</h4>
   <p>Grid (blue), load (orange), battery discharge (green), ESS target (purple), tier (gray).
     Dots mark window maxima; green shading marks peak shaving. Red ticks mark seconds above the tier.</p>

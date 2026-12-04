@@ -239,6 +239,8 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
+- **GRID-CURRENT-VOLTAGE** (#242, d#283 · i#111) — calculate the VE.Bus current limit from the five-minute grid-voltage median, with bounded readings, stale/nominal fallback and at most one changed target per minute. Show the voltage and its source on the status page.
+
 - **GRID-LIVE-RECORD** (#242, d#283 · i#111) — fast FORCE-CHARGE curtailment on a fresh above-tier CT or AC-load reading; 30-second logging and dashboard, with one-second detail for breached hours. Checkpoint the open tariff hour so a same-hour restart does not discard its accumulated energy. Test GX scenarios added; local Docker engine did not answer.
 
 **#240 AN-PV (`anenji-pv-charge-gate-b`, d#281 · i#109).** Added the opt-in Anenji PV gate,
