@@ -31,6 +31,7 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 | PR | Branch | Task | State / next step |
 |---|---|---|---|
 | #191 | `hp-l1-curve-change-log` | HP-L1, HP-P1, HP-R1, HP-G1, T1 heating/boiler, B1 | Await review and required checks; keep auto-merge paused until feedback is addressed. |
+| #242 | `grid-live-record` | GRID-LIVE-RECORD | Await review and Test GX; enable auto-merge only after resolving feedback. |
 
 ## 2. Deploy
 
@@ -42,6 +43,8 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 | After deploy | Watch the Automation log for the first "step up blocked" / "not following the curve" (P1/P2). Count compressor starts per DHW cycle (startGap 7 vs gap 5, PR #62 review). Check `command -v flock` on the GX (P5g). |
 
 ## 3. Production backlog
+
+- **GRID-IMPORT-POLICY** — owner decision after GRID-LIVE-RECORD captures a comparable event: whether to trade charge recovery for a stricter import target or reduce the VE.Bus current limit. Review measured load, discharge headroom, and ESS/DVCC tracking first.
 
 ### Priority plan: test first, then split (decision 2026-11-21, [docs/test-first-performance-plan.md](docs/test-first-performance-plan.md))
 
@@ -177,6 +180,8 @@ after on the GX (NR1 table). Grid control (energy controller) is the top priorit
 | F2-LOAD-TELEMETRY | Record CPU / memory load over time, with enough detail to see which flow or node causes the load | done | Part 1 done in PERF-MEMORY-2. Part 2 done in PERF-NODE-LOAD (#239, d#280). |
 | B5-DHW-STUCK-STATE | Bug: DHW state shows HEATING for hours while DHW is blocked (Er03 abort) with no run | open | Live 3 Dec: state HEATING since 08:47, run null, live false, startAt 0, why = "blocked: last cycle aborted at 21:18 (Er03)". Misleads the page and restart checks. Related: DHW-RESTORE-STATUS. Fix in its own PR with a harness test. |
 | F3-ROOM-TEMPS | Rooms temperature control page: all room temperatures in one place, plus room heating control | Done in #241, d#282 | Manual **Voksen sover** heater controls (Tuya local v3.5, device "4-433", four switches); provision the private mapping and verify DPS before deployment. |
+| B6-FC-TIER-SPIKE | Grid spiked to ~6.7 kW for 2–3 min above the 5 kW winter tier during FORCE-CHARGE (4 Dec ~18:57 Oslo). | Done in #242, d#283 | Utility Pulse: ~4.6 kW steady, dip to ~3.9 kW around 18:55 (ESS target 4919 → 4654 → 4950 W), then the spike. The intact hourly totals support whole-house GX coverage (GX ~3% above utility). Battery deficit ~105 Ah, `FC:1353W(LIM)`, earlier DVCC read-back warning at 17:24:59Z. Cut charging promptly on a visible overrun, keep ESS at or below tier, and allow discharge subject to hardware limits. Harness and Test GX regressions. |
+| B7-HOUR-LOST-RESTART | GX 07:00 hour recorded 0.09 kWh versus utility 2.49 kWh after the 07:53 deploy restart. | Done in #242, d#283 | Resume the same-hour energy and peak checkpoint without counting downtime. The historical row cannot be recovered from GX data. |
 | F3-TEMPS-CHART | Temperatures chart: hide Temp hp, retain Stair, connect readings | Done in #241, d#282 | Keep Temp hp outside the chart; join room readings up to 30 minutes apart. Stair follows the existing private Tuya room catalogue. |
 | F3-STUA-HUN | Stua heat-pump socket controls and opt-in thermostat | Done in #241, d#282 | Private Tuya mapping, confirmed state, stale-sensor and offline guards, and ten-minute minimum on/off time. |
 | F3-VOKSEN-RULE | Voksen heater rule by temperature | open | Below -10 °C: Switch 3; -9 to 0 °C: Switch 2; above 0 °C: Switch 1 (one switch on at a time). To confirm before building: which temperature (outdoor or room), the gap between -10 and -9 °C, hysteresis, and what Switch 4 is for. |
@@ -233,6 +238,10 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+- **GRID-CURRENT-VOLTAGE** (#242, d#283 · i#111) — calculate the VE.Bus current limit from the five-minute grid-voltage median, with bounded readings, stale/nominal fallback and at most one changed target per minute. Show the voltage and its source on the status page.
+
+- **GRID-LIVE-RECORD** (#242, d#283 · i#111) — fast FORCE-CHARGE curtailment on a fresh above-tier CT or AC-load reading; 30-second logging and dashboard, with one-second detail for breached hours. Checkpoint the open tariff hour so a same-hour restart does not discard its accumulated energy. Test GX scenarios added; local Docker engine did not answer.
 
 **#240 AN-PV (`anenji-pv-charge-gate-b`, d#281 · i#109).** Added the opt-in Anenji PV gate,
 defaulting to Test with no command target selected. Read-only SolarAssistant history had comparable

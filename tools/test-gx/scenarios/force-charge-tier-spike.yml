@@ -1,0 +1,35 @@
+- name: B6 winter FORCE-CHARGE curtails a 6.7 kW load step and preserves its detailed hour
+  faketime: '@2026-11-16 18:56:00 x2'
+  controller: {"protection":{"forceChargeEnabled":true,"forceChargeGridW":1353,"forceChargeLimiterEnabled":true,"exportGuardEnabled":false}}
+  observe: [{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent"}]
+  initial: {"inputs":{"batt_v":53,"consumed_ah":-105,"load_w":4430,"pv_w":0,"soc":40}}
+  steps:
+    - when: 0s
+      settle: 38s
+      expect:
+        # Use a whole-amp baseline so the target and D-Bus read-back agree.
+        outputs: [{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":10}]
+    - when: 40s
+      inputs: {"load_w":6700}
+      settle: 75s
+      expect:
+        if_changed: true
+        maxWriteDelay: 6s
+        writes: [{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":0}]
+        grid: [{"path":"gridLiveView.forceChargeTierHold","equals":true},{"path":"gridLiveView.latestPeakShaving","equals":true},{"path":"gridLiveView.gridW","lessThan":5001}]
+    - when: 185s
+      settle: 30s
+      expect:
+        outputs: [{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":0}]
+        grid: [{"path":"gridLiveView.loadW","equals":6700},{"path":"gridLiveView.batteryW","greaterThan":1500},{"path":"gridLiveView.longestGridOverSeconds","lessThan":11}]
+    - when: 220s
+      inputs: {"load_w":4400}
+      settle: 40s
+      expect:
+        outputs: [{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":0}]
+    - when: 265s
+      inputs: {"load_w":3000}
+      settle: 120s
+      expect:
+        outputs: [{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":26}]
+        grid: [{"path":"gridLiveView.forceChargeTierHold","equals":false},{"path":"gridLiveView.saveError","equals":null},{"path":"gridLiveView.savedHour.peakShaving","equals":true}]

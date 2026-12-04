@@ -1,5 +1,5 @@
 {
-  "i": 110,
+  "i": 111,
   "changes": [
     {
       "i": 1,
@@ -660,6 +660,12 @@
       "date": "2026-12-04",
       "pr": null,
       "what": "Rooms, temperature chart, Stua socket and infrastructure badge"
+    },
+    {
+      "i": 111,
+      "date": "2026-12-04",
+      "pr": null,
+      "what": "Record and chart grid telemetry"
     }
   ]
 }

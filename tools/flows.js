@@ -103,6 +103,53 @@ function sourceLibs(source, node) {
     return [...(source.libs ?? node.libs ?? []).filter(lib => lib.var !== perfLib.var), perfLib];
 }
 
+function gridLiveWiring(flows, check = false) {
+    let changed = 0;
+    function reconcile(source, properties) {
+        if (!source) return;
+        const { g, ...node } = source;
+        const wanted = { ...node, ...properties };
+        const index = flows.findIndex(node => node.id === wanted.id);
+        if (isDeepStrictEqual(flows[index], wanted)) return;
+        changed++;
+        if (!check) {
+            if (index < 0) flows.push(wanted);
+            else flows[index] = wanted;
+        }
+    }
+    const path = '/Dc/0/Current';
+    reconcile(flows.find(node => node.id === '07c74490cafdc55a'), {
+        id: 'grid-live-current-01', path, name: 'Grid live battery current', x: 235, y: 172,
+        pathObj: { path, type: 'float', name: 'Battery current (A)' }, roundValues: '2'
+    });
+    reconcile(flows.find(node => node.id === 'grid-cadence-inject-01'), {
+        id: 'grid-live-second-01', topic: 'grid-live-second', name: 'Grid live every 1 s',
+        repeat: '1', x: 730, y: 117
+    });
+    const writer = flows.find(node => node.id === '66951950bfa6d862');
+    const gridInput = flows.find(node => node.id === '751d13b6d943e5e5');
+    const voltagePath = '/Ac/ActiveIn/L1/V';
+    if (writer) reconcile(gridInput, {
+        id: 'grid-line-voltage-01', type: 'victron-input-vebus', name: 'Grid L1 voltage',
+        service: writer.service, serviceObj: writer.serviceObj, path: voltagePath,
+        pathObj: { path: voltagePath, type: 'float', name: 'Active AC input L1 voltage (V)' },
+        roundValues: '1', y: 256
+    });
+    return changed;
+}
+
+function gridTierGuardWiring(flows, check = false) {
+    const controller = flows.find(node => node.id === 'e4766632305fb432');
+    if (!controller) return 0;
+    const wires = [...controller.wires.slice(0, 10), ['902ee92400d4d4af'], ['b85e512d33d6a7cc']];
+    if (controller.outputs === wires.length && isDeepStrictEqual(controller.wires, wires)) return 0;
+    if (!check) {
+        controller.outputs = wires.length;
+        controller.wires = wires;
+    }
+    return 1;
+}
+
 function healthWiring(flows, check = false) {
     const page = flows.find(node => node.id === 'health-page-01');
     const wires = [['health-read-01']];
@@ -169,7 +216,7 @@ function cmdSync(args) {
     const noBump = args.includes('--no-bump');
     const only = args.filter((a) => /^\d\d$/.test(a));
     const { flows, eol } = readFlows();
-    let changed = healthWiring(flows);
+    let changed = healthWiring(flows) + gridLiveWiring(flows) + gridTierGuardWiring(flows);
     const installAnenji = args.includes('--install-anenji');
     let installedAnenji = false;
     for (const node of installAnenji ? anenjiTopology(versionTab(flows).id) : []) {
@@ -266,6 +313,8 @@ function cmdCheck() {
     const tabs = flows.filter((n) => n.type === 'tab');
     if (!versionTab(flows)) problems.push('no tab label with d#<n>');
     if (healthWiring(flows, true)) problems.push('Health reset wiring differs - run: node tools/flows.js sync');
+    if (gridLiveWiring(flows, true)) problems.push('Grid live current wiring differs - run: node tools/flows.js sync');
+    if (gridTierGuardWiring(flows, true)) problems.push('Grid tier guard wiring differs - run: node tools/flows.js sync');
 
     for (const source of listSources()) {
         const nodes = nodesFor(flows, source);

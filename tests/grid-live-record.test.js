@@ -1,0 +1,210 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const test = require('node:test');
+const vm = require('node:vm');
+const path = require('node:path');
+const { loadNode, readSource, ROOT } = require('./harness');
+
+const start = Date.parse('2026-11-16T12:59:30Z');
+
+test('controller records completed windows, maxima, and measured peak shaving across the hour', () => {
+    const control = loadNode('01 Battery + Grid Controller.js');
+    const send = (topic, payload, seconds) => control.run({ topic, payload }, { now: start + seconds * 1000 });
+    const tick = seconds => send('grid-control-tick', undefined, seconds);
+    send('battery-voltage', 53, 0);
+    send('battery-consumed-ah', -40, 0);
+    send('grid-power', 4200, 0);
+    send('ac-load-power', 6000, 0);
+    send('Grid live battery current', -30, 0);
+    tick(0);
+    send('grid-power', 11000, 8);
+    send('ac-load-power', 12000, 9);
+    send('grid-power', 4200, 10);
+    send('ac-load-power', 6000, 11);
+    tick(28);
+    assert.equal(control.context.get('gridLiveModel'), undefined);
+    send('Grid live battery current', 10, 30);
+    tick(30);
+    send('Grid live battery current', null, 60);
+    tick(60);
+    tick(90);
+    const model = control.context.get('gridLiveModel');
+    const [shaving, charging, missing] = control.context.get('gridLiveState').records;
+    assert.equal(shaving.at, start);
+    assert.equal(shaving.gridW, 4200);
+    assert.equal(shaving.loadW, 6000);
+    assert.equal(shaving.voltage, 53);
+    assert.equal(shaving.batteryA, 30);
+    assert.equal(shaving.batteryW, 1590);
+    assert.equal(shaving.setpointW, 4850);
+    assert.equal(shaving.tierW, 5000);
+    assert.equal(typeof shaving.window, 'string');
+    assert.ok(Array.isArray(shaving.flags));
+    assert.equal(shaving.maxGridW, 11000);
+    assert.equal(shaving.maxLoadW, 12000);
+    assert.equal(shaving.peakShaving, true);
+    assert.equal(charging.peakShaving, false);
+    assert.equal(charging.batteryW, -530);
+    assert.equal(missing.batteryW, null);
+    assert.equal(missing.peakShaving, false);
+    assert.deepEqual(model.bands, [start]);
+    assert.equal(model.hours[0].gridKWh, 4200 / 120000);
+    assert.equal(model.hours[0].shavedKWh, 1150 / 120000);
+    assert.equal(model.hours[1].shavedKWh, 0);
+});
+
+test('discharge is not credited when grid exceeds its target or load does not exceed it', () => {
+    const control = loadNode('01 Battery + Grid Controller.js');
+    const send = (topic, payload, seconds) => control.run({ topic, payload }, { now: start + seconds * 1000 });
+    send('battery-voltage', 53, 0);
+    send('battery-consumed-ah', -40, 0);
+    send('Grid live battery current', -50, 0);
+    send('ac-load-power', 6000, 0);
+    send('grid-power', 5200, 0);
+    send('grid-control-tick', null, 0);
+    send('ac-load-power', 4000, 30);
+    send('grid-power', 4000, 30);
+    send('grid-control-tick', null, 30);
+    send('ac-load-power', 6000, 60);
+    send('Grid live battery current', -0.5, 60);
+    send('grid-control-tick', null, 60);
+    send('grid-control-tick', null, 90);
+    assert.deepEqual(control.context.get('gridLiveModel').bands, []);
+    assert.equal(control.context.get('gridLiveState').records.length, 3);
+});
+
+test('batch storage rotates at Oslo midnight, retains local days and caps a daily file', async () => {
+    const source = readSource('01 Battery + Grid Controller.js').split('const now = new Date();')[0];
+    const before = Date.parse('2026-11-16T22:59:30Z');
+    const files = new Map([
+        ['2026-11-03.jsonl', 40], ['2026-11-04.jsonl', 40],
+        ['2026-11-17.jsonl', 2 * 1024 * 1024], ['unrelated.txt', 50]
+    ]);
+    const basename = path => path.split('/').at(-1);
+    const gridLiveFs = { promises: {
+        mkdir: async () => {},
+        stat: async path => {
+            if (!files.has(basename(path))) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+            return { size: files.get(basename(path)) };
+        },
+        appendFile: async (path, text) => files.set(basename(path), Buffer.byteLength(text)),
+        readdir: async () => [...files.keys()],
+        unlink: async path => files.delete(basename(path))
+    } };
+    const node = loadNode('01 Battery + Grid Controller.js', source + `
+        return gridLivePersist(msg.state, msg.at);`, undefined, { gridLiveFs });
+    const state = { nextFlush: before + 30000, pending: [{ at: before }, { at: before + 30000 }] };
+    const early = node.run({ state, at: before });
+    await early.result;
+    assert.equal(state.pending.length, 2);
+    const batch = node.run({ state, at: before + 30000 });
+    await batch.result;
+    assert.deepEqual([...files.keys()].sort(), ['2026-11-04.jsonl', '2026-11-16.jsonl', '2026-11-17.jsonl', 'unrelated.txt']);
+    assert.equal(files.get('2026-11-17.jsonl'), 2 * 1024 * 1024);
+    assert.deepEqual(state.pending, []);
+    assert.match(batch.warnings[0], /daily size limit/);
+});
+
+test('one-second writer keeps only breached hours using the active seasonal tier', async () => {
+    const files = new Map([
+        ['2026-07-01-12+2.csv', 'outdated'], ['2026-07-03-12+2.csv', 'retained']
+    ]);
+    const name = path => path.split('/').at(-1);
+    const writes = [];
+    const gridLiveFs = { promises: {
+        mkdir: async () => {},
+        stat: async () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }); },
+        writeFile: async (path, text) => { writes.push(name(path)); files.set(name(path), text); },
+        readdir: async () => [...files.keys()],
+        unlink: async path => files.delete(name(path))
+    } };
+    const control = loadNode('01 Battery + Grid Controller.js', undefined, undefined, { gridLiveFs });
+    const summer = Date.parse('2026-07-16T10:00:00Z');
+    const send = (topic, payload, at) => control.run({ topic, payload }, { now: at });
+    const second = at => send('grid-live-second', null, at);
+    const drain = () => new Promise(resolve => setImmediate(resolve));
+    for (let i = 0; i < 3600; i++) {
+        const at = summer + i * 1000;
+        if (i % 30 === 0 || i === 31) {
+            send('grid-power', 2000, at);
+            send('ac-load-power', i === 30 ? 2001 : 2000, at);
+        }
+        if (i === 30) {
+            send('battery-voltage', 53, at);
+            send('Grid live battery current', -2, at);
+            control.context.set('gridLiveSetpoint', { value: 2000, at });
+        }
+        assert.equal(second(at).result, null);
+    }
+    second(summer + 3599999);
+    const state = control.context.get('gridLiveSeconds');
+    assert.equal(state.current.rows.length, 3600);
+    assert.equal(state.current.rows[29][8], 0);
+    assert.equal(state.current.rows[30][8], 1);
+    assert.equal(state.current.rows[30][7], 1);
+    assert.equal(state.current.rows[31][8], 0);
+    assert.equal(state.current.rows[30][6], 2000);
+    assert.deepEqual(writes, []);
+    second(summer + 3600000);
+    await drain();
+    assert.equal(state.previous.rows.length, 3600);
+    assert.equal(state.current.rows.length, 1);
+    assert.deepEqual(writes, ['2026-07-16-12+2.csv']);
+    assert.equal(files.get(writes[0]).trim().split('\n').length, 3601);
+    assert.deepEqual(control.context.get('gridLiveSavedHour'), { hour: summer, peakShaving: true });
+    assert.equal(files.has('2026-07-01-12+2.csv'), false);
+    assert.equal(files.has('2026-07-03-12+2.csv'), true);
+
+    send('grid-power', 2000, summer + 3601000);
+    send('ac-load-power', 2000, summer + 3601000);
+    second(summer + 3601000);
+    second(summer + 7200000);
+    await drain();
+    assert.equal(state.previous, null);
+    assert.equal(writes.length, 1);
+
+    const fold = Date.parse('2026-10-25T00:00:00Z');
+    for (const at of [fold, fold + 3600000]) {
+        send('grid-power', 5001, at);
+        second(at);
+        await drain();
+    }
+    second(fold + 7200000);
+    await drain();
+    assert.deepEqual(writes.slice(1), ['2026-10-25-02+2.csv', '2026-10-25-02+1.csv']);
+
+    const winter = Date.parse('2026-11-16T12:00:00Z');
+    send('grid-power', 5000, winter);
+    send('ac-load-power', 5000, winter);
+    second(winter);
+    assert.equal(state.current.rows[0][6], 5000);
+    assert.equal(state.current.over, false);
+    send('grid-power', 5001, winter + 1000);
+    second(winter + 1000);
+    assert.equal(state.current.over, true);
+    second(winter + 2000);
+    second(winter + 4000);
+    assert.equal(state.current.longestGridOver, 2, 'missing seconds break a measured over-tier run');
+});
+
+test('dashboard renders detailed hours, preserves coarse spikes, and marks over-tier seconds', () => {
+    const template = fs.readFileSync(path.join(ROOT, '65 Grid control status.html'), 'utf8');
+    let update;
+    const scope = { $watch: (_, handler) => { update = handler; }, $on() {} };
+    vm.runInNewContext(template.match(/<script>([\s\S]+)<\/script>/)[1], { scope, setInterval() {} });
+    const hour = 3600000;
+    const model = {
+        start: 0, end: hour * 2, bands: [0, hour],
+        points: [{ at: 0, gridW: 3500 }, { at: hour, gridW: 4000, maxGridW: 8000 }],
+        seconds: [{ hour, plot: '0,4000,4500,0,4950,5000,0,0\n1,4500,5500,1000,4950,5000,1,1' }]
+    };
+    update(model);
+    assert.match(scope.live.lines[0].path, /^M\S+ M\S+ L\S+$/);
+    assert.match(scope.live.spikes[0].path, /h\.1$/);
+    assert.equal(scope.live.high, 8000);
+    assert.equal(scope.live.bands.split(' ').length, 2);
+    assert.match(scope.live.overTier, /^M[\d.]+,14v6$/);
+    update(undefined);
+    assert.equal(scope.liveModel, model);
+});

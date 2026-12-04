@@ -1,8 +1,10 @@
+// #libs [{"var":"gridHourFs","module":"fs"}]
 // Grid bookkeeping. Receives the input-time snapshot from 01, after control outputs
 // have been queued. Never feeds control state back into the decision loop.
 // Outputs: notification, hourly energy (CSV + daily summary), trace, history request.
 // #include lib/grid/constants.js
 // #include lib/grid/helpers.js
+// #include lib/grid/hour-checkpoint.js
 
 const TARIFF_HISTORY_TOPIC = "tariff-history";
 const TARIFF_HISTORY_RETRY_MS = 60000;
@@ -22,6 +24,7 @@ const { nowTs, C, waiting, decision, legacy, sendGridCurrentLimit, highVoltageSe
     hasDcPowerReading, storedPvChargerPowerW, solarGenerationW, accountingPower } = msg.tick;
 const now = new Date(nowTs);
 const hour = now.getHours();
+restoreGridHour(now);
 for (const [key, value] of Object.entries(legacy || {})) {
     if (context.get(key) === undefined) context.set(key, value);
 }
@@ -41,7 +44,8 @@ const prevHourGridWh = Number(hourBudget.usedWh) || 0;
 const prevHourAcWh = Number(acLoadBudget.usedWh) || 0;
 const prevHourSolarWh = Number(solarBudget.usedWh) || 0;
 // Minutes of the closed hour that were actually integrated (60 = full hour, less after a restart).
-const prevHourCoverageMin = Math.round(clamp(((Number(hourBudget.lastTs) || 0) - (Number(hourBudget.startTs) || 0)) / 60000, 0, 60));
+const prevHourCoverageMin = Math.round(clamp(
+    ((Number(hourBudget.lastTs) || 0) - (Number(hourBudget.startTs) || 0) - (hourBudget.omittedMs || 0)) / 60000, 0, 60));
 const prevHourPeakW = hourPeak.hourKey === prevHourKey ? Math.round(Number(hourPeak.peakW) || 0) : 0;
 hourBudget = advanceHourBudget(hourBudget, now, accountingPower.gridW);
 acLoadBudget = advanceHourBudget(acLoadBudget, now, accountingPower.acW);
@@ -162,6 +166,7 @@ context.set("hourPeak", hourPeak);
 context.set("hourBudget", hourBudget);
 context.set("acLoadBudget", acLoadBudget);
 context.set("solarBudget", solarBudget);
+checkpointGridHour(nowTs, hourRolledOver, { hourBudget, acLoadBudget, solarBudget, hourPeak });
 
 if (waiting) {
     node.status({ fill: "grey", shape: "ring", text: waiting });

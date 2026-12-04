@@ -164,6 +164,13 @@ Meaning:
 
 If tracking started exactly at the top of the hour, the status also shows the remaining average watts left in the hour. This is informational only and does not change any outputs.
 
+The grid, AC load, solar and peak counters are checkpointed atomically every
+30 seconds. A restart in the same clock hour restores that snapshot and resumes
+without extrapolating across the gap. The logged `min` column excludes the
+unmeasured gap. An older-hour checkpoint is not replayed over completed history.
+An interrupted or uncheckpointed interval cannot be reconstructed without a
+meter counter, and this does not retroactively restore the missing 07:00 data.
+
 ### Energy history files
 
 Every closed hour is appended to one CSV per month, `/data/home/nodered/grid-control-logs/energy-YYYY-MM.csv`:
@@ -220,3 +227,84 @@ This prevents rewriting Victron settings every second.
 ---
 
 ← [Overview & architecture](overview.md) | [Grid tariffs in Norway](tariffs-norway.md) →
+## Grid live diagnostics and interpreting spikes
+
+The Grid control status dashboard plots the previous and current hour from
+completed 30-second windows. Grid power is positive for import; SmartShunt
+current and derived DC power are positive for discharge. The graph shows only
+the discharge portion. Grid and AC load maxima use all samples the controller
+received in the window, not just the end-of-window readings. Samples more than
+60 seconds old are shown as missing. Hourly values are 30-second estimates, not
+billing measurements. A shaded window requires discharge above 50 W, load above
+the ESS target and measured grid at or below it. The shaded energy estimate is
+the lesser of battery discharge and load above target, before conversion losses.
+
+Records are batched asynchronously every five minutes to
+`grid-control-logs/grid-live/YYYY-MM-DD.jsonl` by Oslo date, capped at 2 MiB/day.
+`GRID_LIVE_RETENTION_DAYS` accepts 2–90 days (default 14). A restart can lose the
+unflushed batch; the dashboard restores flushed samples on its next completed
+window. No extra D-Bus polling is used; current comes from a SmartShunt subscription.
+
+An independent one-second sampler keeps up to 3,600 compact rows for the
+current hour. If grid import or AC load strictly exceeds the configured seasonal
+tier in any sample, the completed hour is written once to
+`grid-control-logs/grid-live-1s/YYYY-MM-DD-HH+offset.csv` (1 MiB cap, same local-day
+retention). Including Oslo's UTC offset distinguishes the two autumn 02:00
+hours. Otherwise the buffer is discarded. The dashboard replaces the coarse
+lines with available one-second data for breached hours and marks each
+over-tier second; hourly energy totals remain based on the 30-second series.
+No missing seconds are interpolated in storage.
+
+An ESS setpoint is a regulation target, not a hard site import cap. The controller
+uses the GX system's `/Ac/Grid/L1/Power` (the configured grid CT) and
+`/Ac/Consumption/L1/Power` (system AC consumption, not an AC-out-only measurement).
+The owner's Dec 4 comparison from 00:00 to 17:00 Oslo shows GX readings about
+3% above the utility in the 17 intact hours, strong evidence that the GX meter
+covers the whole house. The exception (07:00: 0.09 vs 2.49 kWh) coincides with
+the 07:53 Node-RED restart. Hourly agreement does not independently verify the
+GX's instantaneous 18:57 reading or locate the load relative to the MultiPlus.
+The preceding setpoint moves explain a changing target, not the physical cause
+of the later ~6.7 kW spike.
+
+Previously FORCE-CHARGE reduced DVCC from reported AC load alone. A CT-only
+overrun could leave charging enabled; when AC load did cut the target to zero,
+the write could still wait for the roughly 10-second rate gate or pending
+verification. Now a fresh CT or AC-load sample above the configured tier holds
+FORCE-CHARGE at zero DVCC and caps the ESS target at the lower of its existing
+target and the day tier target. Actual reductions bypass both write gates once;
+normal pacing and read-back remain in place. Charging resumes only after the
+higher of fresh CT import and AC load, plus the requested charge power, stays
+at least 300 W below the tier for 10 seconds. Manual discharge
+and export protection retain priority.
+
+Zero DVCC limits charging, not discharging. The force-charge voltage limiter
+only controls the charge target; it does not set a discharge limit. ESS can
+discharge only if its mode, minimum SoC, BMS discharge limit, and inverter
+headroom permit it. The ~105 Ah deficit alone doesn't establish any of these.
+The earlier DVCC mismatch (`4.6 A` requested, `4 A` read back) verifies neither
+physical charge nor grid power, and predates the spike. The 23.5 A VE.Bus input
+limit is about 5.4 kVA at 230 V on that input, not a 5 kW whole-house limit.
+The controller evaluates every two seconds or immediately for a CT change over
+1 kW; its change log isn't the loop cadence. No software setpoint can guarantee
+that a load step stays under the tier if the GX cannot see or offset that load.
+
+The VE.Bus current-limit calculation now divides the scheduled target plus
+headroom by the five-minute median of VE.Bus active-input L1 voltage (the
+MultiPlus grid input, one reading per ten
+seconds; readings outside 180–260 V are rejected, and accepted readings are
+clamped to 200–250 V). If there is no valid reading in the past minute
+it uses `GRID_NOMINAL_VOLTAGE`. For the winter day target, 217 V gives 25 A
+instead of the nominal 23.5 A at 230 V. Values are rounded to 0.5 A and capped
+at `GRID_CURRENT_MAX_A`. Changed targets are paced at one per minute; the
+existing hourly reassertion and read-back remain for an unchanged limit. The
+dashboard identifies both the voltage and whether it is measured or nominal.
+
+The `force-charge-tier-spike.yml` Test GX regression starts at about 4.95 kW
+grid import with a 105 Ah deficit, then holds a 6.7 kW AC load for three simulated
+minutes. It checks the zero-DVCC write within six real seconds, battery support
+and grid import at or below the 5 kW tier, and no observed over-tier run longer
+than ten sampled seconds. Recovery first sees insufficient charging headroom,
+then enough headroom to resume. After rollover it checks that the one-second
+hour was saved with peak shaving marked. The simulator models the 6.7 kW
+figure as a load step; it does not force the site meter to read 6.7 kW after
+the controller and inverter respond.
