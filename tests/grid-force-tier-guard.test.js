@@ -58,7 +58,8 @@ test('load alone trips the hold at the seasonal tier; recovery requires fresh he
         if (time < 35) assert.equal(decision.finalChargeCurrent, 0);
         else assert.ok(decision.finalChargeCurrent > 0);
     }
-    assert.equal(send('grid-power', 2100, 36).result[10].payload, 0, 'a new spike still trips immediately');
+    const retrip = send('grid-power', 2100, 36).result[7].tick.decision;
+    assert.equal(retrip.finalChargeCurrent, 0, 'a new spike still trips immediately');
 });
 
 test('a night target above the tier is lowered immediately while its read-back is pending', () => {

@@ -31,6 +31,7 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 | PR | Branch | Task | State / next step |
 |---|---|---|---|
 | #191 | `hp-l1-curve-change-log` | HP-L1, HP-P1, HP-R1, HP-G1, T1 heating/boiler, B1 | Await review and required checks; keep auto-merge paused until feedback is addressed. |
+| #242 | `grid-live-record` | GRID-LIVE-RECORD | Await review and Test GX; enable auto-merge only after resolving feedback. |
 
 ## 2. Deploy
 
@@ -43,7 +44,6 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 
 ## 3. Production backlog
 
-- **GRID-LIVE-RECORD** — in progress: `grid-live-record`. Record and chart 30-second grid telemetry without changing control policy.
 - **GRID-IMPORT-POLICY** — owner decision after GRID-LIVE-RECORD captures a comparable event: whether to trade charge recovery for a stricter import target or reduce the VE.Bus current limit. Review measured load, discharge headroom, and ESS/DVCC tracking first.
 
 ### Priority plan: test first, then split (decision 2026-11-21, [docs/test-first-performance-plan.md](docs/test-first-performance-plan.md))
@@ -236,6 +236,8 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+- **GRID-LIVE-RECORD** (#242, d#283 · i#111) — fast FORCE-CHARGE curtailment on a fresh above-tier CT or AC-load reading; 30-second logging and dashboard, with one-second detail for breached hours. Checkpoint the open tariff hour so a same-hour restart does not discard its accumulated energy. Test GX scenarios added; local Docker engine did not answer.
 
 **#240 AN-PV (`anenji-pv-charge-gate-b`, d#281 · i#109).** Added the opt-in Anenji PV gate,
 defaulting to Test with no command target selected. Read-only SolarAssistant history had comparable
