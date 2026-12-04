@@ -111,10 +111,10 @@ function wholeFlowTools() {
         for (const { id, fields } of changed) console.log('  ' + describe(id) + ': ' + fields.join(', '));
     }
 
-    function prepared(flows, sha, prepareFlows, stampDeployment) {
+    function prepared(flows, sha, prepareFlows, stampDeployment, infraVersion) {
         if (flows.some(node => Object.hasOwn(node, 'credentials'))) throw new Error('Refusing to send flow credentials.');
         const nodes = flows.some(node => node.type === 'tuya-smart-device') ? prepareFlows(flows) : flows;
-        return stampDeployment(nodes, { dashboard: sha, automations: sha });
+        return stampDeployment(nodes, { dashboard: sha, automations: sha }, undefined, infraVersion);
     }
 
     return { versionTab, recordedBase, fingerprints, differences, checkDrift, report, prepared };

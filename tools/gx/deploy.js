@@ -91,6 +91,7 @@ function readPlan(file) {
     const hash = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
     if (!/^[\w.-]+\/[\w.-]+$/.test(plan.repo || '') || !sha(plan.sha) || !sha(plan.base?.sha) ||
         ![plan.flowsSha256, plan.base.flowsSha256, plan.stampSha256, plan.prepareSha256].every(hash) ||
+        ![plan.infraVersion, plan.base.infraVersion].every(i => i === undefined || Number.isSafeInteger(i) && i > 0) ||
         typeof plan.expectRev !== 'string' || !plan.expectRev || typeof plan.overwriteDrift !== 'boolean') {
         fail('Invalid whole-flow plan: repository, commits, hashes, revision and drift policy are required.');
     }
@@ -309,8 +310,8 @@ async function apply(target, original, originalText, label, jobs, sameDeployment
         const liveTab = flow.versionTab(original.flows);
         if (flow.recordedBase(liveTab) !== plan.base.sha) fail('The live deployment record changed since the comparison.');
         if (hasCredentials(original.flows)) fail('GET /flows unexpectedly returned credentials.');
-        const preparedBase = flow.prepared(base, plan.base.sha, prepareFlows, stampDeployment);
-        const preparedTarget = flow.prepared(target, plan.sha, prepareFlows, stampDeployment);
+        const preparedBase = flow.prepared(base, plan.base.sha, prepareFlows, stampDeployment, plan.base.infraVersion);
+        const preparedTarget = flow.prepared(target, plan.sha, prepareFlows, stampDeployment, plan.infraVersion);
         const heater = preparedTarget.find(node => node.id === 'rooms-tuya-01');
         if (heater) loadEnvironment({ flows: [heater], environment: {} });
         const liveHashes = flow.fingerprints(original.flows);
@@ -321,7 +322,8 @@ async function apply(target, original, originalText, label, jobs, sameDeployment
         await checkDhw(original.flows);
         preflightModules(preparedTarget);
         const jobs = makeToolJobs(plan.tools, download);
-        flow.report(flow.differences(liveHashes, targetHashes), [...base, ...target]);
+        const deployChanges = flow.differences(liveHashes, targetHashes);
+        flow.report(deployChanges, [...base, ...target]);
         // Node-RED can also restart dependants. Count direct definition changes only.
         const changes = flow.differences(flow.fingerprints(original.flows, false), flow.fingerprints(preparedTarget, false));
         const removed = new Set(changes.removed);
@@ -338,7 +340,8 @@ async function apply(target, original, originalText, label, jobs, sameDeployment
             console.log('DRY RUN - nothing changed. Run again with DRY=0 to deploy.');
             return;
         }
-        const sameDeployment = plan.base.sha === plan.sha && matchesBase;
+        const sameDeployment = plan.base.sha === plan.sha && matchesBase &&
+            !deployChanges.added.length && !deployChanges.changed.length && !deployChanges.removed.length;
         if (sameDeployment && !jobs.length) {
             console.log('NOTHING TO DO: the GX already runs ' + plan.sha.slice(0, 12));
             return;
