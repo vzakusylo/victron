@@ -177,10 +177,7 @@ test('dashboard renders detailed hours, preserves coarse spikes, and marks over-
     const model = {
         start: 0, end: hour * 2, bands: [0, hour],
         points: [{ at: 0, gridW: 3500 }, { at: hour, gridW: 4000, maxGridW: 8000 }],
-        seconds: [{ hour, rows: [
-            [0, 4000, 4500, 0, 0, 4950, 5000, 0, 0],
-            [1, 4500, 5500, 20, 1000, 4950, 5000, 1, 1]
-        ] }]
+        seconds: [{ hour, plot: '0,4000,4500,0,4950,5000,0,0\n1,4500,5500,1000,4950,5000,1,1' }]
     };
     update(model);
     assert.match(scope.live.lines[0].path, /^M\S+ M\S+ L\S+$/);

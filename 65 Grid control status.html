@@ -79,10 +79,12 @@
         const hour = at => Math.floor(at / 3600000) * 3600000;
         const detailedHours = new Set(model.seconds.map(segment => segment.hour));
         const coarse = model.points.filter(row => !detailedHours.has(hour(row.at)));
-        const fine = model.seconds.flatMap(segment => segment.rows.map(
-            ([second, gridW, loadW, , batteryW, setpointW, tierW, peakShaving, overTier]) =>
-                ({ at: segment.hour + second * 1000, gridW, loadW, batteryW, setpointW, tierW,
-                    step: 1000, peakShaving, overTier })));
+        const fine = model.seconds.flatMap(segment => segment.plot.split('\n').filter(Boolean).map(line => {
+            const [second, gridW, loadW, batteryW, setpointW, tierW, peakShaving, overTier] =
+                line.split(',').map(value => value === '' ? null : Number(value));
+            return { at: segment.hour + second * 1000, gridW, loadW, batteryW, setpointW, tierW,
+                step: 1000, peakShaving, overTier };
+        }));
         const points = [...coarse, ...fine].sort((a, b) => a.at - b.at);
         const values = [...points, ...model.points].flatMap(row => keys.map(key => row[key])).filter(Number.isFinite);
         const high = Math.ceil(Math.max(1000, ...values) / 1000) * 1000;
