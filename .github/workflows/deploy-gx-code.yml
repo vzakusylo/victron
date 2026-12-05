@@ -276,6 +276,7 @@ jobs:
         if: always() && steps.deploy.outputs.run_folder != '' && steps.deploy.outputs.result != 'window-closed'
         env:
           RUN_FOLDER: ${{ steps.deploy.outputs.run_folder }}
+          HEALTH_REPORT: ${{ runner.temp }}/gx-post-deploy-health.json
           DEPLOY_OUTCOME: ${{ steps.deploy.outputs.result == 'skipped' && 'skipped' || steps.deploy.outcome }}
         shell: pwsh
         run: |

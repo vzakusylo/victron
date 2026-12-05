@@ -65,6 +65,17 @@
 
 const now = new Date();
 const nowTs = now.getTime();
+if (msg.topic === "grid-live-select") {
+    gridLiveSecondsSelection(msg.payload).then(
+        payload => node.send(gridLiveSelectionOutput(payload)),
+        error => node.send(gridLiveSelectionOutput({ error: error.message }))
+    ).finally(() => node.done());
+    return;
+}
+function gridLiveSelectionOutput(payload) {
+    return Array(9).fill(null).concat({ topic: "grid-live-selection", payload, socketid: msg.socketid,
+        requestId: msg.requestId });
+}
 if (msg.topic === "Grid L1 voltage") {
     gridLineVoltageSample(msg.payload, nowTs);
     return null;
@@ -80,7 +91,8 @@ if (msg.topic === "grid-live-second") {
 // #include lib/grid/decision-stage.js
 
 const legacy = gridBookkeepingSeed();
-context.set("gridLiveSetpoint", { at: nowTs, value: decision?.finalGridSetpoint ?? null });
+context.set("gridLiveSetpoint", { at: nowTs, value: decision?.finalGridSetpoint ?? null,
+    forceChargeTierHold: Boolean(decision?.forceChargeTierGuard) });
 if (msg.topic === CADENCE_TOPIC) gridLiveTick(decision, nowTs);
 const { commands, urgentCommands, alarm, logMessage, dashboard } = gridOutputStage(decision, hourKey, waiting, now, nowTs);
 const live = context.get("gridLiveModel");

@@ -135,6 +135,20 @@ function gridLiveWiring(flows, check = false) {
         pathObj: { path: voltagePath, type: 'float', name: 'Active AC input L1 voltage (V)' },
         roundValues: '1', y: 256
     });
+    const dashboard = flows.find(node => node.id === 'grid-control-status-01');
+    reconcile(dashboard && {
+        type: 'change', z: dashboard.z, name: 'Grid recording requests',
+        rules: [{ t: 'set', p: 'topic', pt: 'msg', to: 'grid-live-select', tot: 'str' }],
+        x: 470, y: 116, wires: [['e4766632305fb432']]
+    }, { id: 'grid-live-select-01' });
+    const dashboardWires = [['grid-live-select-01']];
+    if (dashboard && (!isDeepStrictEqual(dashboard.wires, dashboardWires) || dashboard.fwdInMessages !== false)) {
+        changed++;
+        if (!check) {
+            dashboard.wires = dashboardWires;
+            dashboard.fwdInMessages = false;
+        }
+    }
     return changed;
 }
 
@@ -156,6 +170,30 @@ function healthWiring(flows, check = false) {
     if (!page || isDeepStrictEqual(page.wires, wires)) return 0;
     if (!check) page.wires = wires;
     return 1;
+}
+
+function meterPollWiring(flows, check = false) {
+    const poll = flows.find(node => node.id === 'hp-poll-inject-01');
+    const state = flows.find(node => node.id === 'hp-state-fn-01');
+    const meter = flows.find(node => node.id === 'hp-tuya-meter-01');
+    if (!poll || !state || !meter) return 0;
+    const route = {
+        id: 'hp-meter-poll-01', type: 'change', z: poll.z, name: 'Gate SA1 power meter poll',
+        rules: [{ t: 'set', p: 'topic', pt: 'msg', to: 'meter-poll', tot: 'str' }],
+        x: poll.x, y: poll.y + 40, wires: [[state.id]]
+    };
+    const index = flows.findIndex(node => node.id === route.id);
+    const destinations = poll.wires[0].filter(id => id !== meter.id && id !== route.id).concat(route.id);
+    const changed = !isDeepStrictEqual(flows[index], route) || !isDeepStrictEqual(poll.wires[0], destinations) ||
+        !isDeepStrictEqual(state.wires[1], [meter.id]) || meter.retryTimeout !== 30000;
+    if (changed && !check) {
+        if (index < 0) flows.push(route);
+        else flows[index] = route;
+        poll.wires[0] = destinations;
+        state.wires[1] = [meter.id];
+        meter.retryTimeout = 30000;
+    }
+    return Number(changed);
 }
 
 function readFlows() {
@@ -216,7 +254,7 @@ function cmdSync(args) {
     const noBump = args.includes('--no-bump');
     const only = args.filter((a) => /^\d\d$/.test(a));
     const { flows, eol } = readFlows();
-    let changed = healthWiring(flows) + gridLiveWiring(flows) + gridTierGuardWiring(flows);
+    let changed = healthWiring(flows) + gridLiveWiring(flows) + gridTierGuardWiring(flows) + meterPollWiring(flows);
     const installAnenji = args.includes('--install-anenji');
     let installedAnenji = false;
     for (const node of installAnenji ? anenjiTopology(versionTab(flows).id) : []) {
@@ -313,6 +351,7 @@ function cmdCheck() {
     const tabs = flows.filter((n) => n.type === 'tab');
     if (!versionTab(flows)) problems.push('no tab label with d#<n>');
     if (healthWiring(flows, true)) problems.push('Health reset wiring differs - run: node tools/flows.js sync');
+    if (meterPollWiring(flows, true)) problems.push('SA1 meter poll wiring differs - run: node tools/flows.js sync');
     if (gridLiveWiring(flows, true)) problems.push('Grid live current wiring differs - run: node tools/flows.js sync');
     if (gridTierGuardWiring(flows, true)) problems.push('Grid tier guard wiring differs - run: node tools/flows.js sync');
 
