@@ -35,7 +35,8 @@ try {
             setTimeout(work, 0);
         }
     } else if (msg.payload.action === 'reset') {
-        flow.set('controllerConstantsOverrides', {});
+        flow.set('controllerConstantsOverrides', typeof msg.payload.hourBudget === 'boolean'
+            ? { HOUR_BUDGET_ENABLED: Number(msg.payload.hourBudget) } : {});
         flow.set('solarForecastToday', undefined);
         flow.set('solarForecastAdjusted', undefined);
     } else if (msg.payload.action === 'remember') {
@@ -113,6 +114,8 @@ async function preserveController(request, wait, scenario, options = {}) {
     const backupPath = path.join(directory, `${token}-controller.json`);
     fs.writeFileSync(backupPath, JSON.stringify({ flows: original, context }, null, 2), { flag: 'wx' });
     const ownIds = new Set(nodes.map(node => node.id));
+    const ct = scenario.controller.hourBudget && scenario.steps?.some(step => step.stale?.['system./Ac/Grid/L1/Power'])
+        ? original.flows.find(node => node.id === '751d13b6d943e5e5') : null;
     let installed = false;
     async function restore() {
         const errors = [];
@@ -125,13 +128,20 @@ async function preserveController(request, wait, scenario, options = {}) {
                 const current = await request('GET', '/flows', undefined, API_HEADERS);
                 const originalHttp = current.flows.find(node => node.id === http.id);
                 const urlConflict = !originalHttp || originalHttp.url !== stubUrl;
-                const restored = current.flows.filter(node => !ownIds.has(node.id)).map(node =>
-                    node.id === http.id && !urlConflict ? { ...node, url: http.url } : node);
+                const ctConflict = ct && current.flows.find(node => node.id === ct.id)?.onlyChanges !== true;
+                const restored = current.flows.filter(node => !ownIds.has(node.id)).map(node => {
+                    if (node.id === http.id && !urlConflict) return { ...node, url: http.url };
+                    if (node.id === ct?.id && !ctConflict) return { ...node, onlyChanges: ct.onlyChanges };
+                    return node;
+                });
                 await request('POST', '/flows', { rev: current.rev, flows: restored }, DEPLOY_HEADERS);
                 if (urlConflict) throw new Error('Forecast URL changed concurrently; preserved that edit instead of overwriting it');
+                if (ctConflict) throw new Error('CT reporting mode changed concurrently; preserved that edit');
                 const verified = await request('GET', '/flows', undefined, API_HEADERS);
                 if (verified.flows.some(node => ownIds.has(node.id))) throw new Error('Temporary controller nodes remain deployed');
                 assert.equal(verified.flows.find(node => node.id === http.id)?.url, http.url, 'Forecast URL was not restored');
+                if (ct) assert.equal(verified.flows.find(node => node.id === ct.id)?.onlyChanges, ct.onlyChanges,
+                    'CT reporting mode was not restored');
                 for (const key of CONTEXT_KEYS) {
                     const encoded = await request('GET', `/context/flow/${controller.z}/${key}`);
                     const actual = encoded?.format === 'undefined' ? { exists: false }
@@ -147,10 +157,15 @@ async function preserveController(request, wait, scenario, options = {}) {
         installed = true;
         await request('POST', '/flows', {
             rev: original.rev,
-            flows: [...original.flows.map(node => node.id === http.id ? { ...node, url: stubUrl } : node), ...nodes]
+            flows: [...original.flows.map(node => {
+                if (node.id === http.id) return { ...node, url: stubUrl };
+                // A frozen emulator property remains readable; don't replay its cached value as a new CT sample.
+                if (node.id === ct?.id) return { ...node, onlyChanges: true };
+                return node;
+            }), ...nodes]
         }, DEPLOY_HEADERS);
         await wait(6000);
-        await request('POST', route, { action: 'reset' });
+        await request('POST', route, { action: 'reset', hourBudget: scenario.controller.hourBudget === true });
         const inject = (kind, topic, payload, type = 'json') => request('POST', `/inject/${prefix}-${kind}`, {
             __user_inject_props__: [
                 { p: 'payload', v: JSON.stringify(payload), vt: type }, { p: 'topic', v: topic, vt: 'str' }

@@ -37,7 +37,23 @@ const GROUPS = [
             { key: 'TARIFF_SEASON_FORCE',       def: 0,    label: 'Season mode (0 auto, 1 summer, 2 winter)', unit: '', step: 1, min: 0, max: 2,    kind: 'int' },
             { key: 'GRID_NOMINAL_VOLTAGE',      def: 230,  label: 'Grid voltage for current calc',       unit: 'V', step: 1,   min: 200, max: 250 },
             { key: 'GRID_CURRENT_HEADROOM_PCT', def: 10,   label: 'Grid current headroom over setpoint', unit: '%', step: 1,   min: 0,   max: 30 },
-            { key: 'GRID_CURRENT_MAX_A',        def: 32,   label: 'Max grid input current (fuse)',       unit: 'A', step: 0.5, min: 5,   max: 50 }
+            { key: 'GRID_CURRENT_MAX_A',        def: 32,   label: 'Max grid input current (fuse)',       unit: 'A', step: 0.5, min: 5,   max: 50 },
+            { key: 'HOUR_BUDGET_ENABLED', def: 0, label: 'Hourly grid budget (0 off, 1 on)', unit: '', step: 1, min: 0, max: 1, kind: 'int' },
+            { key: 'HOUR_BUDGET_LOAD_WINDOW_S', def: 600, label: 'Reserve load window', unit: 's', step: 1, min: 60, max: 600 },
+            { key: 'HOUR_BUDGET_GRID_WINDOW_S', def: 120, label: 'Projection and spare power window', unit: 's', step: 1, min: 30, max: 120 },
+            { key: 'HOUR_BUDGET_PROJECTION_S', def: 10, label: 'Projection refresh interval', unit: 's', step: 1, min: 1, max: 60 },
+            { key: 'HOUR_BUDGET_MISS_W', def: 150, label: 'Sustained grid miss threshold', unit: 'W', step: 1, min: 0, max: 500 },
+            { key: 'HOUR_BUDGET_MISS_S', def: 3, label: 'Sustained miss delay', unit: 's', step: 1, min: 1, max: 10 },
+            { key: 'HOUR_BUDGET_CORRECTION_S', def: 60, label: 'Miss correction window', unit: 's', step: 1, min: 10, max: 120 },
+            { key: 'HOUR_BUDGET_CORRECTION_MAX_W', def: 1500, label: 'Maximum miss correction', unit: 'W', step: 10, min: 0, max: 2000 },
+            { key: 'HOUR_BUDGET_RISK_PCT', def: 2, label: 'Projection alert margin', unit: '%', step: 1, min: 0, max: 10 },
+            { key: 'HOUR_BUDGET_RISK_S', def: 60, label: 'Projection alert delay', unit: 's', step: 1, min: 10, max: 120 },
+            { key: 'HOUR_BUDGET_TIGHT_PCT', def: 5, label: 'Tight input current headroom', unit: '%', step: 1, min: 0, max: 10 },
+            { key: 'HOUR_BUDGET_STALE_S', def: 5, label: 'Maximum budget sample age', unit: 's', step: 1, min: 1, max: 10 },
+            { key: 'HOUR_BUDGET_WARM_W', def: 3300, label: 'Derated inverter power', unit: 'W', step: 50, min: 1000, max: 4000 },
+            { key: 'HOUR_BUDGET_COLD_W', def: 4000, label: 'Normal inverter power', unit: 'W', step: 50, min: 1000, max: 5000 },
+            { key: 'HOUR_BUDGET_WRITE_STEP_W', def: 50, label: 'Budget ESS write threshold', unit: 'W', step: 10, min: 10, max: 250 },
+            { key: 'HOUR_BUDGET_WRITE_S', def: 10, label: 'Budget ESS refresh interval', unit: 's', step: 1, min: 5, max: 30 }
         ]
     },
     {

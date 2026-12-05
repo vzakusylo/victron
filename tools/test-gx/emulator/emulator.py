@@ -37,7 +37,7 @@ threads_init()
 DBusGMainLoop(set_as_default=True)
 
 DEFAULTS = dict(pv_w=0.0, load_w=800.0, soc=60.0, cap_ah=280.0, bms_max_charge_a=100.0, bms_max_discharge_a=200.0,
-                grid_max_w=20000.0, time_scale=1.0, grid_sample_dither_w=0.0)
+                grid_max_w=20000.0, time_scale=1.0, grid_sample_dither_w=0.0, load_sample_dither_w=0.0)
 FORCEABLE = ('grid_w', 'batt_v', 'batt_a', 'consumed_ah')
 SERVICES = ('system', 'vebus', 'battery')
 BMS_DEFAULTS = dict(present=False, connected=False, active=False, instance=-1, passthru=False)
@@ -240,7 +240,7 @@ def publish(name):
             svc[path] = None if kind == 'invalid' else value
     if name == 'system':
         update('/Ac/Grid/L1/Power', round(c['grid_w'], 1))
-        update('/Ac/Consumption/L1/Power', round(s['load_w'], 1))
+        update('/Ac/Consumption/L1/Power', round(c.get('load_w', s['load_w']), 1))
         update('/Dc/System/Power', 0.0)
         update('/Dc/Pv/Power', round(s['pv_w'], 1))
         update('/Dc/Battery/Soc', round(s['soc'], 1))
@@ -285,6 +285,7 @@ def tick():
             # D-Bus only signals changes; optionally dither both system and VE.Bus grid-power outputs.
             grid_sample_sign *= -1
             computed['grid_w'] += grid_sample_sign * state['grid_sample_dither_w']
+            computed['load_w'] = state['load_w'] + grid_sample_sign * state['load_sample_dither_w']
             for name in SERVICES:
                 if failed.get(name) == 'offline':
                     drop(name)

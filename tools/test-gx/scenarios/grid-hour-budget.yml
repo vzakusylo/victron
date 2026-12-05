@@ -1,0 +1,61 @@
+- name: hourly budget sees the winter dinner peak
+  faketime: '@2026-11-16 17:00:00 x2'
+  controller: {"hourBudget":true,"protection":{"exportGuardEnabled":false}}
+  observe: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint"}]
+  initial: {"inputs":{"batt_v":54,"consumed_ah":-40,"grid_w":1800,"grid_sample_dither_w":1,"load_w":1800}}
+  steps:
+    - when: 0s
+      settle: 360s
+      expect:
+        grid: [{"path":"gridBudgetPlan.allowanceWh","equals":4950}]
+    - when: 420s
+      inputs: {"grid_w":5800,"load_w":8900}
+      settle: 360s
+      expect:
+        grid: [{"path":"gridBudgetPlan.usedWh","greaterThan":0},{"path":"gridBudgetPlan.plannedW","greaterThan":4950}]
+        outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","greaterThan":0}]
+
+- name: hourly budget sees an early load spike
+  faketime: '@2026-11-16 13:00:00'
+  controller: {"hourBudget":true,"protection":{"exportGuardEnabled":false}}
+  observe: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint"}]
+  initial: {"inputs":{"batt_v":54,"consumed_ah":-40,"grid_w":450,"grid_sample_dither_w":1,"load_w":450,"load_sample_dither_w":1}}
+  steps:
+    - when: 140s
+      settle: 20s
+      expect:
+        outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","greaterThan":5100}]
+    - when: 180s
+      inputs: {"grid_w":9000,"load_w":9000}
+      settle: 15s
+      expect:
+        outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","lessThan":5100}]
+        grid: [{"path":"gridBudgetPlan.flags.0","equals":"MISS"}]
+
+- name: hourly budget writes its floor and tight current with no spare budget near minute 55
+  faketime: '@2026-07-14 12:37:00'
+  controller: {"hourBudget":true,"protection":{"exportGuardEnabled":false}}
+  observe: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint"},{"service":"vebus","path":"/Ac/In/1/CurrentLimit"}]
+  initial: {"inputs":{"batt_v":54,"consumed_ah":0,"grid_w":5600,"grid_sample_dither_w":1,"load_w":5600,"load_sample_dither_w":1}}
+  steps:
+    - when: 0s
+      settle: 1040s
+      expect:
+        grid: [{"path":"gridBudgetPlan.allowanceWh","equals":1950}]
+    - when: 1060s
+      settle: 20s
+      expect:
+        grid: [{"path":"gridBudgetPlan.spareWh","equals":0},{"path":"gridBudgetPlan.floorW","equals":5601},{"path":"gridBudgetPlan.tight","equals":true}]
+        outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","value":5601},{"service":"vebus","path":"/Ac/In/1/CurrentLimit","value":25.6}]
+
+- name: hourly budget uses the winter night billing allowance
+  faketime: '@2026-11-16 23:00:00'
+  controller: {"hourBudget":true,"protection":{"exportGuardEnabled":false}}
+  observe: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint"}]
+  initial: {"inputs":{"batt_v":54,"consumed_ah":0,"grid_w":1200,"grid_sample_dither_w":1,"load_w":1200}}
+  steps:
+    - when: 0s
+      settle: 20s
+      expect:
+        grid: [{"path":"gridBudgetPlan.allowanceWh","equals":7071.428571428572}]
+        outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","greaterThan":7071}]
