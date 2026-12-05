@@ -145,6 +145,7 @@ To see why a card does not boot:
 | Wi-Fi address does not answer while the cable is plugged in | Same subnet on eth0 and wlan0: replies leave via eth0 | Test the Wi-Fi address with the cable unplugged |
 | SSH to a new address (e.g. the Wi-Fi one): "REMOTE HOST IDENTIFICATION HAS CHANGED" | `known_hosts` has a stale key from a device that had that address before | Check with `ssh-keygen -l -F <old-pi-ip>` that the fingerprint in the warning is the Pi's, then `ssh-keygen -R <new-ip>` |
 | MQTT on port 1883 | Closed by default | Use the websocket `ws://<pi-ip>/websocket-mqtt` (`venus_mqtt.py`) |
+| SmartSolar Instant Readout over the Pi's onboard Bluetooth | `dbus-ble-sensors` 0.35 opens `hci0` but receives no adverts (the chip does see them; checked on 2.4 and 5 GHz Wi-Fi). Key and enable setting in `Settings/Devices/victron_<mac>` alone do not help | Open. Use a VE.Direct USB cable, or try a USB Bluetooth dongle |
 | BusyBox tools on Venus | `head -1` is rejected | `head -n1` |
 
 ## 4. Files
