@@ -37,7 +37,7 @@ test('controller records completed windows, maxima, and measured peak shaving ac
     assert.equal(shaving.voltage, 53);
     assert.equal(shaving.batteryA, 30);
     assert.equal(shaving.batteryW, 1590);
-    assert.equal(shaving.setpointW, 4700);
+    assert.equal(shaving.setpointW, 4850);
     assert.equal(shaving.tierW, 5000);
     assert.equal(typeof shaving.window, 'string');
     assert.ok(Array.isArray(shaving.flags));
@@ -50,7 +50,7 @@ test('controller records completed windows, maxima, and measured peak shaving ac
     assert.equal(missing.peakShaving, false);
     assert.deepEqual(model.bands, [start]);
     assert.equal(model.hours[0].gridKWh, 4200 / 120000);
-    assert.equal(model.hours[0].shavedKWh, 1300 / 120000);
+    assert.equal(model.hours[0].shavedKWh, 1150 / 120000);
     assert.equal(model.hours[1].shavedKWh, 0);
 });
 

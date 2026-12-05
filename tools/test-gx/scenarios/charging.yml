@@ -76,7 +76,7 @@
   steps:
     - when: 0s
       settle: 20s
-      expect: {"if_changed":false,"writes":[],"outputs":[{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":25},{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","value":1800},{"service":"vebus","path":"/Ac/In/1/CurrentLimit","value":8}]}
+      expect: {"if_changed":false,"writes":[],"outputs":[{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":25},{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","value":1950},{"service":"vebus","path":"/Ac/In/1/CurrentLimit","value":9.5}]}
 
 - name: charging summer night uses the night profile
   faketime: '@2026-06-16 23:00:00'

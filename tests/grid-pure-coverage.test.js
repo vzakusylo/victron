@@ -287,8 +287,8 @@ test('adaptive support without a capacity estimate can use live PV but not a wea
     assert.equal(out.batteryRemainingAh, null);
     assert.equal(out.predictedSupportAh, 0);
     assert.equal(out.finalGridSetpoint, 800);
-    assert.equal(decide({ ...inputs, hasGridPowerReading: false }).finalGridSetpoint, 4800);
-    assert.equal(decide({ ...inputs, now: at(18) }).finalGridSetpoint, 4800);
+    assert.equal(decide({ ...inputs, hasGridPowerReading: false }).finalGridSetpoint, 4950);
+    assert.equal(decide({ ...inputs, now: at(18) }).finalGridSetpoint, 4950);
     const allDay = { ...inputs.protection, gridSupportStartHour: 0, gridSupportEndHour: 0 };
     assert.equal(decide({ ...inputs, now: at(23), protection: allDay }).adaptiveGridSupportActive, false);
 });
@@ -341,12 +341,12 @@ test('fixed HV support floors the cap at MIN_GRID_SETPOINT and cannot cap withou
 });
 
 test('day load cap applies only above its threshold, never overnight or during a priority mode', () => {
-    assert.equal(decide({ storedAcLoadPowerW: 4000 }).finalGridSetpoint, 4800);
-    assert.equal(decide({ storedAcLoadPowerW: 4001 }).finalGridSetpoint, 4700);
+    assert.equal(decide({ storedAcLoadPowerW: 4000 }).finalGridSetpoint, 4950);
+    assert.equal(decide({ storedAcLoadPowerW: 4001 }).finalGridSetpoint, 4850);
     assert.equal(decide({ now: at(23), storedAcLoadPowerW: 4001 }).finalGridSetpoint, 6440);
     assert.equal(decide({
         storedAcLoadPowerW: 4001, protection: { forceChargeEnabled: true, forceChargeGridW: 1000 }
-    }).finalGridSetpoint, 4800);
+    }).finalGridSetpoint, 4950);
     assert.equal(decide({
         batteryVoltage: 55, storedAcLoadPowerW: 4001, C: getConstants({ MANUAL_DISCHARGE_MAX_AC_LOAD_W: 5000 })
     }, { manualDischarge }).finalGridSetpoint, 2901);

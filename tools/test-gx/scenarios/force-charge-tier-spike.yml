@@ -2,7 +2,7 @@
   faketime: '@2026-11-16 18:56:00 x2'
   controller: {"protection":{"forceChargeEnabled":true,"forceChargeGridW":1353,"forceChargeLimiterEnabled":true,"exportGuardEnabled":false}}
   observe: [{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent"}]
-  initial: {"inputs":{"batt_v":53,"consumed_ah":-105,"load_w":4280,"pv_w":0,"soc":40}}
+  initial: {"inputs":{"batt_v":53,"consumed_ah":-105,"load_w":4430,"pv_w":0,"soc":40}}
   steps:
     - when: 0s
       settle: 38s

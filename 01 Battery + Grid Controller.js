@@ -19,7 +19,6 @@
 //   d#257: extract the output slot builder without changing the wiring.
 //   d#259: extract per-channel write planning and feedback notice messages.
 //   d#264: log sustained physical grid tracking divergence without alerting or changing writes.
-//   d#286: lower the default day target by 200 W from tier and floor the day VE.Bus cap at measured voltage.
 //
 // Logic:
 // - Restoration: the BMS consumed Ah is the deficit to refill, less the Ah today's solar forecast is
@@ -28,8 +27,7 @@
 // - Grid setpoint: the tariff season plan (summer tier 1, winter tier 2 by default). Day setpoint =
 //   tier limit - margin, night setpoint = day + night extra % (night hours are billed at
 //   TARIFF_NIGHT_BILLING_PCT). The VE.Bus input current limit uses the schedule target + headroom
-//   at the measured median (nominal if unavailable). By day, cap watts below the tier and round down
-//   to 0.5 A; at night keep the previous nearest-0.5 A rule. Both respect GRID_CURRENT_MAX_A.
+//   at the measured median (nominal if unavailable), rounded to 0.5 A and capped at GRID_CURRENT_MAX_A.
 // - High-voltage protection: above `start` V the setpoint tapers down towards the measured grid import
 //   (fully at `full` V), released at `release` V. One recalculation moves the setpoint by at most
 //   MAX_GRID_STEP_W. While it is active, Grid CT support lets the battery carry `gridSupportW` of the load.

@@ -71,11 +71,11 @@ test('a night target above the tier is lowered immediately while its read-back i
     assert.ok(initial[1].payload > 5000);
     const outputs = send('grid-power', 6700, 1).result;
     assert.equal(outputs[1], null);
-    assert.deepEqual(outputs[11], { topic: 'grid-setpoint', payload: 4800 });
+    assert.deepEqual(outputs[11], { topic: 'grid-setpoint', payload: 4950 });
     assert.equal(outputs[7].tick.decision.finalChargeCurrent, 0);
     send('ac-load-power', 1000, 3);
     const later = tick(3);
-    assert.ok(later[7].tick.decision.finalGridSetpoint < 4800);
+    assert.ok(later[7].tick.decision.finalGridSetpoint < 4950);
     assert.equal(later[1], null);
     assert.equal(later[11], null, 'further below-tier refinements use the normal ESS cadence');
 });
