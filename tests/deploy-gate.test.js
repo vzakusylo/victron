@@ -5,13 +5,56 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { decide, eligibleHistory, main, newerAutomaticRunIds, recheck } = require('../tools/gx/deploy-gate.js');
+const { decide, decideForce, eligibleHistory, main, newerAutomaticRunIds, recheck } = require('../tools/gx/deploy-gate.js');
 
 const SHA = 'a'.repeat(40);
 const ok = {
   conclusion: 'success', headBranch: 'master', event: 'push',
   headRepository: 'o/r', repository: 'o/r', headSha: SHA, masterSha: SHA,
 };
+
+const forceChecks = {
+  masterJobs(repo, workflow, sha) {
+    assert.equal(repo, ok.repository);
+    assert.equal(sha, SHA);
+    return (workflow === 'check.yml' ? ['check', 'secret-files'] : ['tests'])
+      .map(name => ({ name, conclusion: 'success' }));
+  },
+  reviewPassed: () => true,
+};
+
+test('force deploy accepts the checked master tip even if Test GX fails; auto does not', () => {
+  assert.deepEqual(decideForce(ok, forceChecks), { deploy: true, sha: SHA });
+  const failedScenarios = { ...ok, conclusion: 'failure' };
+  assert.equal(decide(failedScenarios).deploy, false);
+  assert.equal(decideForce(failedScenarios, forceChecks).deploy, true);
+});
+
+test('force deploy blocks missing review, failed tests and an outdated dispatch', () => {
+  assert.match(decideForce(ok, { ...forceChecks, reviewPassed: () => false }).reason, /Claude review/);
+  assert.match(decideForce(ok, {
+    ...forceChecks,
+    masterJobs: (repo, workflow, sha) => workflow === 'pr-tests.yml'
+      ? [{ name: 'tests', conclusion: 'failure' }] : forceChecks.masterJobs(repo, workflow, sha),
+  }).reason, /Required check tests/);
+  assert.match(decideForce({ ...ok, masterSha: 'b'.repeat(40) }, {}).reason, /not the current master tip/);
+});
+
+test('force gate pins the SHA and warns in the job summary', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gx-force-gate-'));
+  try {
+    const output = path.join(dir, 'output');
+    const summary = path.join(dir, 'summary');
+    const env = { GITHUB_SHA: SHA, MASTER_SHA: SHA, REPO: ok.repository, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary };
+    assert.equal(main(env, { ...forceChecks, reviewPassed: () => false }, '--force'), 1);
+    assert.equal(fs.existsSync(output), false);
+    assert.equal(main(env, forceChecks, '--force'), 0);
+    assert.equal(fs.readFileSync(output, 'utf8'), `run=true\nsha=${SHA}\n`);
+    assert.match(fs.readFileSync(summary, 'utf8'), new RegExp(`Test GX not verified for ${SHA}`));
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+});
 
 test('deploys a green push to master that is still the tip', () => {
   assert.deepEqual(decide(ok), { deploy: true, reason: '', sha: SHA });

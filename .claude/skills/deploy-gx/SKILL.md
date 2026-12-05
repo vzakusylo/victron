@@ -36,5 +36,13 @@ Review deployments → victron-gx → Approve and deploy. Read the result:
 Check the `DEPLOYED` label, `DONE` and the health report. Report d#, commit, what changed, what is
 not verified (Test GX state), and `Branch: master`.
 
+## Force deploy
+Use only when the owner explicitly asks to deploy without waiting for Test GX. Add `-f gate=unit-and-review`
+to both the dry-run and apply commands. The gate requires `check`, `tests`, `secret-files` and Claude review
+for the current master commit or, for review only, the PR that produced it. A stale target or missing review
+blocks the run. Report the **Test GX not verified** warning: scenarios may be pending, failing, or missing,
+and unit tests do not cover the same controller behavior. Approval, confirmation, drift checks, the safe
+window, and post-deploy health monitoring still apply.
+
 Never: deploy a branch, skip the owner approval, or use `scripts/gx-deploy.ps1` against the live GX from this PC
 without an explicit owner request.
