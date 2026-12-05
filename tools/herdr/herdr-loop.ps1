@@ -18,11 +18,13 @@ param(
     [double]$MaxHours = 12,
     [string]$Repo = 'vzakusylo/victron',
     [string]$WorktreeRoot = (Join-Path $HOME '.herdr\worktrees\victron'),
-    [string]$StateDir = $PSScriptRoot,
+    # Outside the repo by default so the log / seen files can never be committed.
+    [string]$StateDir = (Join-Path $HOME '.herdr\loop'),
     [switch]$Once,
     [switch]$NoAutoMerge
 )
 
+New-Item -ItemType Directory -Force -Path $StateDir | Out-Null
 $log = Join-Path $StateDir 'herdr-loop.log'
 $seenFile = Join-Path $StateDir 'herdr-loop.seen'
 $seen = @{}
@@ -36,11 +38,18 @@ function Test-NewEvent([string]$Key) {
 }
 
 function Get-CheckSummary($Rollup) {
-    $states = @($Rollup | ForEach-Object { if ($_.conclusion) { $_.conclusion } else { $_.status } })
+    # Check runs carry conclusion/status; legacy status contexts carry only state. Anything that is neither
+    # pending nor in the green allowlist (CANCELLED, TIMED_OUT, ACTION_REQUIRED, STARTUP_FAILURE, ERROR, ...)
+    # counts as a failure, so "fully green" really means green.
+    $states = @($Rollup | ForEach-Object {
+        if ($_.conclusion) { "$($_.conclusion)".ToUpper() } elseif ($_.state) { "$($_.state)".ToUpper() } elseif ($_.status) { "$($_.status)".ToUpper() } else { 'UNKNOWN' }
+    })
+    $pending = @($states | Where-Object { $_ -in 'QUEUED', 'IN_PROGRESS', 'PENDING', 'WAITING', 'REQUESTED', 'EXPECTED' }).Count
+    $green = @($states | Where-Object { $_ -in 'SUCCESS', 'SKIPPED', 'NEUTRAL' }).Count
     [pscustomobject]@{
         Total   = $states.Count
-        Fail    = @($states | Where-Object { $_ -eq 'FAILURE' }).Count
-        Pending = @($states | Where-Object { $_ -in 'QUEUED', 'IN_PROGRESS', 'PENDING', 'WAITING' }).Count
+        Fail    = $states.Count - $pending - $green
+        Pending = $pending
     }
 }
 
@@ -98,11 +107,19 @@ while ($true) {
         if (-not $p.isDraft -and $s.Fail -eq 0 -and $s.Pending -eq 0 -and $s.Total -gt 0) {
             $open = Get-OpenThreadCount $p.number
             if ($open -eq 0) {
-                if (Test-NewEvent "auto$($p.number)") {
-                    if ($NoAutoMerge) { $events += "PR #$($p.number) green, 0 open threads: auto-merge would be enabled (-NoAutoMerge)" }
-                    else {
-                        gh pr merge $p.number --repo $Repo --auto --merge 2>&1 | Out-Null
-                        $events += "PR #$($p.number) green, 0 open threads: auto-merge enabled"
+                if (-not $seen.ContainsKey("auto$($p.number)")) {
+                    if ($NoAutoMerge) {
+                        [void](Test-NewEvent "auto$($p.number)")
+                        $events += "PR #$($p.number) green, 0 open threads: auto-merge would be enabled (-NoAutoMerge)"
+                    } else {
+                        $mergeOut = gh pr merge $p.number --repo $Repo --auto --merge 2>&1
+                        if ($LASTEXITCODE -eq 0) {
+                            # Record only after a successful call, so a failed attempt is retried next poll.
+                            [void](Test-NewEvent "auto$($p.number)")
+                            $events += "PR #$($p.number) green, 0 open threads: auto-merge enabled"
+                        } elseif (Test-NewEvent "autofail$($p.number)-$($s.Total)") {
+                            $events += "PR #$($p.number) auto-merge FAILED (will retry): $((($mergeOut | Out-String).Trim() -split "`n")[0])"
+                        }
                     }
                 }
             } elseif ($open -gt 0 -and (Test-NewEvent "thr$($p.number)-$($s.Total)-$open")) {
