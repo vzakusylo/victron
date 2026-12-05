@@ -114,7 +114,7 @@ test('one-second writer keeps only breached hours using the active seasonal tier
     const writes = [];
     const gridLiveFs = { promises: {
         mkdir: async () => {},
-        stat: async () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }); },
+        open: async () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }); },
         writeFile: async (path, text) => { writes.push(name(path)); files.set(name(path), text); },
         readdir: async () => [...files.keys()],
         unlink: async path => files.delete(name(path))
@@ -186,6 +186,43 @@ test('one-second writer keeps only breached hours using the active seasonal tier
     second(winter + 2000);
     second(winter + 4000);
     assert.equal(state.current.longestGridOver, 2, 'missing seconds break a measured over-tier run');
+    assert.deepEqual(control.run({ topic: 'grid-live-second' }, { now: winter + 5000 }).warnings, []);
+});
+
+test('hour selection validates names, bounds reads, and supports both CSV headers', async () => {
+    const source = readSource('01 Battery + Grid Controller.js').split('const now = new Date();')[0];
+    const name = '2026-10-25-02+2.csv';
+    let text = Buffer.from('second,gridW,loadW,batteryA,batteryW,setpointW,tierW,peakShaving,overTier\n0,6000,7000,,,,5000,0,1\n');
+    let entries = [];
+    let closed = 0;
+    const gridLiveFs = { promises: {
+        readdir: async () => entries,
+        open: async path => {
+            assert.ok(path.endsWith('/' + name));
+            return {
+                read: async (buffer, offset, length) => ({ bytesRead: text.copy(buffer, offset, offset, offset + length) }),
+                close: async () => { closed++; }
+            };
+        }
+    } };
+    const node = loadNode('01 Battery + Grid Controller.js', source +
+        '\nreturn gridLiveSecondsSelection(msg.name);', undefined, { gridLiveFs });
+    const select = name => node.run({ name }).result;
+    assert.deepEqual(await select(), { files: [], selected: null, rows: [] });
+    entries = [name, '../' + name, name + '\n'].map(name => ({ name, isFile: () => true }));
+    await assert.rejects(select('../' + name), /unavailable/);
+    assert.deepEqual(await select(), { files: [name], selected: name, rows: [[0, 6000, 7000, 5000, null]] });
+    const header = text.toString().split('\n')[0];
+    text = Buffer.from(`${header},forceChargeTierHold\n${Array.from({ length: 3600 }, (_, i) =>
+        `${i},6000,7000,,,,5000,0,1,1`).join('\n')}\n`);
+    const full = await select(name);
+    assert.equal(full.rows.length, 3600);
+    assert.deepEqual(full.rows.at(-1), [3599, 6000, 7000, 5000, 1]);
+    text = Buffer.alloc(1024 * 1024 + 2);
+    await assert.rejects(select(name), /size limit/);
+    assert.equal(closed, 3);
+    node.context.set('gridLiveSeconds', { current: { over: true, rows: [[42, 6500, 7000, null, null, 4900, 5000, 0, 1, 1]] } });
+    assert.deepEqual(await select(), { files: ['live', name], selected: 'live', rows: [[42, 6500, 7000, 5000, 1]] });
 });
 
 test('dashboard renders detailed hours, preserves coarse spikes, and marks over-tier seconds', () => {

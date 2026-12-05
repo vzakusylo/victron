@@ -44,6 +44,8 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 
 ## 3. Production backlog
 
+- **GRID-D283-HEALTH** — #243. Deploy run 47418547935 applied d#283. The owner confirmed the SA1 meter logged a disconnected GET every 30 seconds; the two original owned errors rotated out and remain unidentified. The fix gates GETs on the connection output, backs off the Tuya node's native reconnect timer, and shows the outage time on the dashboard and health report. Future health reports and deploy summaries list redacted per-node diagnostics with counts and first/last timestamps. Live verification and `force-charge-tier-spike.yml` remain pending; no classification change.
+
 - **GRID-IMPORT-POLICY** — owner decision after GRID-LIVE-RECORD captures a comparable event: whether to trade charge recovery for a stricter import target or reduce the VE.Bus current limit. Review measured load, discharge headroom, and ESS/DVCC tracking first.
 
 ### Priority plan: test first, then split (decision 2026-11-21, [docs/test-first-performance-plan.md](docs/test-first-performance-plan.md))
@@ -238,6 +240,8 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+- **GRID-LIVE-1S-GRAPH** — #243, d#284 / i#112. Select a saved Oslo hour or the current breached hour on Grid control status. Plot 1-second grid and AC load, tier, and recorded force-charge tier holds. Reads are capped at 1 MiB and 3,600 samples per hour; legacy files still display.
 
 - **GRID-CURRENT-VOLTAGE** (#242, d#283 · i#111) — calculate the VE.Bus current limit from the five-minute grid-voltage median, with bounded readings, stale/nominal fallback and at most one changed target per minute. Show the voltage and its source on the status page.
 

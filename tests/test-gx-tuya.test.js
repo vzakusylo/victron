@@ -76,6 +76,18 @@ test('generated proxy sends GET/SET to output 3 and actual palette data/status e
     assert.ok(bad.warnings.length);
 });
 
+test('only the SA1 proxy consumes native timer controls without publishing them', () => {
+    const { flows } = transformed();
+    const run = (id, value) => loadNode('proxy', flows.find(node => node.id === id).func).run({
+        payload: { operation: 'CONTROL', action: 'SET_RETRY_TIMEOUT', value }
+    });
+    const supported = run('hp-tuya-meter-01', 120000);
+    assert.equal(supported.result, null);
+    assert.deepEqual(supported.warnings, []);
+    assert.equal(run('hp-tuya-meter-01', 1000).warnings.length, 1);
+    assert.equal(run('hp-tuya-pump-01', 120000).warnings.length, 1);
+});
+
 test('comparison normalizes only deterministic manifest IDs and still detects altered wires/code or unrelated nodes', () => {
     const a = transformed();
     validateTransformation(original, a.flows, {}, a.transformed);

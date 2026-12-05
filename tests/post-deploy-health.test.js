@@ -98,9 +98,13 @@ test('only new owned-node errors count and meter connectivity errors are WARN', 
         event(1, '[error] [function:Unowned] ignored'), event(2, `[error] ${meter} EHOSTUNREACH private-data`),
         event(3, `[error] ${meter} ${disconnected}`)];
     const stats = () => logStats(config, rows, startedAt, now);
-    assert.deepEqual(check('node-errors', [stats()]), {
-        id: 'node-errors', name: 'Owned Node-RED errors', level: 'WARN', detail: '0 owned error(s), 2 classified warning(s)'
-    });
+    const result = check('node-errors', [stats()]);
+    assert.equal(result.level, 'WARN');
+    assert.equal(result.detail, '0 owned error(s), 2 classified warning(s)');
+    assert.deepEqual(result.diagnostics.map(row => [row.kind, row.nodeId, row.nodeName, row.message]), [
+        ['classified-warning', 'hp-tuya-meter-01', 'SA1 power meter (heat pump)', 'EHOSTUNREACH [redacted host]'],
+        ['classified-warning', 'hp-tuya-meter-01', 'SA1 power meter (heat pump)', disconnected]
+    ]);
     rows.push(event(4, `[error] [function:Heat pump automations] ${disconnected}`));
     assert.equal(check('node-errors', [stats()]).level, 'FAIL');
     rows.push(event(5, `[error] ${meter} authentication issue`));
@@ -108,6 +112,32 @@ test('only new owned-node errors count and meter connectivity errors are WARN', 
     assert.match(check('node-errors', [stats()]).detail, /^3 owned error/);
     assert.equal(check('node-errors', [stats()]).level, 'FAIL');
     assert.equal(check('node-errors', [logStats(config, rows.slice(2), startedAt, now)]).level, 'FAIL');
+});
+
+test('owned diagnostics group repeated messages and redact sensitive values before truncation', () => {
+    const prefix = '[error] [function:Heat pump automations] ';
+    const ip = [192, 168, 101, 33].join('.');
+    const ipv6 = ['fd00', 'abcd', '', 'a'].join(':');
+    const host = ['hidden-gx', 'internal'].join('.');
+    const password = 'synthetic value that is not public';
+    const message = `connect ${ip}:502 [${ipv6}]:1880 ${host} host=private-box`;
+    const rows = [baseline, event(1, prefix + message), event(4, prefix + message),
+        event(5, prefix + 'x '.repeat(73) + `local_key="${password}"`),
+        event(6, prefix + 'url=mqtt://user:password@private-node/topic'),
+        event(7, prefix + '-----BEGIN OPENSSH PRIVATE KEY----- test-only-material'),
+        event(8, prefix + 'Timeout waiting for data '.repeat(9))];
+    const { diagnostics } = check('node-errors', [logStats(config, rows, startedAt, now)]);
+    const node = flows.find(node => node.name === 'Heat pump automations');
+    assert.deepEqual(diagnostics[0], {
+        kind: 'owned-error', nodeId: node.id, nodeName: node.name,
+        message: 'connect [redacted IP] [[redacted IP]]:1880 [redacted host] host=[redacted host]',
+        firstAt: rows[1].at, lastAt: rows[2].at, count: 2
+    });
+    const json = JSON.stringify(diagnostics);
+    for (const privateValue of [ip, ipv6, host, 'private-box', 'synthetic', 'user:password', 'private-node', 'test-only-material']) {
+        assert.ok(!json.includes(privateValue), `leaked synthetic value: ${privateValue}`);
+    }
+    assert.equal(diagnostics.at(-1).message.length, 160);
 });
 
 test('the first health-file read can warn before the monitor writes any history', () => {
@@ -118,6 +148,15 @@ test('the first health-file read can warn before the monitor writes any history'
     assert.equal(sample().level, 'WARN');
     rows.push(event(2, `${prefix}EACCES: permission denied, open '${file}'`));
     assert.equal(sample().level, 'FAIL');
+});
+
+test('heat pump meter health states how long it has been offline despite recent watts', () => {
+    const offlineSince = Date.parse('2026-01-10T11:34:00Z');
+    const meter = { connection: 'DISCONNECTED', offlineSince, lastData: now - 1000, reading: { powerW: 420 } };
+    assert.equal(check('hp-meter', [meter]).detail, 'meter offline since 12:34 (Oslo)');
+    assert.equal(check('hp-meter', [meter]).level, 'WARN');
+    assert.equal(check('hp-meter', [{ ...meter, connection: 'CONNECTED', offlineSince: null }]).level, 'OK');
+    assert.equal(check('hp-meter', [{ connection: 'CONNECTED', lastData: now - 6 * MIN }]).level, 'WARN');
 });
 
 test('notification health fails only on new errors from the GX notification output', () => {
@@ -173,7 +212,7 @@ test('remote samples collect configured GETs and D-Bus values, persist bounded h
         '/context/node/hpa-fn-01/heat': {},
         '/context/flow/target-tab/dhwView': { ...view, recentCurveChanges: [change],
             ownerCurveResult: { ok: false, text: 'did not confirm', requestId: 'private-id' } },
-        '/context/flow/target-tab/heatPump': { hp },
+        '/context/flow/target-tab/heatPump': { hp, meter: { connection: 'CONNECTED', lastData: now - 1000, reading: { powerW: 420 } } },
         '/context/flow/target-tab/bmsWatchdogState': { status: 'ok', checkedAt: new Date(now - MIN).toISOString() }
     };
     const options = { file, now, readLog: () => [baseline], readDbus: match => {

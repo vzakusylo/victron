@@ -4,8 +4,9 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { versions } = require('../infra-version.js');
 const { differences, fingerprints } = require('./whole-flow.js');
+const { healthDiagnostics, formatDiagnostics } = require('./post-deploy-health.js');
 
-// Only counts, validated commit IDs and addition metadata from Git may leave the private run folder.
+// Only validated commit IDs may leave the private pre-deploy summary.
 function publicSummary(before, { commit, mode, outcome, version }) {
     if (!/^[0-9a-f]{40}$/.test(commit || '')) throw new Error('Expected a full deployment commit SHA.');
     if (!['dry-run', 'apply'].includes(mode)) throw new Error('Unexpected deployment mode.');
@@ -105,7 +106,7 @@ function formatReport(report) {
             for (const node of nodes) lines.push(`- ${label}: ` + escape(JSON.stringify(node)));
         }
     }
-    return lines.join('\n') + '\n';
+    return [...lines, '', ...formatDiagnostics(report.healthDiagnostics)].join('\n') + '\n';
 }
 
 module.exports = { publicSummary, repositoryChanges, formatReport, plannedChanges };
@@ -124,6 +125,9 @@ if (require.main === module) {
     report.changes = repositoryChanges(report.previous, report.commit);
     report.repositoryVersion = versions();
     report.flow = plannedChanges(runFolder, report.commit);
+    const healthFile = process.env.HEALTH_REPORT;
+    report.healthDiagnostics = healthDiagnostics(healthFile && fs.existsSync(healthFile)
+        ? JSON.parse(fs.readFileSync(healthFile, 'utf8')) : null);
     fs.writeFileSync(output, JSON.stringify(report, null, 2) + '\n');
     process.stdout.write(formatReport(report));
 }
