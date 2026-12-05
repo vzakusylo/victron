@@ -6,6 +6,7 @@ const { loadNode } = require('./harness');
 
 function controller(at = '2026-12-04T18:57:00+01:00') {
     const node = loadNode('01 Battery + Grid Controller.js');
+    node.flow.set('controllerConstantsOverrides', { HOUR_BUDGET_ENABLED: 0 });
     const start = Date.parse(at);
     node.flow.set('highVoltageSettings', { start: 55, release: 54.8, full: 55.8,
         forceChargeEnabled: true, forceChargeGridW: 1353,

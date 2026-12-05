@@ -1,6 +1,9 @@
 # GRID-HOUR-BUDGET: requirement (owner, 5 Dec, v2, for review)
 
-Status: draft for the owner's review; not implemented. Backlog row `GRID-HOUR-BUDGET`.
+Status: implementation in draft PR #245 (d#286), not deployed. Backlog row `GRID-HOUR-BUDGET`.
+
+First deploy: `HOUR_BUDGET_ENABLED` defaults to `0`. The fixed controller retains actuator control while the
+hour log records measured import. Set it to `1` only after reviewing the hour log.
 
 ## Today (d#285)
 - Fixed setpoint: winter day 4950 W (tier 5000 − margin 50), summer 1950 W; night higher (billed at 70 %).
