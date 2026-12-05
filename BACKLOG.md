@@ -62,6 +62,8 @@ One PR at a time, in this order; each opens as a draft, Claude reviews before me
 
 - **GRID-D283-HEALTH** — #243. Deploy run 47418547935 applied d#283. The owner confirmed the SA1 meter logged a disconnected GET every 30 seconds; the two original owned errors rotated out and remain unidentified. The fix gates GETs on the connection output, backs off the Tuya node's native reconnect timer, and shows the outage time on the dashboard and health report. Future health reports and deploy summaries list redacted per-node diagnostics with counts and first/last timestamps. Live verification and `force-charge-tier-spike.yml` remain pending; no classification change.
 
+- **DEPLOY-FORCE** — in progress, branch `deploy-force`; draft after GRID-HOUR-BUDGET, before F6-SNAPSHOTS. Add a manual unit-and-review gate that can skip Test GX verification without bypassing owner approval, drift checks, or deploy safety checks.
+
 - **GRID-IMPORT-POLICY** — owner decision after GRID-LIVE-RECORD captures a comparable event: whether to trade charge recovery for a stricter import target or reduce the VE.Bus current limit. Review measured load, discharge headroom, and ESS/DVCC tracking first.
 
 ### Priority plan: test first, then split (decision 2026-11-21, [docs/test-first-performance-plan.md](docs/test-first-performance-plan.md))

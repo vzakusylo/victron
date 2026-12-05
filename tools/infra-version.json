@@ -1,5 +1,5 @@
 {
-  "i": 115,
+  "i": 116,
   "changes": [
     {
       "i": 1,
@@ -690,6 +690,12 @@
       "date": "2026-12-05",
       "pr": null,
       "what": "Verify hour-budget logging and account for restart gaps"
+    },
+    {
+      "i": 116,
+      "date": "2026-12-05",
+      "pr": null,
+      "what": "Add manual GX force deploy gate"
     }
   ]
 }
