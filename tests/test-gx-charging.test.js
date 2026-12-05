@@ -5,7 +5,8 @@ const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 const {
-    assertChangedWrites, assertOutputs, ScenarioAssertionError, createAdmin, faketimeRate, loadScenarios, parseDuration, runScenario
+    assertChangedWrites, assertOutputs, ScenarioAssertionError, createAdmin, faketimeRate, loadScenarios, parseDuration,
+    runScenario, runScenarios
 } = require('../tools/test-gx/run-scenarios');
 const { preserveController, CONTEXT_KEYS, contextBridgeSource } = require('../tools/test-gx/scenario-controller');
 const { loadNode, loadGrid } = require('./harness');
@@ -173,6 +174,10 @@ test('charging stops Node-RED and resets actuators before startup, so a precedin
         }
     };
     await runScenario(scenario, options);
+    assert.deepEqual(calls.slice(0, 3), ['stop', ['/reset', { outputs: true }],
+        ['start', scenario.faketime, { hourBudget: false }]]);
+    calls.length = 0;
+    await runScenarios([scenario], options);
     assert.deepEqual(calls.slice(0, 3), ['stop', ['/reset', { outputs: true }],
         ['start', scenario.faketime, { hourBudget: false }]]);
     applyOutput = false;
