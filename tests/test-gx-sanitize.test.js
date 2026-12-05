@@ -82,20 +82,28 @@ test('stops (exit 3) when a token is left in flows.json or in tools/', () => {
   }
 });
 
-test('compressed recorder logs survive sanitization and are scanned after decompression', () => {
+test('compressed recorder and day logs survive sanitization and are scanned after decompression', () => {
   const zlib = require('node:zlib');
   const ip = '192.168.1.123';
+  const logs = {
+    'heatpump/2099-01-01/00.csv.gz': '#hp1 t,st,108\n0,C,46\n# ' + ip + '\n',
+    'air/2099-01-01.csv.gz': '01:00:00,400,0,0,30,21,45\n',
+    'automations/2099-01-01.jsonl.gz': JSON.stringify({ text: ip }) + '\n',
+    'sensor-events/2099-01-01.jsonl.gz': JSON.stringify({ dps: { 101: 'pir', ip } }) + '\n'
+  };
   const tar = makeBackup('gzip-log', {
     'grid-control-config/example.json': JSON.stringify({ ip }),
-    'grid-control-logs/heatpump/2099-01-01/00.csv.gz': zlib.gzipSync(Buffer.from('#hp1 t,st,108\n0,C,46\n# ' + ip + '\n')),
+    ...Object.fromEntries(Object.entries(logs).map(([name, text]) => ['grid-control-logs/' + name, zlib.gzipSync(text)]))
   });
 
   const out = path.join(tmp, 'gzip-log-out');
   const r = run(tar, out);
   assert.strictEqual(r.status, 0, r.stderr);
-  const text = zlib.gunzipSync(fs.readFileSync(path.join(out, 'nodered', 'grid-control-logs', 'heatpump', '2099-01-01', '00.csv.gz'))).toString();
-  assert.ok(text.includes('0,C,46'));
-  assert.ok(!text.includes(ip));
+  for (const [name, original] of Object.entries(logs)) {
+    const text = zlib.gunzipSync(fs.readFileSync(path.join(out, 'nodered', 'grid-control-logs', name))).toString();
+    assert.ok(text.includes(original.split(ip)[0]));
+    assert.ok(!text.includes(ip));
+  }
   const leak = makeBackup('gzip-leak', {
     'grid-control-logs/heatpump/2099-01-01/00.csv.gz': zlib.gzipSync(Buffer.from('http://example.test/?token=' + 'Zx9'.repeat(8))),
   });

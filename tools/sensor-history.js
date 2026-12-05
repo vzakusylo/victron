@@ -2,6 +2,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const { gunzipSync } = require('zlib');
 const DIR = process.env.VICTRON_LOG_DIR || '/data/home/nodered/grid-control-logs';
 const clock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Oslo', hourCycle: 'h23',
     year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -17,6 +18,12 @@ function validateDay(day) {
 }
 function optional(file) {
     try { return fs.readFileSync(file, 'utf8'); }
+    catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+}
+function compressedDay(file) {
+    const plain = optional(file);
+    if (plain !== null) return plain;
+    try { return gunzipSync(fs.readFileSync(file + '.gz')).toString('utf8'); }
     catch (e) { if (e.code === 'ENOENT') return null; throw e; }
 }
 function listing(dir) {
@@ -117,7 +124,7 @@ function read(day, dir = DIR) {
     const recorded = jsonLines(optional(path.join(dir, 'temperatures', day + '.jsonl')), diagnostics)
         .map(row => Array.isArray(row) && row.length === 3 ? { key: row[0], t: row[1], value: row[2] } : row);
     const samples = [];
-    for (const line of (optional(path.join(dir, 'air', day + '.csv')) || '').split(/\r?\n/).filter(Boolean)) {
+    for (const line of (compressedDay(path.join(dir, 'air', day + '.csv')) || '').split(/\r?\n/).filter(Boolean)) {
         const cols = line.split(','), parts = cols[0].split(':').map(Number);
         if (!/^\d{2}:\d{2}:\d{2}$/.test(cols[0]) || parts[0] >= 24 || parts[1] >= 60 || parts[2] >= 60 ||
             (cols[5] !== undefined && cols[5] !== '' && !Number.isFinite(Number(cols[5])))) {
@@ -127,9 +134,9 @@ function read(day, dir = DIR) {
         if (cols[5] !== undefined && cols[5] !== '') samples.push({ key: 'air-monitor:Temperature', name: 'Air monitor / Temperature',
             value: Number(cols[5]), sec: parts[0] * 3600 + parts[1] * 60 + parts[2], source: 'air recorder' });
     }
-    const eventsText = optional(path.join(dir, 'sensor-events', day + '.jsonl'));
+    const eventsText = compressedDay(path.join(dir, 'sensor-events', day + '.jsonl'));
     const days = ['temperatures', 'air', 'sensor-events'].flatMap((folder) => listing(path.join(dir, folder)))
-        .map((f) => /^(\d{4}-\d{2}-\d{2})(?:\.(?:jsonl|csv))?$/.exec(f)).filter(Boolean).map((m) => m[1]);
+        .map((f) => /^(\d{4}-\d{2}-\d{2})(?:\.(?:jsonl|csv)(?:\.gz)?)?$/.exec(f)).filter(Boolean).map((m) => m[1]);
     const archiveKeys = new Set(samples.map((s) => s.key));
     samples.push(...recorded.filter((s) => !s || !archiveKeys.has(s.key)));
     return build(day, catalog, samples, jsonLines(eventsText, diagnostics), eventsText !== null, days, diagnostics.invalidRows);

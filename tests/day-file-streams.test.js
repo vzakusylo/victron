@@ -5,13 +5,28 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const zlib = require('node:zlib');
-const { loadNode } = require('./harness');
+const { loadNode, readSource } = require('./harness');
 const flows = require('../flows.json');
 
 const now = new Date(2026, 10, 25, 12).getTime();
 const day = '2026-11-25';
 const logs = '/data/home/nodered/grid-control-logs';
 const load = (name, modules) => loadNode(name, undefined, undefined, modules);
+
+function dayWriter(name, modules) {
+    const writer = load(name + '.js', modules);
+    const warnings = [], timers = [];
+    let close;
+    const start = new Function('context', 'node', 'fs', 'zlib', 'Date', 'setInterval', 'clearInterval', readSource(name + '.init.js'));
+    start(writer.context, { on: (event, handler) => { assert.equal(event, 'close'); close = handler; },
+        error: text => warnings.push(text) }, modules.fs, modules.zlib,
+    class extends Date {
+        constructor(...args) { super(...(args.length ? args : [now])); }
+        static now() { return now; }
+    }, (tick, ms) => timers.push({ tick, ms }), () => {});
+    assert.deepEqual(timers.map(({ ms }) => ms), [20000]);
+    return { ...writer, warnings, tick: timers[0].tick, close: () => new Promise(resolve => close(resolve)) };
+}
 
 function fixture(t, files) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nr8-history-'));
@@ -26,7 +41,14 @@ function fixture(t, files) {
         readdir: (file, options) => fs.promises.readdir(local(file), options),
         open: (file, flags) => { opened.push(file); return fs.promises.open(local(file), flags); },
         stat: file => fs.promises.stat(local(file)),
-        unlink: file => fs.promises.unlink(local(file))
+        unlink: file => fs.promises.unlink(local(file)),
+        access: file => fs.promises.access(local(file)),
+        mkdir: (file, options) => fs.promises.mkdir(local(file), options),
+        readFile: file => fs.promises.readFile(local(file)),
+        writeFile: (file, data) => fs.promises.writeFile(local(file), data),
+        appendFile: (file, data) => fs.promises.appendFile(local(file), data),
+        rename: (from, to) => fs.promises.rename(local(from), local(to)),
+        copyFile: (from, to) => fs.promises.copyFile(local(from), local(to))
     } } } };
 }
 
@@ -76,6 +98,15 @@ test('heat pump streams mixed gzip/plain hour files and skips cached days for su
     const previous = model.run({ ...input, payload: '#day ' + day + '\n' + first + second + '#motion available\n' + motion }, { now }).result;
     assert.deepEqual(result, previous);
     assert.equal(result.payload.chart.motion.count, 1);
+    const motionPath = `${logs}/sensor-events/${day}.jsonl`;
+    const archive = fixture(t, {
+        [`${logs}/heatpump/${day}/08.csv.gz`]: zlib.gzipSync(first),
+        [`${logs}/heatpump/${day}/09.csv`]: second,
+        [motionPath + '.gz']: zlib.gzipSync(motion)
+    });
+    const archived = load('38 Build heat pump history.js', archive.modules);
+    archived.flow.set('motionSensorId', 'motion');
+    assert.deepEqual(await archived.run(input, { now }).result, result);
     stream.flow.set('hpDayCache2', { [old]: { cachedTest: true } });
     opened.length = 0;
     const summary = await stream.run({ topic: 'summary' }, { now }).result;
@@ -127,6 +158,86 @@ test('live automation log keeps recent day counts without losing selected-day ev
     assert.deepEqual(result[0].log.days[0], { day, count: 2 });
     assert.deepEqual(result[0].log.items.map(item => item.text), ['observation', 'latest']);
     assert.ok(result[0].log.days.slice(1).every(entry => entry.count === 1));
+});
+
+test('day writers batch appends, archive closed days losslessly, and prune only expired days', async t => {
+    const old = `${logs}/automations/2026-11-24.jsonl`;
+    const sensorOld = `${logs}/sensor-events/2026-11-16.jsonl`;
+    const sensorOpen = `${logs}/sensor-events/2026-11-17.jsonl`;
+    const stale = `${logs}/sensor-events/2024-01-01.jsonl.gz`;
+    const air = `${logs}/air/2026-11-24.csv`;
+    const current = `${logs}/automations/${day}.jsonl`;
+    const event = JSON.stringify({ t: now - 86400000, kind: 'info', text: 'sample' }) + '\n';
+    const sample = '01:00:00,450,0,0,100,20,48\n';
+    const { local, modules } = fixture(t, {
+        [old]: event, [sensorOld]: event, [sensorOpen]: event, [stale]: zlib.gzipSync(event), [air]: sample
+    });
+
+    const writer = dayWriter('74 Append automation log', modules);
+    const first = writer.run({ filename: current, payload: event }, { now });
+    const second = writer.run({ filename: current, payload: event }, { now });
+    assert.equal(first.timers.length, 0);
+    assert.equal(second.timers.length, 0);
+    assert.equal(fs.existsSync(local(current)), false);
+    await writer.tick();
+    assert.deepEqual(writer.warnings, []);
+    assert.equal(fs.readFileSync(local(current), 'utf8'), event.repeat(2));
+    for (const file of [old, sensorOld]) {
+        assert.equal(fs.existsSync(local(file)), false);
+        assert.equal(zlib.gunzipSync(fs.readFileSync(local(file + '.gz'))).toString(), event);
+    }
+    assert.equal(fs.existsSync(local(sensorOpen)), true);
+    assert.equal(fs.existsSync(local(stale)), false);
+    const reader = load('42 Automation log.js', modules);
+    const [page] = await reader.run({ topic: 'ui', payload: { action: 'day', day: '2026-11-24' } }, { now }).result;
+    assert.equal(page.log.items.length, 1);
+    assert.deepEqual(page.log.days, [{ day, count: 2 }, { day: '2026-11-24', count: 1 }]);
+
+    const airWriter = dayWriter('75 Append air quality', modules);
+    const activeAir = `${logs}/air/${day}.csv`;
+    await airWriter.tick();
+    assert.equal(fs.existsSync(local(air)), false, 'maintenance runs even when the air monitor is idle');
+    airWriter.run({ filename: activeAir, payload: sample }, { now });
+    airWriter.run({ filename: air, payload: sample }, { now });
+    await airWriter.close();
+    assert.deepEqual(airWriter.warnings, []);
+    assert.equal(fs.readFileSync(local(activeAir), 'utf8'), sample);
+    assert.equal(fs.existsSync(local(air)), false);
+    assert.equal(zlib.gunzipSync(fs.readFileSync(local(air + '.gz'))).toString(), sample.repeat(2));
+});
+
+test('closed-day compression saves at least 30% on a synthetic day from each log', async t => {
+    const fileDay = '2026-11-16';
+    const at = now - 9 * 86400000;
+    const csv = Array.from({ length: 1440 }, (_, minute) => {
+        const clock = `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}:00`;
+        return `${clock},${430 + minute % 160},${minute % 4},${minute % 7},${100 + minute % 40},${21 + minute % 9 / 10},${44 + minute % 5}\n`;
+    }).join('');
+    const rows = (count, entry) => Array.from({ length: count }, (_, i) => JSON.stringify(entry(i)) + '\n').join('');
+    const files = {
+        [`${logs}/air/${fileDay}.csv`]: csv,
+        [`${logs}/automations/${fileDay}.jsonl`]: rows(270, i => ({
+            t: at + i * 60000, kind: i % 2 ? 'step' : 'start', rule: 'dhw', run: 'run-' + Math.floor(i / 2), live: true,
+            text: i % 2 ? 'Water temperature checked' : 'DHW controller started'
+        })),
+        [`${logs}/sensor-events/${fileDay}.jsonl`]: rows(158, i => ({
+            t: at + i * 60000, id: 'test-motion-sensor', name: 'Motion Sensor',
+            dps: { 101: i % 2 ? 'none' : 'pir', 102: 'high' }, source: 'local'
+        }))
+    };
+    const { local, modules } = fixture(t, files);
+    for (const name of ['74 Append automation log', '75 Append air quality']) {
+        const writer = dayWriter(name, modules);
+        await writer.tick();
+        assert.deepEqual(writer.warnings, []);
+    }
+    for (const [file, before] of Object.entries(files)) {
+        const after = fs.readFileSync(local(file + '.gz'));
+        const bytes = Buffer.byteLength(before);
+        t.diagnostic(`${file.split('/').at(-2)}: ${bytes} -> ${after.length} bytes/day`);
+        assert.equal(zlib.gunzipSync(after).toString(), before);
+        assert.ok(after.length < bytes * 0.7);
+    }
 });
 
 test('payback and month restore prefer CSV values over the same legacy hour', async t => {

@@ -235,7 +235,9 @@ if (tool.log) {
     const lines = args.lines === undefined ? LOG_LINES_DEFAULT : Number(args.lines);
     if (!Number.isInteger(lines) || lines < 1 || lines > LOG_LINES_MAX) return respond(400, { error: 'lines must be 1…' + LOG_LINES_MAX });
     msg.utcpPhase = 'log'; msg.utcpDay = day;
-    msg.payload = "'tail -n " + lines + ' ' + LOG_DIR + '/' + day + ".jsonl 2>/dev/null; true'";
+    const file = LOG_DIR + '/' + day + '.jsonl';
+    msg.payload = "'if [ -f " + file + ' ]; then tail -n ' + lines + ' ' + file
+        + '; elif [ -f ' + file + '.gz ]; then gzip -dc ' + file + '.gz | tail -n ' + lines + "; fi'";
     return [null, null, msg, null];
 }
 // idle periods / event lane: the dashboard's day reader and history builder (38) do the work

@@ -1,4 +1,4 @@
-// #libs [{"var":"fs","module":"fs"}]
+// #libs [{"var":"fs","module":"fs"},{"var":"zlib","module":"zlib"}]
 // #no-template-replay ["Automation log page"]
 // #bypass-exec ["Read automation log"]
 // ==========================
@@ -40,10 +40,16 @@ function pad(x) { return String(x).padStart(2, '0'); }
 function dayKey(t) { const d = new Date(t); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
 const today = dayKey(Date.now());
 
+async function* compressedHistoryLines(filename) {
+    const plain = await openHistoryFile(filename);
+    if (plain) yield* historyLines(plain);
+    else yield* historyLines(await openHistoryFile(filename + '.gz'), () => zlib.createGunzip());
+}
+
 async function readDay(day) {
     const events = [];
     let bad = 0;
-    for await (const { line } of historyLines(await openHistoryFile(`${DIR}/${day}.jsonl`))) {
+    for await (const { line } of compressedHistoryLines(`${DIR}/${day}.jsonl`)) {
         if (!line.trim()) continue;
         try {
             const event = JSON.parse(line);
@@ -54,7 +60,8 @@ async function readDay(day) {
     events.sort((a, b) => a.t - b.t);
     const files = new Map();
     for (const entry of await historyNames(DIR)) {
-        if (!entry.isFile() || !entry.name.endsWith('.jsonl')) continue;
+        const match = /^(\d{4}-\d{2}-\d{2})\.jsonl(?:\.gz)?$/.exec(entry.name);
+        if (!entry.isFile() || !match) continue;
         const filename = `${DIR}/${entry.name}`;
         let stat;
         try { stat = await fs.promises.stat(filename); }
@@ -62,24 +69,21 @@ async function readDay(day) {
         if (Date.now() - stat.mtimeMs >= (KEEP_DAYS + 1) * 86400000) {
             try { await fs.promises.unlink(filename); }
             catch (error) { if (error.code !== 'ENOENT') throw error; }
-        } else if (DAY_RE.test(entry.name.slice(0, -6))) files.set(entry.name, stat);
+        } else if (!files.has(match[1]) || entry.name.endsWith('.jsonl')) files.set(match[1], stat);
     }
     const days = [];
     const cached = context.get('dayCounts') || {};
     const dayCounts = {};
-    for (const name of [...files.keys()].sort().slice(-MAX_DAYS)) {
-        const key = name.slice(0, -6);
-        const { mtimeMs, size } = files.get(name);
+    for (const key of [...files.keys()].sort().slice(-MAX_DAYS)) {
+        const { mtimeMs, size } = files.get(key);
         const previous = cached[key];
         if (key !== today && previous?.mtimeMs === mtimeMs && previous.size === size) {
             dayCounts[key] = previous;
             days.push({ day: key, count: previous.count });
             continue;
         }
-        const file = await openHistoryFile(`${DIR}/${name}`);
-        if (!file) continue;
         let count = 0;
-        for await (const { newline } of historyLines(file)) if (newline) count++;
+        for await (const { newline } of compressedHistoryLines(`${DIR}/${key}.jsonl`)) if (newline) count++;
         if (key !== today) dayCounts[key] = { mtimeMs, size, count };
         days.push({ day: key, count });
     }
