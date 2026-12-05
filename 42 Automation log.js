@@ -35,7 +35,7 @@ const DIR = '/data/home/nodered/grid-control-logs/automations';
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_DAYS = 90;
 const KEEP_DAYS = 400;
-const configuredCap = Number(env.get('AUTOMATION_LOG_CACHE_EVENTS') ?? 2000);
+const configuredCap = Number(String(env.get('AUTOMATION_LOG_CACHE_EVENTS') ?? '').trim() || '2000');
 const eventCap = Number.isSafeInteger(configuredCap) && configuredCap >= 0 && configuredCap <= 10000 ? configuredCap : 2000;
 
 function pad(x) { return String(x).padStart(2, '0'); }
