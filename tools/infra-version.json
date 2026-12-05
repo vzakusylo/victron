@@ -1,5 +1,5 @@
 {
-  "i": 119,
+  "i": 120,
   "changes": [
     {
       "i": 1,
@@ -714,6 +714,12 @@
       "date": "2026-12-06",
       "pr": 250,
       "what": "Bound Health and Automation log storage"
+    },
+    {
+      "i": 120,
+      "date": "2026-12-06",
+      "pr": null,
+      "what": "Learn appliance load profiles from GX recordings"
     }
   ]
 }
