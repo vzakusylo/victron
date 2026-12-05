@@ -44,6 +44,9 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 
 ## 3. Production backlog
 
+- **GRID-D283-HEALTH** — In progress: `grid-1s-checks`. Deploy run 47418547935 applied d#283; its public health report gives counts only: two persistent owned errors and classified warnings rising from 3 to 123 at one per 30 s. Only the Tuya meter and missing health-history file match the warning classification, and both are polled every 30 s; the report cannot distinguish them or identify the errors. No classification change. Existing unit coverage exercises tier-guard recovery and urgent versus paced writes, and a restart before hour rollover; added measured 207 V and 245 V current-limit cases.
+- **GRID-LIVE-1S-GRAPH** — In progress: `grid-1s-checks`. Add an hour selector and 1-second power, tier, and force-charge hold plots.
+
 - **GRID-IMPORT-POLICY** — owner decision after GRID-LIVE-RECORD captures a comparable event: whether to trade charge recovery for a stricter import target or reduce the VE.Bus current limit. Review measured load, discharge headroom, and ESS/DVCC tracking first.
 
 ### Priority plan: test first, then split (decision 2026-11-21, [docs/test-first-performance-plan.md](docs/test-first-performance-plan.md))

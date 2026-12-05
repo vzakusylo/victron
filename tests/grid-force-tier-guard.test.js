@@ -16,11 +16,11 @@ function controller(at = '2026-12-04T18:57:00+01:00') {
     send('battery-consumed-ah', -105);
     send('grid-power', 4600);
     send('ac-load-power', 3600);
-    return { send, tick };
+    return { send, tick, context: node.context };
 }
 
 test('a whole-house CT step curtails force charge before the DVCC gate opens', () => {
-    const { send, tick } = controller();
+    const { send, tick, context } = controller();
     const initial = tick(0);
     assert.ok(initial[0].payload > 0);
     assert.equal(initial[7].tick.decision.windowName, 'FORCE-CHARGE');
@@ -33,6 +33,8 @@ test('a whole-house CT step curtails force charge before the DVCC gate opens', (
     assert.deepEqual(outputs[10], { topic: 'charge-current-limit', payload: 0 });
     assert.equal(outputs[11], null, 'do not bypass the ESS gate for an unchanged setpoint');
     assert.equal(tick(2)[10], null, 'do not resend the urgent reduction on each tick');
+    assert.deepEqual(send('grid-live-second', null, 2).warnings, []);
+    assert.equal(context.get('gridLiveSeconds').current.rows[0][9], 1, 'the recorder marks the active hold');
 });
 
 test('load alone trips the hold at the seasonal tier; recovery requires fresh headroom', () => {
