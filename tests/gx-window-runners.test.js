@@ -10,6 +10,7 @@ const { spawnSync, execFileSync } = require('node:child_process');
 const { ROOT } = require('./harness');
 const { judge, format, defrostIntervalMin } = require('../tools/gx/window.js');
 const { publicSummary, repositoryChanges, formatReport } = require('../tools/gx/deploy-report.js');
+const { evaluate } = require('../tools/gx/post-deploy-health.js');
 
 const MIN = 60000;
 const NOW = new Date(2026, 10, 15, 1, 22).getTime();
@@ -332,6 +333,7 @@ test('deployment changelog and workflow command use recorded Git commits and rep
     fs.mkdirSync(path.dirname(script),{recursive:true});
     fs.copyFileSync(path.join(ROOT,'tools','gx','deploy-report.js'),script);
     fs.copyFileSync(path.join(ROOT,'tools','gx','whole-flow.js'),path.join(root,'tools','gx','whole-flow.js'));
+    fs.copyFileSync(path.join(ROOT,'tools','gx','post-deploy-health.js'),path.join(root,'tools','gx','post-deploy-health.js'));
     fs.copyFileSync(path.join(ROOT,'tools','infra-version.js'),path.join(root,'tools','infra-version.js'));
     fs.writeFileSync(path.join(root,'flows.json'),JSON.stringify([{ type: 'tab', label: 'd#210 fixture' }]));
     fs.writeFileSync(path.join(root,'tools','infra-version.json'),JSON.stringify({
@@ -344,10 +346,18 @@ test('deployment changelog and workflow command use recorded Git commits and rep
         live:{source:{dashboard:first,automations:second},label:privateValue},
         code:[privateValue],trailing:[],config:[],onlyLive:[],onlyRepo:[],liveOnlyLines:[]
     }));
+    const secretHost = ['internal-gx', 'local'].join('.');
+    const checks = evaluate({ checks: [{ id: 'node-errors', name: 'Owned errors', source: 'log',
+        condition: 'ownedErrors', pattern: '\\[error\\] \\[([^\\]]+)\\]\\s*(.*)', warningSources: [], severity: 'FAIL', graceMin: 0 }] },
+    new Map([['log', { covered: true, entries: [{ at: NOW, line: `[error] [function:Example] connection to ${secretHost} failed | retry` }] }]]),
+    { now: NOW, restartedAt: NOW, owned: [{ id: 'example-id', name: 'Example', labels: ['function:Example'] }] });
+    const health = path.join(root, 'health.json');
+    fs.writeFileSync(health, JSON.stringify({ samples: [{ at: NOW, checks }, { at: NOW + MIN, checks: [] }] }));
     for (const [mode,outcome,version] of [['apply','success','stable'],['dry-run','failure','test']]) {
         const output = path.join(root,mode+'.json');
         const cli = spawnSync(process.execPath,[script,runFolder,output],{encoding:'utf8',env:{
-            ...process.env,GITHUB_SHA:third,MODE:mode,DEPLOY_OUTCOME:outcome,VERSION_TYPE:version
+            ...process.env,GITHUB_SHA:third,MODE:mode,DEPLOY_OUTCOME:outcome,VERSION_TYPE:version,
+            HEALTH_REPORT: mode === 'apply' ? health : ''
         }});
         assert.equal(cli.status,0,cli.stderr);
         const artifact = JSON.parse(fs.readFileSync(output,'utf8'));
@@ -357,6 +367,12 @@ test('deployment changelog and workflow command use recorded Git commits and rep
         assert.deepEqual(artifact.changes[1].commits.map(commit=>commit.sha),[third]);
         assert.deepEqual(artifact.changes[0].files,[{status:'M',path:'test.js'}]);
         assert.equal(artifact.flow,null);
+        assert.deepEqual(artifact.healthDiagnostics, mode === 'apply' ? {
+            at: NOW, entries: [{ kind: 'owned-error', nodeId: 'example-id', nodeName: 'Example',
+                message: 'connection to [redacted host] failed | retry', firstAt: NOW, lastAt: NOW, count: 1 }]
+        } : null);
+        if (mode === 'apply') assert.match(cli.stdout, /owned-error \| example-id \| Example \| connection to .*failed &#124; retry/);
+        assert.ok(!cli.stdout.includes(secretHost) && !JSON.stringify(artifact).includes(secretHost));
         assert.match(cli.stdout,/Fix dashboard &lt;script&gt;/);
         assert.ok(cli.stdout.includes(`Version label: **${version}**`));
         assert.match(cli.stdout, /d#210 · i#1/);
