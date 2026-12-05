@@ -5,19 +5,47 @@ power. A fixture marked `measured` is a median trace inferred from aggregate pow
 Appliance names are hypotheses matched against the [appliance table](grid-hour-budget.md#load-profiles-for-tests-owners-house-1-phase-via-the-multiplus).
 Repeated similar events improve confidence but do not independently confirm the device.
 
-## Learned from 4–5 December 2026
+## Owner-labelled kitchen session, 5 December 2026
+
+The owner-labelled capture supersedes unlabelled kitchen guesses. The capture has roughly four-second samples;
+fixture values are held until the next sample to replay at one second, not measured at one-second resolution.
+Baseline and separately labelled overlapping loads are subtracted where the capture permits.
+
+| Appliance | Profile | Capture used | Example |
+|---|---|---|---|
+| Oven | ~2.0 kW, two elements | First 42 s, including the off interval | ~0.9 kW → ~2.0 kW → off |
+| Hob | ~1.2 kW per burner; up to ~3.6 kW across three | 46 s of isolated single-burner operation; replay burners separately | Two observed on pulses, about 8 s each |
+| Microwave | ~2.0 kW startup, ~1.5 kW running; ~2.3 kW at max | 38 s of the later run; a selectable `max` variant preserves the last 9 s of the max run, after the burners switched off | ~2.02 kW → ~1.50 kW; max ~2.32 kW |
+| Kettle | ~1.2 kW | 71 s, with coffee and hob overlap subtracted using adjacent plateaus | ~1.20 kW → off |
+| Coffee maker | ~1.5 kW | 57 s after the labelled handoff, before the kettle; not an independently detected start | ~1.45–1.53 kW |
+
+These are observed windows, not inferred full-duty cycles. A duration override can truncate a measured trace but
+does not fabricate more samples.
+
+**Detector audit:** The one-second paired detector returned **0 complete events** on the native capture: it
+requires contiguous one-second input. A separate cadence-aware edge audit (adjacent samples up to 8 s apart,
+step magnitude above 600 W, same sign within ±4 s of the annotation) matched **9 of 14** annotated edges. It
+matched oven on, three burners on, max microwave on/off, burners off, later microwave on, kettle on/off, and
+one burner on. It missed the unknown pulse at its annotated time, both sides of the microwave-to-coffee
+handoff, and the approximate later microwave-on and hob-off annotations. A hit identifies a nearby aggregate
+step, not a device or an exact wattage when several loads overlap.
+
+To regenerate from the private capture:
+
+```powershell
+node tools\loads\learn-kitchen.js owner-labels\kitchen-capture-2026-12-05.csv <fresh-output-dir>
+```
+
+**Still synthetic:** EV, boiler, dishwasher, washing machine, tumble dryer, hair dryer, AC and heat pump.
+The heat pump is subtracted in the one-second learner, not learned.
+
+## Unlabelled comparison, 4–5 December 2026
 
 The learner processed 21 Oslo-hour grid files (72,319 unique recorded seconds), with heat-pump power available
 for 69,446 seconds (96%). It produced ten clusters; eight remain unnamed.
 
-| Appliance | Median power (observed range) | Duration (observed range) | Events | Confidence | First 8 seconds (W) |
-|---|---:|---:|---:|---|---|
-| Kettle | 2,024 W (1,964–2,366 W) | 157 s | 1 | Low: one matched step pair | `2326, 2366, 2307, 2243, 2196, 2148, 2089, 2084` |
-| Microwave | 1,153 W (1,069–1,202 W) | 110 s | 1 | Low: one matched step pair | `1082, 1092, 1085, 1115, 1093, 1077, 1069, 1078` |
-
-**Still synthetic:** EV, boiler, hob, oven, dishwasher, washing machine, tumble dryer, hair dryer, AC and heat pump.
-The heat pump is subtracted, not learned. The apparent 2 kW, 24-minute event was too irregular to identify as
-the boiler. Other possible matches lacked a complete or distinctive signature.
+The two tentative named clusters are not used for the kitchen fixtures. An apparent 2 kW, 24-minute event
+was too irregular to identify as the boiler.
 
 ## Re-run
 

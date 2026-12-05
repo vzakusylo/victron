@@ -4,6 +4,7 @@ const { readGrid, readHeatPump, subtractHeatPump, fillShortGaps, removeBase, det
     require('../tools/loads/learn-profiles');
 const { household } = require('./fixtures/loads/generate');
 const kettleFixture = require('./fixtures/loads/kettle.json');
+const { readCapture, sampleEdges, auditEdges, profile } = require('../tools/loads/learn-kitchen');
 
 const hour = '2026-12-05-20+1';
 const start = Date.parse('2026-12-05T19:00:00Z') / 1000;
@@ -115,4 +116,25 @@ test('household replay uses measured one-second variations with power and durati
     assert.equal(scaled[7] - baseline[7], 2 * kettleFixture.trace[0]);
     assert.equal(scaled[9], baseline[9]);
     assert.equal(measured[7 + kettleFixture.duration], baseline[7 + kettleFixture.duration]);
+});
+
+test('labelled replay holds each sample and does not credit an edge to two labels', () => {
+    const samples = readCapture('utc,gridW,loadW\n00:00:01,0,400\n00:00:05,0,1600\n00:00:09,0,1560\n00:00:13,0,400');
+    const measured = profile(samples, 5, 13, 400, 1200);
+    assert.equal(measured.source, 'measured-labelled');
+    assert.deepEqual(measured.trace, [1200, 1200, 1200, 1200, 1160, 1160, 1160, 1160]);
+    const labels = [{ name: 'kettle', second: 5, sign: 1 }, { name: 'coffee', second: 9, sign: 1 },
+        { name: 'off', second: 13, sign: -1 }];
+    assert.deepEqual(auditEdges(sampleEdges(samples), labels).map(item => item.hit), [true, false, true]);
+    assert.deepEqual(detectEvents(removeBase(samples)), []);
+});
+
+test('microwave max replay uses its labelled isolated segment and coffee uses its own trace', () => {
+    const microwave = require('./fixtures/loads/microwave.json');
+    const coffee = require('./fixtures/loads/coffee.json');
+    const baseline = household([]);
+    const trace = household([['microwave', 0, { variant: 'max' }], ['coffee', 20]]);
+    assert.equal(trace[0] - baseline[0], microwave.alternate.max.trace[0]);
+    assert.equal(trace[microwave.alternate.max.duration], baseline[microwave.alternate.max.duration]);
+    assert.equal(trace[20] - baseline[20], coffee.trace[0]);
 });

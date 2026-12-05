@@ -3,6 +3,7 @@
 
 # Local session handoff notes (may contain addresses / private details)
 HANDOFF.md
+owner-labels/
 
 # Local secrets (Tuya local keys etc.)
 .secrets/
