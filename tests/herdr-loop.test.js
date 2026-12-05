@@ -22,11 +22,18 @@ function gh {
     if ($a -like 'pr list*') { return ($fx.prs | Select-Object number, isDraft, @{n='headRefName';e={'b'}} | ConvertTo-Json -AsArray -Compress) }
     if ($a -like 'pr view*') {
         $n = [int]$args[2]; $p = $fx.prs | Where-Object number -eq $n
-        $roll = @($p.rollup | ForEach-Object { if ($_ -in 'SUCCESS','FAILURE','SKIPPED') { @{ conclusion = $_ } } else { @{ status = $_ } } })
+        $roll = @($p.rollup | ForEach-Object {
+            if ($_ -like 'state:*') { @{ state = $_.Substring(6) } }
+            elseif ($_ -in 'QUEUED','IN_PROGRESS','PENDING','WAITING') { @{ status = $_ } }
+            else { @{ conclusion = $_ } } })
         return (@{ statusCheckRollup = $roll } | ConvertTo-Json -Depth 4 -Compress)
     }
     if ($a -like 'api graphql*') { $q = $args[3]; $n = [int]([regex]::Match($q, 'pullRequest\\(number:(\\d+)').Groups[1].Value); return "$(($fx.prs | Where-Object number -eq $n).threads)" }
-    if ($a -like 'pr merge*') { Write-Host "MERGE-CALLED $($args[2])"; return }
+    if ($a -like 'pr merge*') {
+        Write-Host "MERGE-CALLED $($args[2])"
+        if ($env:LOOP_MERGE_FAILS) { $global:LASTEXITCODE = 1; return 'GraphQL: auto-merge is not allowed' }
+        return
+    }
     throw "unexpected gh $a"
 }
 function herdr { $global:LASTEXITCODE = 0; (@{ result = @{ agents = @($fx.agents) } } | ConvertTo-Json -Depth 4 -Compress) }
@@ -36,7 +43,7 @@ $extra = @{}; if ($env:LOOP_NOAUTO) { $extra.NoAutoMerge = $true }; if ($env:LOO
 & $env:LOOP_SCRIPT -Workers $fx.workers -StateDir $env:LOOP_STATE -WorktreeRoot $env:LOOP_ROOT -Seconds 1 -MaxHours 1 @extra
 `;
 
-function run(fixture, { once = true, noAuto = false, state } = {}) {
+function run(fixture, { once = true, noAuto = false, state, mergeFails = false } = {}) {
     const dir = state ?? mkdtempSync(join(tmpdir(), 'herdr-loop-'));
     const root = join(dir, 'wt');
     for (const w of fixture.workers ?? []) mkdirSync(join(root, w), { recursive: true });
@@ -46,7 +53,7 @@ function run(fixture, { once = true, noAuto = false, state } = {}) {
         env: {
             ...process.env, LOOP_FIXTURE: JSON.stringify({ workers: [], agents: [], commits: [0], prs: [], ...fixture }),
             LOOP_SCRIPT: loop, LOOP_STATE: dir, LOOP_ROOT: root,
-            LOOP_ONCE: once ? '1' : '', LOOP_NOAUTO: noAuto ? '1' : '',
+            LOOP_ONCE: once ? '1' : '', LOOP_NOAUTO: noAuto ? '1' : '', LOOP_MERGE_FAILS: mergeFails ? '1' : '',
         },
     });
     assert.equal(r.status, 0, r.stderr);
@@ -88,6 +95,38 @@ test('open review threads, drafts, failures and pending checks never enable auto
         assert.match(out, expected, `PR ${pr.number}`);
         rmSync(dir, { recursive: true, force: true });
     }
+});
+
+test('cancelled, timed-out and legacy error states count as failures, never as green', { skip: !hasPwsh }, () => {
+    for (const bad of ['TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'state:ERROR', 'state:FAILURE']) {
+        const { out, dir } = run({ prs: [{ number: 310, isDraft: false, rollup: ['SUCCESS', bad], threads: 0 }] });
+        assert.doesNotMatch(out, /MERGE-CALLED/, bad);
+        rmSync(dir, { recursive: true, force: true });
+    }
+    const pendingLegacy = run({ prs: [{ number: 311, isDraft: false, rollup: ['SUCCESS', 'state:PENDING'], threads: 0 }] });
+    assert.doesNotMatch(pendingLegacy.out, /MERGE-CALLED/);
+    rmSync(pendingLegacy.dir, { recursive: true, force: true });
+    const neutral = run({ prs: [{ number: 312, isDraft: false, rollup: ['SUCCESS', 'NEUTRAL', 'state:SUCCESS'], threads: 0 }] });
+    assert.match(neutral.out, /MERGE-CALLED 312/);
+    rmSync(neutral.dir, { recursive: true, force: true });
+});
+
+test('a failed auto-merge call is reported once and retried on the next run', { skip: !hasPwsh }, () => {
+    const fx = { prs: [{ number: 313, isDraft: false, rollup: green, threads: 0 }] };
+    const failed = run(fx, { mergeFails: true });
+    assert.match(failed.out, /MERGE-CALLED 313/);
+    assert.match(failed.out, /PR #313 auto-merge FAILED \(will retry\): GraphQL: auto-merge is not allowed/);
+    assert.doesNotMatch(readFileSync(join(failed.dir, 'herdr-loop.seen'), 'utf8'), /^auto313$/m);
+    const retried = run(fx, { state: failed.dir });
+    assert.match(retried.out, /MERGE-CALLED 313/);
+    assert.match(retried.out, /auto-merge enabled/);
+    rmSync(failed.dir, { recursive: true, force: true });
+});
+
+test('default state directory is outside the repository', () => {
+    const s = readFileSync(loop, 'utf8');
+    assert.match(s, /\[string\]\$StateDir = \(Join-Path \$HOME '\.herdr\\loop'\)/);
+    assert.doesNotMatch(s, /\$StateDir = \$PSScriptRoot/);
 });
 
 test('-NoAutoMerge reports instead of merging', { skip: !hasPwsh }, () => {
