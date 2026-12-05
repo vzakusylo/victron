@@ -1,6 +1,24 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { loadNode } = require('./harness');
+const { loadNode, readSource } = require('./harness');
+
+test('Health Storage template binds directly to the node output', () => {
+    const template = readSource('67 Health page.html');
+    const block = template.match(/<div ng-if="([^"]+)">\s*<h3>Storage<\/h3>([\s\S]*?)<\/div>/);
+    assert.ok(block, 'Storage block must have an ng-if guard');
+    assert.doesNotMatch(block[1], /\bas\b/);
+    const at = block[2].match(/\{\{\s*([\w.]+)\s*\|\s*date:/)?.[1];
+    const rows = block[2].match(/ng-repeat="row in ([\w.]+) track by row\.label"/)?.[1];
+    const node = loadNode('66 Read deploy health.js', undefined, undefined, {
+        __perfProcess: {}, fs: { lstatSync: () => undefined }
+    });
+    const scope = { msg: node.run({ topic: 'health', error: { message: 'ENOENT' } },
+        { now: 123, env: { PERF_NODES_ENABLED: 'false' } }).result };
+    const resolve = name => name?.split('.').reduce((value, key) => value?.[key], scope);
+    assert.equal(resolve(block[1]), scope.msg.payload.storage);
+    assert.equal(resolve(at), 123);
+    assert.deepEqual(resolve(rows)?.map(row => Object.keys(row)), Array(3).fill(['label', 'count', 'bytes', 'partial']));
+});
 
 test('Health samples only allowlisted files and caps directory work until the next refresh', () => {
     const root = '/data/home/nodered/';
