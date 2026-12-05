@@ -1,5 +1,5 @@
 {
-  "i": 113,
+  "i": 114,
   "changes": [
     {
       "i": 1,
@@ -675,6 +675,12 @@
     },
     {
       "i": 113,
+      "date": "2026-12-05",
+      "pr": null,
+      "what": "Hourly grid import budget and Grid dashboard"
+    },
+    {
+      "i": 114,
       "date": "2026-12-05",
       "pr": 246,
       "what": "Raspberry Pi Venus OS 4 GB image and setup scripts"
