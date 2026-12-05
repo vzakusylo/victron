@@ -125,3 +125,17 @@ test('controller resumes the checkpoint and sends exactly one failure notificati
     assert.equal(send('grid-live-second', null, 3601).result[3], null);
     assert.equal(controller.context.get('gridBudgetLastHour').status, 'FAIL');
 });
+
+test('disabling the planner restores the fixed VE.Bus limit even while budget read-back is pending', () => {
+    const controller = loadNode('01 Battery + Grid Controller.js');
+    const start = Date.parse('2026-11-16T12:00:00Z');
+    const send = (topic, payload, offset = 0) => controller.run({ topic, payload }, { now: start + offset }).result;
+    send('battery-voltage', 54);
+    send('battery-consumed-ah', -40);
+    send('grid-power', 1000);
+    send('ac-load-power', 1500);
+    assert.equal(send('grid-live-second')[2].payload, 32);
+    controller.flow.set('controllerConstantsOverrides', { HOUR_BUDGET_ENABLED: 0 });
+    assert.equal(send('grid-control-tick', null, 1000)[2].payload, 23.5);
+    assert.equal(send('grid-control-tick', null, 2000)[2], null);
+});
