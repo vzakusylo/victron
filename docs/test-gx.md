@@ -618,18 +618,20 @@ earlier red run 44573678310 was on an older `master` commit (`9fc2f5d`) and fail
 proxy function-hash check; current `master` no longer reproduces it.
 
 Run **Actions > Test GX scenarios > Run workflow** with `workflow_dispatch`. One job generates and validates the
-repository-only synthetic fixture, builds its Node-RED image, and builds or restores the pinned Venus simulator.
-Only Venus is cached across runs, by runner OS/architecture, upstream revision and the workflow hash (which
-covers the Dockerfile patch and build arguments). Both images are shared via a run-local artifact; there is no
+repository-only synthetic fixture and builds or restores both images. Venus is keyed by OS/architecture,
+upstream revision and the workflow hash. The synthetic Node-RED image uses an exact cache key covering
+the Dockerfile, entrypoint, workflow, fixture versions, package locks and generated Node-RED files.
+On a miss, its build imports and exports BuildKit layers via the GitHub Actions cache.
+Both images are shared via a run-local artifact; there is no
 registry. Use **Re-run all jobs** if the image artifact has expired (seven days).
 
-One job per scenario file runs in parallel (`scenarios (<file>)`, 45-minute limit each), on its own VM with its
+Scenario shards run in parallel (`scenarios (<file list>)`, 45-minute limit each), each on its own VM with its
 own stack. Each loads the shared images without rebuilding, generates its own test SSH client key, runs
 `run-scenarios.js --file <file>` (comma list allowed), and summarizes JUnit results with real minutes per scenario.
 Expected failures are skipped; an unexpected pass fails the job. The final required `scenarios` check passes
-only when the image job and every file job passed. The `test-gx-logs-<attempt>-<n>` artifacts retain JUnit, Compose and Node-RED logs, and the
+only when the image job and every shard passed. The `test-gx-logs-<attempt>-<n>` artifacts retain JUnit, Compose and Node-RED logs, and the
 `/writes` dump for 14 days. A new scenario file must be added to the `files` matrix (a unit test checks it).
-The run's critical path includes the shared image job and the slowest file. Charging scenarios retain their real-time pacing
+The run's critical path includes the shared image job and the slowest shard. Charging scenarios retain their real-time pacing
 and run in five matrix files; `--suite charging` selects all five locally.
 
 ### T1b timings

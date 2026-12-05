@@ -243,7 +243,7 @@ Paths below are relative to `/data/home/nodered` unless absolute. Local Docker/T
 | 8 / 8g | Scenario CI job, green | Done (#54, #72); #74 / #75 timeout cleanup |
 | 2 | Charging scenarios | Done (#55); follow-ups in section 4 |
 | 9 | Dashboard UI checks (Playwright) | Done (#56); follow-ups in section 4 |
-| 8p / T1 | Speed up Test GX; target < 20 min | Steps 1–2: parallel matrix (#87) and faster fixture fake time (#103). Remaining: Docker cache and stack reuse. See T1 below |
+| 8p / T1 | Speed up Test GX; target < 20 min | In progress: `t1-testgx-speed`. Last five master runs: 12:59–21:33 (median 16:07); the critical path is shared images → grid-reaction (heat-pump-er03 on the two older runs). Exact synthetic image cache, grouped short files and bounded local Docker commands are pending CI verification. |
 | P1/P2 | Test GX scenarios for the heating step-up and the curve monitor | In progress: #89 |
 | 3 | Boiler logic scenarios (DHW schedule, shower prep, forced-cycle stops, missing data, Tuya offline) | Done: #114 |
 | 5 | Edges: midnight, DST, month change, tariff tier change, sensor failures | Pending |

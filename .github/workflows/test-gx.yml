@@ -79,7 +79,6 @@ jobs:
           if (!/^\d+\.\d+\.\d+$/.test(nodeRed)) throw new Error('Invalid synthetic Node-RED version');
           fs.appendFileSync(process.env.GITHUB_ENV, `TEST_GX_NODERED_VERSION=${nodeRed}\n`);
           NODE
-      # Only Venus is independent of the tested commit. Never cache the fixture image across runs.
       - name: Restore Venus simulator cache
         if: steps.changes.outputs.relevant == 'true'
         id: venus-cache
@@ -167,9 +166,42 @@ jobs:
       - name: Load cached Venus simulator image
         if: steps.changes.outputs.relevant == 'true' && steps.venus-cache.outputs.cache-hit == 'true'
         run: docker load --input "$RUNNER_TEMP/test-gx-venus.tar.zst"
-      - name: Build synthetic Node-RED image
+      - name: Hash generated Node-RED fixture
         if: steps.changes.outputs.relevant == 'true'
-        run: docker compose -p test-gx -f tools/test-gx/docker-compose.yml -f "$TEST_GX_COMPOSE_OVERRIDE" build nodered
+        id: nodered-input
+        run: |
+          set -euo pipefail
+          cd tools/test-gx/fixture-synthetic
+          digest="$(find nodered -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | sha256sum)"
+          echo "fixture=${digest%% *}" >> "$GITHUB_OUTPUT"
+      - name: Restore exact synthetic Node-RED image
+        if: steps.changes.outputs.relevant == 'true'
+        id: nodered-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/test-gx-nodered.tar.zst
+          key: test-gx-nodered-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/test-gx.yml', 'tools/test-gx/Dockerfile', 'tools/test-gx/entrypoint.sh', 'tools/test-gx/fixture-versions.json', 'tools/test-gx/**/package-lock.json') }}-${{ steps.nodered-input.outputs.fixture }}
+      - name: Load cached synthetic Node-RED image
+        if: steps.nodered-cache.outputs.cache-hit == 'true'
+        run: docker load --input "$RUNNER_TEMP/test-gx-nodered.tar.zst"
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+        if: steps.changes.outputs.relevant == 'true' && steps.nodered-cache.outputs.cache-hit != 'true'
+      - name: Build synthetic Node-RED image
+        if: steps.changes.outputs.relevant == 'true' && steps.nodered-cache.outputs.cache-hit != 'true'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: tools/test-gx
+          build-contexts: backup=tools/test-gx/fixture-synthetic
+          build-args: NODERED_VERSION=${{ env.TEST_GX_NODERED_VERSION }}
+          tags: test-gx-nodered:${{ env.TEST_GX_TAG }}
+          load: true
+          cache-from: type=gha,scope=test-gx-nodered
+          cache-to: type=gha,scope=test-gx-nodered,mode=max,ignore-error=true
+      - name: Archive synthetic Node-RED image
+        if: steps.changes.outputs.relevant == 'true' && steps.nodered-cache.outputs.cache-hit != 'true'
+        run: |
+          set -o pipefail
+          docker save "test-gx-nodered:$TEST_GX_TAG" | zstd -T2 -1 -o "$RUNNER_TEMP/test-gx-nodered.tar.zst"
       - name: Verify the whole-flow deploy against Node-RED
         if: steps.changes.outputs.relevant == 'true'
         run: node tools/test-gx/check-deploy-whole-flow.js
@@ -209,7 +241,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        files: [anenji-inverter.yml, bms-watchdog.yml, charging.yml, charging-force.yml, charging-forecast.yml, charging-support.yml, charging-guards.yml, force-charge-tier-spike.yml, grid-edges.yml, grid-feedback.yml, grid-heartbeat.yml, grid-hour-budget.yml, grid-hour-budget-compat.yml, grid-isolation.yml, grid-reaction.yml, grid-stale-inputs.yml, grid-tariff.yml, defrost-outdoor.yml, dhw-defrost.yml, dhw-protection.yml, dhw-schedule.yml, heat-pump-deploy.yml, heat-pump-er03.yml, heat-pump-idle.yml, heating-curve-follow.yml, heating-curve-monitor.yml, heating-review.yml, heating-warmup.yml, heating-band.yml, heating-kick.yml, heating-defrost.yml, heating-operator-controls.yml, rooms.yml, stua-socket.yml, trivial.yml]
+        # Slow files stay parallel; the short fixtures below share the existing per-scenario reset/cleanup.
+        files: [grid-reaction.yml, grid-hour-budget.yml, grid-hour-budget-compat.yml, heat-pump-er03.yml, grid-edges.yml, charging-force.yml, charging-guards.yml, dhw-schedule.yml, charging-support.yml, heating-review.yml, heat-pump-deploy.yml, heating-curve-follow.yml, grid-stale-inputs.yml, charging.yml, dhw-defrost.yml, anenji-inverter.yml, charging-forecast.yml, heating-warmup.yml, force-charge-tier-spike.yml, heating-curve-monitor.yml, stua-socket.yml, dhw-protection.yml, grid-tariff.yml, heating-defrost.yml, grid-feedback.yml, heating-kick.yml, heating-operator-controls.yml, heat-pump-idle.yml, heating-band.yml, 'bms-watchdog.yml,defrost-outdoor.yml,grid-heartbeat.yml,grid-isolation.yml,rooms.yml,trivial.yml']
     permissions:
       contents: read
     steps:
