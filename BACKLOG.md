@@ -241,7 +241,7 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
-- **GRID-HOUR-BUDGET** — #245 (draft, awaiting review), `grid-hour-budget`, d#286 / i#113. Added [hourly import planning and measured checks](docs/grid-hour-budget.md) with a fixed-controller fallback. Moved Grid control status and the 1 s recording to the new Grid tab after Analytics, leaving Protection for HV settings. Repaired graph gaps, peak-shaving fill, axes, legend and empty summary. Plant and real-hour replay tests pass; Docker did not answer locally, so the Test GX scenarios and browser rendering are unverified. Do not auto-merge.
+- **GRID-HOUR-BUDGET** — #245 (draft, awaiting review), `grid-hour-budget`, d#286 / i#113. Added [hourly import planning and measured checks](docs/grid-hour-budget.md). First deploy keeps the fixed controller active while recording the hour log; the owner can opt in after reviewing it. Moved Grid control status and the 1 s recording to the Grid tab after Analytics, leaving Protection for HV settings, and repaired graph gaps, fill, axes, legend and empty summary. All ten plant cases and the recorded-hour replay pass. Expanded Test GX assertions and added budget-on companion cases; CI rerun pending. Do not auto-merge.
 
 - **GRID-LIVE-1S-GRAPH** — #243, d#284 / i#112. Select a saved Oslo hour or the current breached hour on Grid control status. Plot 1-second grid and AC load, tier, and recorded force-charge tier holds. Reads are capped at 1 MiB and 3,600 samples per hour; legacy files still display.
 
