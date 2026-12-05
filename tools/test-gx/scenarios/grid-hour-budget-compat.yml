@@ -13,9 +13,14 @@
   faketime: '@2026-11-16 13:00:00'
   controller: {"hourBudget":true}
   observe: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint"}]
-  initial: {"inputs":{"batt_v":54,"consumed_ah":0,"grid_w":1200,"load_w":200}}
+  initial: {"inputs":{"batt_v":54,"consumed_ah":0,"grid_w":1200,"grid_sample_dither_w":1,"load_w":200}}
   steps:
     - when: 0s
+      settle: 12s
+      expect:
+        outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","greaterThan":4950}]
+    - when: 15s
+      stale: {"system./Ac/Grid/L1/Power":60}
       settle: 20s
       expect:
         grid: [{"path":"gridBudgetPlan.flags.0","equals":"STALE"}]
