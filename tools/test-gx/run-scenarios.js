@@ -20,7 +20,8 @@ const AUTOMATIONS_NODE = 'hpa-fn-01';
 const AUTOMATIONS_FLOW = '995ac4ed6222a706';
 const BMS_VIEW = 'bmsWatchdogState';
 const GRID_BOOKKEEPING = 'grid-bookkeeping-01';
-const GRID_VIEWS = ['hourBudget', 'tariffDay', 'tariffMonth', 'gridFeedbackAlarm', 'gridTrackingView', 'gridLoopHealth', 'gridLiveView'];
+const GRID_VIEWS = ['hourBudget', 'tariffDay', 'tariffMonth', 'gridFeedbackAlarm', 'gridTrackingView', 'gridLoopHealth',
+    'gridLiveView', 'gridBudgetPlan', 'gridBudgetLastHour'];
 
 class ScenarioTimeoutError extends Error {}
 
@@ -214,10 +215,11 @@ function validateScenario(scenario, source = 'scenario') {
     }
     if (scenario.controller !== undefined && (!scenario.controller || typeof scenario.controller !== 'object' ||
         Array.isArray(scenario.controller) || !scenario.observe ||
-        Object.keys(scenario.controller).some(key => !['protection', 'forecastWatts'].includes(key)) ||
+        Object.keys(scenario.controller).some(key => !['protection', 'forecastWatts', 'hourBudget'].includes(key)) ||
+        scenario.controller.hourBudget !== undefined && typeof scenario.controller.hourBudget !== 'boolean' ||
         scenario.controller.forecastWatts !== undefined && (!Number.isFinite(scenario.controller.forecastWatts) ||
             scenario.controller.forecastWatts < 0 || scenario.controller.forecastWatts > 20000))) {
-        throw new Error(`${source} controller requires D-Bus observe selectors and supported protection/forecastWatts settings`);
+        throw new Error(`${source} controller requires D-Bus observe selectors and supported protection/forecastWatts/hourBudget settings`);
     }
     if (scenario.controller?.protection !== undefined) validateProtection(scenario.controller.protection, source);
     if (scenario.observe !== undefined && (!Array.isArray(scenario.observe) || !scenario.observe.length ||
@@ -279,10 +281,11 @@ function validateScenario(scenario, source = 'scenario') {
         }
         if (step.expect.outputs !== undefined && (!Array.isArray(step.expect.outputs) ||
             step.expect.outputs.some(item => !item || typeof item !== 'object' || Array.isArray(item) ||
-                Object.keys(item).some(key => !['service', 'path', 'value'].includes(key)) ||
+                Object.keys(item).some(key => !['service', 'path', 'value', 'lessThan', 'greaterThan'].includes(key)) ||
                 typeof item.service !== 'string' || !item.service || typeof item.path !== 'string' || !item.path ||
-                !Object.hasOwn(item, 'value')))) {
-            throw new Error(`${source} step ${index + 1} expect.outputs must contain service, path, and value`);
+                ['value', 'lessThan', 'greaterThan'].filter(key => Object.hasOwn(item, key)).length !== 1 ||
+                ['lessThan', 'greaterThan'].some(key => Object.hasOwn(item, key) && !Number.isFinite(item[key]))))) {
+            throw new Error(`${source} step ${index + 1} expect.outputs requires service, path, and one value comparison`);
         }
         const ticks = step.expect.ticks;
         if (ticks !== undefined && (!Array.isArray(ticks) || !ticks.length ||
@@ -431,10 +434,14 @@ function assertOutputs(state, expected, scenarioName, stepIndex) {
     if (!Array.isArray(state?.outputs)) throw new ScenarioAssertionError(`${scenarioName} step ${stepIndex}: /state did not return outputs`);
     for (const wanted of expected) {
         const got = state.outputs.find(output => output.service === wanted.service && output.path === wanted.path);
-        if (!got || got.error || !isEqual(got.value, wanted.value)) {
+        const limit = Object.hasOwn(wanted, 'lessThan') ? ['below', wanted.lessThan]
+            : Object.hasOwn(wanted, 'greaterThan') ? ['above', wanted.greaterThan] : null;
+        const match = limit ? Number.isFinite(got?.value) &&
+            (limit[0] === 'below' ? got.value < limit[1] : got.value > limit[1]) : isEqual(got?.value, wanted.value);
+        if (!got || got.error || !match) {
             const actual = got?.error ? `unavailable: ${got.error}` : formatValue(got?.value);
             throw new ScenarioAssertionError(
-                `${scenarioName} step ${stepIndex}: final ${JSON.stringify([wanted.service, wanted.path])} expected ${formatValue(wanted.value)}, received ${actual}`);
+                `${scenarioName} step ${stepIndex}: final ${JSON.stringify([wanted.service, wanted.path])} expected ${limit ? limit.join(' ') : formatValue(wanted.value)}, received ${actual}`);
         }
     }
 }
@@ -530,7 +537,9 @@ function runCompose(command, options = {}) {
     const result = spawnSync('docker', args, {
         cwd: composeDir,
         encoding: 'utf8',
-        env: { ...process.env, ...(options.faketime === undefined ? {} : { TEST_GX_FAKETIME: options.faketime }) },
+        env: { ...process.env,
+            ...(options.faketime === undefined ? {} : { TEST_GX_FAKETIME: options.faketime }),
+            TEST_GX_HOUR_BUDGET: options.hourBudget === undefined ? '' : String(Number(options.hourBudget)) },
         windowsHide: true
     });
     if (result.error) throw new Error(`Test GX compose ${command[0]} failed: ${result.error.message}`);
@@ -602,7 +611,9 @@ function createAdmin(baseUrl = DEFAULT_ADMIN, fetchImpl = globalThis.fetch,
                 assert.equal(encoded?.format, 'number', `Controller has not received ${input}`);
                 const actual = Number(encoded.msg);
                 const expected = normalize(inputs[input]);
-                const tolerance = input === 'grid_w' ? Math.abs(inputs.grid_sample_dither_w ?? 0) : 0;
+                const dither = input === 'grid_w' ? inputs.grid_sample_dither_w
+                    : input === 'load_w' ? inputs.load_sample_dither_w : undefined;
+                const tolerance = Math.abs(dither ?? 0);
                 assert.ok(Math.abs(actual - expected) <= tolerance,
                     `Controller received stale ${input}: expected ${expected} ± ${tolerance}, received ${actual}`);
             }
@@ -784,7 +795,7 @@ async function runScenario(scenario, options = {}) {
             }
             await applyActions(api, scenario.initial || {});
         }
-        await clock(scenario.faketime);
+        await clock(scenario.faketime, { hourBudget: scenario.controller && scenario.controller.hourBudget === true });
         stopped = false;
         if (options.waitReady !== false) {
             await waitReady(api, options.readyTimeoutMs, signal);
@@ -903,7 +914,8 @@ async function runScenario(scenario, options = {}) {
             if (step.expect.grid) {
                 const keys = [...new Set(step.expect.grid.map(item => item.path.split('.')[0]))];
                 const values = await Promise.all(keys.map(key => admin.readContext('node',
-                    ['gridFeedbackAlarm', 'gridTrackingView', 'gridLiveView'].includes(key) ? 'e4766632305fb432' :
+                    ['gridFeedbackAlarm', 'gridTrackingView', 'gridLiveView', 'gridBudgetPlan', 'gridBudgetLastHour'].includes(key)
+                        ? 'e4766632305fb432' :
                         key === 'gridLoopHealth' ? 'grid-loop-health-01' : GRID_BOOKKEEPING, key)));
                 assertView(Object.fromEntries(keys.map((key, i) => [key, values[i]])), step.expect.grid, scenario.name, index + 1);
             }
@@ -976,7 +988,7 @@ async function runScenarios(scenarios, options = {}) {
             try {
                 running = runScenario(scenario, {
                     ...options, signal: abort.signal,
-                    setFaketime: async value => { shifted = true; await setClock(value); }
+                    setFaketime: async (value, clockOptions) => { shifted = true; await setClock(value, clockOptions); }
                 });
                 running.catch(() => {});
                 await Promise.race([running, new Promise((resolve, reject) => {
