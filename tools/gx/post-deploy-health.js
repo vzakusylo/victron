@@ -62,15 +62,50 @@ function ownedErrors(entries, check, owned) {
     const pattern = new RegExp(check.pattern);
     const warningSources = check.warningSources.map(rule => ({ ...rule, pattern: new RegExp(rule.pattern) }));
     let failures = 0, warnings = 0;
-    for (const { line } of entries) {
+    const diagnostics = new Map();
+    for (const { line, at } of entries) {
         const match = pattern.exec(line);
         if (!match) continue;
         const nodes = owned.filter(n => (!check.node || n.id === check.node) && n.labels.includes(match[1]));
         if (!nodes.length) continue;
-        if (nodes.every(node => warningSources.some(rule => rule.node === node.id && rule.pattern.test(match[2])))) warnings++;
+        const warning = nodes.every(node => warningSources.some(rule => rule.node === node.id && rule.pattern.test(match[2])));
+        if (warning) warnings++;
         else failures++;
+        const kind = warning ? 'classified-warning' : 'owned-error';
+        const message = redactDiagnostic(match[2]);
+        for (const node of nodes) {
+            const key = JSON.stringify([kind, node.id, message]);
+            const diagnostic = diagnostics.get(key);
+            if (diagnostic) {
+                diagnostic.firstAt = Math.min(diagnostic.firstAt, at);
+                diagnostic.lastAt = Math.max(diagnostic.lastAt, at);
+                diagnostic.count++;
+            } else {
+                diagnostics.set(key, { kind, nodeId: node.id, nodeName: redactDiagnostic(node.name),
+                    message, firstAt: at, lastAt: at, count: 1 });
+            }
+        }
     }
-    return { failures, warnings };
+    return { failures, warnings, diagnostics: [...diagnostics.values()] };
+}
+
+function redactDiagnostic(value = '') {
+    // Sanitize before truncating so a credential crossing the preview boundary cannot leak.
+    const clean = value.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\p{C}\s]+/gu, ' ').trim()
+        .replace(/(?:-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|(?:\bssh-(?:rsa|ed25519)|\becdsa-sha2-[\w-]+)\s+\S+).*$/i, '[redacted key]')
+        .replace(/((?:\b(?:[\w-]*(?:password|passwd|secret|token|credential|local[_ -]?key|api[_ -]?key|private[_ -]?key|access[_ -]?key)|authorization|cookie|key|pwd)["']?\s*[:=]\s*|\b(?:bearer|basic)\s+|--(?:password|token|api-key|private-key)\s+)).*$/i,
+            '$1[redacted]')
+        .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi, '[redacted URL]')
+        .replace(/\b[\w.+-]+@[\w.:-]+/g, '[redacted address]')
+        .replace(/\bSHA256:[A-Za-z0-9+/=]+/gi, '[redacted fingerprint]')
+        .replace(/(?:[0-9a-f]{0,4}:){2,}[0-9a-f:.]*(?:%[\w.-]+)?/gi, '[redacted IP]')
+        .replace(/(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?/g, '[redacted IP]')
+        .replace(/\b(?:[a-z0-9_][a-z0-9_-]*\.)+[a-z][a-z0-9_-]*\b/gi, '[redacted host]')
+        .replace(/(\b(?:getaddrinfo|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ECONNREFUSED|ETIMEDOUT|host(?:name)?|server|broker)(?:\s*[:=]\s*|\s+)["']?)([\w-]+)(?=:\d+|$|[\s,;"'])/gi,
+            '$1[redacted host]')
+        .replace(/[A-Za-z0-9_+/=-]{20,}/g, '[redacted value]')
+        .replace(/\b(?=[a-z0-9]{16}\b)(?=[a-z0-9]*\d)[a-z0-9]+/gi, '[redacted value]');
+    return Array.from(clean).slice(0, 160).join('');
 }
 
 function numeric(value) {
@@ -145,10 +180,11 @@ const conditions = {
         return actual === check.expected ? ok('SerialBattery connected') : failed(check, 'SerialBattery not connected');
     },
     ownedErrors(check, [log], state) {
-        const { failures, warnings } = ownedErrors(log.entries, check, state.owned);
+        const { failures, warnings, diagnostics } = ownedErrors(log.entries, check, state.owned);
         const counts = check.node ? `${failures} node error(s)` : `${failures} owned error(s), ${warnings} classified warning(s)`;
-        if (!log.covered) return failed(check, `${counts}; log does not cover the full deploy window`);
-        return failures ? failed(check, counts) : warnings ? { level: 'WARN', detail: counts } : ok(counts);
+        const result = !log.covered ? failed(check, `${counts}; log does not cover the full deploy window`)
+            : failures ? failed(check, counts) : warnings ? { level: 'WARN', detail: counts } : ok(counts);
+        return { ...result, diagnostics };
     },
     stoppedTime(check, [log]) {
         const detail = `Flows stopped for ${(log.downtime / 1000).toFixed(1)} s`;
@@ -179,7 +215,8 @@ function sourceLabels(flows) {
     const tab = flows.find(node => node.type === 'tab' && /d#\d+/.test(node.label || ''));
     if (!tab) throw new Error('No managed d# tab in repository flows');
     return flows.filter(node => node.z === tab.id).map(node => ({
-        id: node.id, labels: [node.id, ...[node.id, node.name, node.deviceName].filter(Boolean).map(label => `${node.type}:${label}`)]
+        id: node.id, name: node.name || node.deviceName || node.type,
+        labels: [node.id, ...[node.id, node.name, node.deviceName].filter(Boolean).map(label => `${node.type}:${label}`)]
     }));
 }
 
@@ -349,10 +386,32 @@ function summary(report) {
         `Apply: ${iso(report.startedAt)} · Last sample: ${iso(latest.at)} · ${report.samples.length} sample(s)`,
         '', '| Check | Result | Detail |', '|---|---|---|',
         ...latest.checks.map(row => `| ${row.name} | ${row.level} | ${row.detail} |`), '',
+        ...formatDiagnostics(healthDiagnostics(report)), '',
         'Recent heat pump curve changes (Oslo time):',
         ...(latest.curveChanges?.length ? latest.curveChanges.map(row =>
             `- ${row.oslo} · ${typeof row.dp === 'number' ? 'P' + (row.dp - 110) : row.dp} · ${JSON.stringify(row.old)} → ${JSON.stringify(row.new)} · ${row.writer}`)
             : [latest.curveChanges ? 'None recorded' : 'Unavailable']), ''].join('\n');
+}
+
+function healthDiagnostics(report) {
+    // Samples are cumulative; do not sum them. Fall back if the last probe was unavailable.
+    for (const sample of [...(report?.samples || [])].reverse()) {
+        const check = sample.checks?.find(row => row.id === 'node-errors');
+        if (Array.isArray(check?.diagnostics)) return { at: sample.at, entries: check.diagnostics };
+    }
+    return null;
+}
+
+function formatDiagnostics(diagnostics) {
+    if (!diagnostics) return [];
+    const iso = at => new Date(at).toISOString();
+    const cell = value => String(value).replace(/&/g, '&amp;').replace(/[<>\r\n|`*_\\[\]]/g,
+        char => `&#${char.charCodeAt(0)};`);
+    return ['Owned Node-RED log diagnostics (through ' + iso(diagnostics.at) + '):',
+        ...(diagnostics.entries.length ? ['', '| Kind | Node ID | Node name | Message | First UTC | Last UTC | Count |',
+            '|---|---|---|---|---|---|---|', ...diagnostics.entries.map(row =>
+                `| ${[row.kind, row.nodeId, row.nodeName, row.message, iso(row.firstAt), iso(row.lastAt), row.count].map(cell).join(' | ')} |`)]
+            : ['None observed.'])];
 }
 
 async function main(env) {
@@ -387,4 +446,5 @@ if (require.main === module) main(process.env).then(code => { process.exitCode =
     process.exitCode = 1;
 });
 
-module.exports = { logTime, readLog, logStats, evaluate, sourceLabels, runWindow, sampleRemote, validate };
+module.exports = { logTime, readLog, logStats, evaluate, sourceLabels, runWindow, sampleRemote, validate,
+    healthDiagnostics, formatDiagnostics };
