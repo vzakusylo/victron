@@ -1,5 +1,6 @@
 // #libs [{"var":"fs","module":"fs"}]
 // #include lib/storage-health.js
+// #include lib/perf-snapshot-log.js
 // Node load: sample runtime-only counters and bounded memory hints; never send context values.
 const now = Date.now();
 const enabled = env.get('PERF_NODES_ENABLED') !== 'false';
@@ -74,6 +75,7 @@ const perf = {
     memory: memory.filter(point => point.at > now - 86400000),
     sizes: state.sizes || []
 };
+logPerfSnapshot(fs, __perfProcess, '/data/home/nodered/grid-control-logs/perf', now, perf, text => node.warn(text));
 
 // Never forward file errors, raw context or log lines to the browser.
 if (msg.error) {
