@@ -142,7 +142,7 @@ test('charging stops Node-RED and resets actuators before startup, so a precedin
     const options = {
         waitReady: false, wait: async () => {},
         stopNodeRed: async () => { calls.push('stop'); },
-        setFaketime: async value => { calls.push(['start', value]); },
+        setFaketime: async (value, options) => { calls.push(['start', value, options]); },
         api: {
             post: async (route, body) => {
                 calls.push([route, body]);
@@ -173,13 +173,14 @@ test('charging stops Node-RED and resets actuators before startup, so a precedin
         }
     };
     await runScenario(scenario, options);
-    assert.deepEqual(calls.slice(0, 3), ['stop', ['/reset', { outputs: true }], ['start', scenario.faketime]]);
+    assert.deepEqual(calls.slice(0, 3), ['stop', ['/reset', { outputs: true }],
+        ['start', scenario.faketime, { hourBudget: false }]]);
     applyOutput = false;
     await assert.rejects(runScenario(scenario, options), /expected 1 writes, received 0/);
     options.api.post = async () => { throw Error('reset unavailable'); };
     const beforeResetFailure = calls.length;
     await assert.rejects(runScenario(scenario, options), /reset unavailable/);
-    assert.deepEqual(calls.slice(beforeResetFailure), ['stop', ['start', '']]);
+    assert.deepEqual(calls.slice(beforeResetFailure), ['stop', ['start', '', undefined]]);
 });
 
 test('an abort during preserveController still lets restore() run', async () => {
