@@ -83,9 +83,9 @@ for (const scenario of loadScenarios().filter(item => item.controller &&
                 '/Ac/In/1/CurrentLimit': controller.context.get('gridCurrentLimitA')
             };
             const fractionalCurrent = {
-                'charging HV full voltage scales scheduled current': 5.1,
+                'charging HV full voltage scales scheduled current': 5.2,
                 'charging day high load reduces scheduled current proportionally': 24.5,
-                'charging HV grid support also scales the current': 2.5
+                'charging HV grid support also scales the current': 2.6
             }[scenario.name];
             if (fractionalCurrent !== undefined && step === scenario.steps[0]) {
                 assert.equal(values['/Settings/SystemSetup/MaxChargeCurrent'], fractionalCurrent);

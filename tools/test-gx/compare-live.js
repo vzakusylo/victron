@@ -81,7 +81,7 @@ function snapshot(root, key) {
     const config = file => JSON.parse(optional(path.join(root, 'grid-control-config', file)) ?? '{}');
     const grid = config('controller-constants.json');
     for (const name of ['WINTER_TARIFF_TIER', 'SUMMER_TARIFF_TIER', 'WINTER_START_MMDD', 'SUMMER_START_MMDD',
-        'WINTER_NIGHT_BONUS_PCT', 'SUMMER_NIGHT_BONUS_PCT', 'TARIFF_TIER_MARGIN_W', 'TARIFF_SEASON_FORCE',
+        'WINTER_NIGHT_BONUS_PCT', 'SUMMER_NIGHT_BONUS_PCT', 'TARIFF_TIER_MARGIN_W', 'GRID_INPUT_CAP_MARGIN_W', 'TARIFF_SEASON_FORCE',
         'TARIFF_NIGHT_BILLING_PCT']) {
         if (typeof grid[name] === 'number') result[`grid/season plan override/${name}`] = grid[name];
     }

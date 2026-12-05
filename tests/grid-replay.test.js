@@ -58,13 +58,13 @@ function replay({ protection, samples }) {
 
 const cases = ['winter-night', 'summer-export', 'force-charge', 'high-voltage'];
 
-test('grid tick reports only selected flags and preserves pre-fix actuator outputs', () => {
+test('grid tick reports only selected flags with the scheduled daytime current cap', () => {
     const force = { forceChargeEnabled: true, forceChargeGridW: 1000 };
     const cases = [
-        ['HV without CT', 55.4, { gridSupportW: 500, gridSupportMode: 'hv-only' }, false, [0, 0, 23.5], ['HV']],
+        ['HV without CT', 55.4, { gridSupportW: 500, gridSupportMode: 'hv-only' }, false, [0, 0, 21], ['HV']],
         ['manual over armed force', 55, { ...force, forceChargeLimiterEnabled: true }, true, [0, 900, null], ['MD:20A']],
         ['manual over active force', 55, { ...force, forceChargeLimiterEnabled: false }, true, [0, 900, null], ['MD:20A']],
-        ['normal force', 55, { ...force, forceChargeLimiterEnabled: false }, false, [18, 3000, 23.5], ['FC:1000W']]
+        ['normal force', 55, { ...force, forceChargeLimiterEnabled: false }, false, [18, 3000, 21], ['FC:1000W']]
     ];
     for (const [label, voltage, settings, manual, actuators, flags] of cases) {
         const node = controller();

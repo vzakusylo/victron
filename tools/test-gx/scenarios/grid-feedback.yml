@@ -8,17 +8,17 @@ steps:
   - when: 0s
     settle: 35s
     expect:
-      outputs: [{"service":"vebus","path":"/Ac/In/1/CurrentLimit","value":23.5}]
+      outputs: [{"service":"vebus","path":"/Ac/In/1/CurrentLimit","value":21}]
   # The 22:00 transition commands a new limit after the normal daytime write.
   - when: 40s
     fail: {"vebus./Ac/In/1/CurrentLimit":"ignore-write"}
     settle: 110s
     expect:
       writes: [{"service":"vebus","path":"/Ac/In/1/CurrentLimit","value":31,"applied":false},{"service":"vebus","path":"/Ac/In/1/CurrentLimit","value":31,"applied":false}]
-      outputs: [{"service":"vebus","path":"/Ac/In/1/CurrentLimit","value":23.5}]
-      grid: [{"path":"gridFeedbackAlarm.text","contains":"grid not following setpoint: VE.Bus: expected 31; read 23.5"}]
+      outputs: [{"service":"vebus","path":"/Ac/In/1/CurrentLimit","value":21}]
+      grid: [{"path":"gridFeedbackAlarm.text","contains":"grid not following setpoint: VE.Bus: expected 31; read 21"}]
   - when: 155s
     settle: 50s
     expect:
       writes: []
-      grid: [{"path":"gridFeedbackAlarm.text","contains":"grid not following setpoint: VE.Bus: expected 31; read 23.5"}]
+      grid: [{"path":"gridFeedbackAlarm.text","contains":"grid not following setpoint: VE.Bus: expected 31; read 21"}]
