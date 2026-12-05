@@ -30,9 +30,11 @@ for (const scenario of loadScenarios().filter(item => item.controller?.hourBudge
         }) }, { now: start });
         controller.flow.set('highVoltageSettings', settings.result[0].payload);
         let second = 0;
+        let gridFrozenUntil = 0;
         const tick = () => {
             const now = start + second * 1000;
             for (const [key, topic] of Object.entries(topics)) {
+                if (key === 'grid_w' && second < gridFrozenUntil) continue;
                 const dither = inputs[key === 'grid_w' ? 'grid_sample_dither_w' : 'load_sample_dither_w'];
                 const varying = (key === 'grid_w' || key === 'load_w') && dither;
                 const value = inputs[key] + (varying ? (second % 2 ? dither : -dither) : 0);
@@ -50,6 +52,9 @@ for (const scenario of loadScenarios().filter(item => item.controller?.hourBudge
             const when = parseDuration(step.when) / 1000;
             while (second < when) tick();
             Object.assign(inputs, step.inputs);
+            if (step.stale?.['system./Ac/Grid/L1/Power']) {
+                gridFrozenUntil = when + step.stale['system./Ac/Grid/L1/Power'];
+            }
             while (second <= when + parseDuration(step.settle) / 1000) tick();
             if (step.expect.outputs) {
                 const feedback = controller.context.get('gridWriteFeedback');
