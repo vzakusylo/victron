@@ -320,6 +320,26 @@ Full snapshots, node code, live labels, live-only node IDs and raw compare/deplo
 
 Configure these repository or `victron-gx` environment secrets before running it: `GX_SSH_HOST` (`root@<gx-tailscale-host>`), `GX_SSH_KEY`, `GX_SSH_KNOWN_HOSTS`, `TS_OAUTH_CLIENT_ID`, and `TS_OAUTH_SECRET`. The workflow runs only from `master`; the environment should also restrict deployments to `master` and require its configured reviewer.
 
+### Force deploy before Test GX finishes
+
+For an urgent, owner-approved deploy, choose `gate: unit-and-review` on **Deploy GX code** instead of the default
+`scenarios` option. Start with a dry run. For apply, use `confirm: deploy-gx-code` and approve the `victron-gx`
+environment as usual. For example:
+
+```powershell
+gh workflow run deploy-gx-code.yml --ref master -f mode=dry-run -f gate=unit-and-review
+gh workflow run deploy-gx-code.yml --ref master -f mode=apply -f confirm=deploy-gx-code -f gate=unit-and-review
+```
+
+The gate requires successful `check`, `tests`, and `secret-files` jobs on the current `master` SHA. It also
+requires a successful Claude `review` on that SHA or on the exact PR head that produced the merge.
+Missing, pending, or failed required checks block the run. If `master` moves before approval, start a new run
+and review a fresh dry run.
+
+The run summary warns **Test GX not verified for \<sha\>**: scenarios may be pending, failed, or missing.
+This can ship regressions the unit tests missed. Owner approval, the drift gate, the safe deployment window,
+and post-deploy health monitoring still apply. The default manual path and automatic deploy are unchanged.
+
 ### Automatic deploy after Test GX
 
 Every PR and every push to `master` starts **Test GX scenarios**. Only PR runs can skip Docker and the scenarios based on changed paths or cancel in-progress runs in their concurrency group. After a successful `master` push run, **Deploy GX code** starts automatically (`workflow_run`) with `mode=apply`, `version=test`. The `confirm` check is skipped only for this automatic path.

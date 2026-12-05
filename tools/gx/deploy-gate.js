@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// Decides whether a finished "Test GX scenarios" run may trigger the automatic GX deploy.
+// Decides whether an automatic or manual force deploy may proceed.
 // CLI: reads the triggering run and current master from env, then writes the
 // workflow outputs, a job summary and a ::warning when the deploy is skipped.
 const fs = require('node:fs');
@@ -33,10 +33,71 @@ function skip(reason) {
   return { deploy: false, reason };
 }
 
+function decideForce({ headSha, masterSha, repository }, lookup) {
+  if (!validSha(masterSha) || headSha !== masterSha) {
+    return skip('The dispatched SHA is not the current master tip. Dispatch a new run.');
+  }
+  for (const [workflow, names] of [['check.yml', ['check', 'secret-files']], ['pr-tests.yml', ['tests']]]) {
+    const jobs = lookup.masterJobs(repository, workflow, masterSha);
+    for (const name of names) {
+      if (!passed(jobs, name)) return skip(`Required check ${name} has not passed on ${masterSha}.`);
+    }
+  }
+  if (!lookup.reviewPassed(repository, masterSha)) {
+    return skip(`Required Claude review has not passed for ${masterSha} or its merged PR head.`);
+  }
+  return { deploy: true, sha: masterSha };
+}
+
+function passed(jobs, name) {
+  return jobs.some(job => job.name === name && job.conclusion === 'success');
+}
+
 const exec = (file, args) => execFileSync(file, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const git = (...args) => exec('git', args);
 const lines = text => text ? text.split(/\r?\n/) : [];
 const api = (...args) => exec('gh', ['api', ...args]);
+
+function workflowRuns(repo, workflow, sha, parameters) {
+  return lines(api('--paginate',
+    `repos/${repo}/actions/workflows/${workflow}/runs?head_sha=${sha}&${parameters}&per_page=100`,
+    '--jq', '.workflow_runs[] | {id, head_sha, head_repository, pull_requests, event, head_branch} | @json'))
+    .map(JSON.parse)
+    .filter(run => run.head_sha === sha && run.head_repository?.full_name === repo);
+}
+
+function runJobs(repo, run) {
+  return run ? lines(api('--paginate', `repos/${repo}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`,
+    '--jq', '.jobs[] | {name, conclusion} | @json')).map(JSON.parse) : [];
+}
+
+function masterJobs(repo, workflow, sha) {
+  const run = workflowRuns(repo, workflow, sha, 'branch=master&event=push')
+    .find(run => run.event === 'push' && run.head_branch === 'master');
+  return runJobs(repo, run);
+}
+
+function reviewPassed(repo, sha) {
+  const workflow = 'claude-code-review.yml';
+  if (passed(masterJobs(repo, workflow, sha), 'review')) return true;
+  const [, , head, extra] = git('rev-list', '--parents', '-n', '1', sha).split(' ');
+  if (!validSha(head) || extra) return false;
+  const prsFor = commit => lines(api('--paginate', `repos/${repo}/commits/${commit}/pulls?per_page=100`,
+    '--jq', '.[] | {number, merged_at, merge_commit_sha, base: .base.ref, head: .head.sha, branch: .head.ref, head_repo: .head.repo.full_name} | @json')).map(JSON.parse);
+  const pr = prsFor(sha).find(pr => pr.merged_at && pr.merge_commit_sha === sha &&
+    pr.base === 'master' && pr.head === head && pr.head_repo === repo);
+  if (!pr) return false;
+  const run = workflowRuns(repo, workflow, head, 'event=pull_request')
+    .find(run => run.event === 'pull_request' && run.head_branch === pr.branch &&
+      (run.pull_requests.length === 0 || run.pull_requests.some(link =>
+        link.number === pr.number && link.head.sha === head && link.base.ref === 'master')));
+  // GitHub may omit pull_requests after the merged head branch is deleted.
+  if (run?.pull_requests.length === 0) {
+    const associated = prsFor(head).filter(candidate => candidate.branch === pr.branch && candidate.head_repo === repo);
+    if (associated.length !== 1 || associated[0].number !== pr.number) return false;
+  }
+  return passed(runJobs(repo, run), 'review');
+}
 
 function eligibleHistory(tip, runGit = git) {
   // The flow blob carries d#; also stop for any unversioned change or intervening revert.
@@ -52,6 +113,8 @@ function newerAutomaticRunIds(runs, runNumber) {
 }
 
 const sources = {
+  masterJobs,
+  reviewPassed,
   isAncestor: (sha, tip) => {
     try { git('merge-base', '--is-ancestor', sha, tip); return true; }
     catch (error) { if (error.status === 1) return false; throw error; }
@@ -86,6 +149,19 @@ function recheck(input, lookup, { retry, runId, runNumber }) {
 }
 
 function main(env = process.env, lookup = sources, phase) {
+  if (phase === '--force') {
+    const result = decideForce({ headSha: env.GITHUB_SHA, masterSha: env.MASTER_SHA, repository: env.REPO }, lookup);
+    if (!result.deploy) {
+      console.error(`::error::Force deploy blocked: ${result.reason}`);
+      append(env.GITHUB_STEP_SUMMARY, `## Force deploy blocked\n\n${result.reason}\n`);
+      return 1;
+    }
+    const warning = `Test GX not verified for ${result.sha} (manual unit-and-review bypass).`;
+    console.log(`::warning::${warning}`);
+    append(env.GITHUB_STEP_SUMMARY, `## Force deploy: ${warning}\n\nUnit checks and Claude review passed. Owner approval is still required.\n`);
+    append(env.GITHUB_OUTPUT, `run=true\nsha=${result.sha}\n`);
+    return 0;
+  }
   const input = {
     conclusion: env.CONCLUSION,
     headBranch: env.HEAD_BRANCH,
@@ -117,4 +193,4 @@ function append(file, text) {
 
 if (require.main === module) process.exit(main(process.env, sources, process.argv[2]));
 
-module.exports = { decide, eligibleHistory, main, newerAutomaticRunIds, recheck };
+module.exports = { decide, decideForce, eligibleHistory, main, newerAutomaticRunIds, recheck };

@@ -3,6 +3,11 @@ name: Deploy GX code
 on:
   workflow_dispatch:
     inputs:
+      gate:
+        description: "Use unit-and-review to deploy before Test GX is verified (manual only)."
+        type: choice
+        options: [scenarios, unit-and-review]
+        default: scenarios
       mode:
         description: "Dry run changes nothing on the GX; apply deploys the selected master commit."
         type: choice
@@ -29,6 +34,7 @@ on:
 permissions:
   contents: read
   actions: read
+  pull-requests: read
 
 jobs:
   gate:
@@ -55,9 +61,20 @@ jobs:
           HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           REPO: ${{ github.repository }}
+          GATE: ${{ inputs.gate }}
         run: |
           set -euo pipefail
           if [[ "$EVENT" != "workflow_run" ]]; then
+            if [[ "$GATE" == "unit-and-review" ]]; then
+              [[ "$GITHUB_REF" == "refs/heads/master" ]] || {
+                echo "::error::Force deploy must be dispatched from master."
+                exit 1
+              }
+              git fetch --no-tags origin +refs/heads/master:refs/remotes/origin/master
+              export MASTER_SHA="$(git rev-parse origin/master)"
+              node tools/gx/deploy-gate.js --force
+              exit 0
+            fi
             echo "run=true" >> "$GITHUB_OUTPUT"
             echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
             exit 0
@@ -138,6 +155,7 @@ jobs:
         if: env.AUTO != 'true' || steps.recheck.outputs.run == 'true'
         env:
           CONFIRM: ${{ inputs.confirm }}
+          GATE: ${{ inputs.gate }}
           GX_SSH_HOST: ${{ secrets.GX_SSH_HOST }}
           GX_SSH_KEY: ${{ secrets.GX_SSH_KEY }}
           GX_SSH_KNOWN_HOSTS: ${{ secrets.GX_SSH_KNOWN_HOSTS }}
@@ -153,6 +171,13 @@ jobs:
             if [[ "$MODE" == "apply" && "$CONFIRM" != "deploy-gx-code" ]]; then
               echo "::error::Type deploy-gx-code in 'confirm' to apply changes to the GX."
               exit 1
+            fi
+            if [[ "$GATE" == "unit-and-review" ]]; then
+              git fetch --no-tags origin +refs/heads/master:refs/remotes/origin/master
+              [[ "$DEPLOY_SHA" == "$(git rev-parse origin/master)" ]] || {
+                echo "::error::Master moved while the force deploy was waiting. Dispatch a new run."
+                exit 1
+              }
             fi
           fi
           for name in GX_SSH_HOST GX_SSH_KEY GX_SSH_KNOWN_HOSTS TS_OAUTH_CLIENT_ID TS_OAUTH_SECRET; do
