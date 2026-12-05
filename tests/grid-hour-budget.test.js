@@ -134,6 +134,72 @@ test('controller resumes the checkpoint and sends exactly one failure notificati
     assert.equal(controller.context.get('gridBudgetLastHour').status, 'FAIL');
 });
 
+for (const { gap, usedWh, status } of [
+    { gap: 60, usedWh: 6900, status: 'UNVERIFIED' },
+    { gap: 10, usedWh: 7060, status: 'UNVERIFIED' },
+    { gap: 10, usedWh: 7200, status: 'FAIL' }
+]) test(`${usedWh} Wh before a ${gap}-second restart at 7 kW ends ${status}`, () => {
+    const hour = Date.parse('2026-11-16T22:00:00Z');
+    const allowanceWh = 4950 / 0.70;
+    const progress = { hour, allowanceWh, factor: 0.70, second: 3598 - gap, usedWh,
+        samples: 3599 - gap, maxW: 7000, missSeconds: 0, satSeconds: 0, staleSeconds: 0,
+        topLoads: [7000], lastPlannedW: 6900, lastWrittenW: 7000, lastMeasuredW: 6800 };
+    const fs = { readFileSync: () => JSON.stringify({ progress }),
+        promises: { mkdir: async () => {}, writeFile: async () => {}, appendFile: async () => {},
+            rename: async () => {}, readdir: async () => [] } };
+    const controller = loadNode('01 Battery + Grid Controller.js', undefined, undefined, { gridLiveFs: fs });
+    controller.flow.set('controllerConstantsOverrides', { HOUR_BUDGET_ENABLED: 1 });
+    const send = (topic, payload, second) => controller.run({ topic, payload }, { now: hour + second * 1000 });
+    // Resume one hour-second before rollover with a fresh, zero-import CT sample.
+    send('grid-power', 0, 3599);
+    send('grid-live-second', null, 3599);
+    const plan = controller.context.get('gridBudgetPlan');
+    const gapWh = gap * 7000 / 3600;
+    assert.equal(plan.usedWh, usedWh + gapWh);
+    assert.equal(controller.context.get('gridBudgetAccounting').restartGapWh, gapWh);
+    assert.equal(plan.leftWh, allowanceWh - plan.usedWh);
+    const alarm = send('grid-live-second', null, 3600).result[3];
+    if (status === 'FAIL') assert.match(alarm.payload, /Hour over budget: controller miss/);
+    else assert.equal(alarm, null);
+    assert.equal(controller.context.get('gridBudgetLastHour').status, status);
+    assert.equal(controller.context.get('gridBudgetLastHour').reason,
+        status === 'FAIL' ? 'controller miss' : 'estimated restart gap');
+});
+
+test('default log mode polls read-only telemetry and attributes an over-budget hour to proven saturation', async () => {
+    const samples = {
+        '/Info/MaxDischargeCurrent': 60, '/Io/AllowToDischarge': 1, '/Dc/Battery/Soc': 50,
+        '/Dc/Battery/Power': -3240, '/Alarms/HighTemperature': 1, '/Alarms/Overload': 0,
+        '/Ac/Out/L1/P': 8200, '/Ac/ActiveIn/L1/P': 5100, '/Dc/0/Current': -60,
+        '/Settings/CGwacs/BatteryLife/MinimumSocLimit': 20
+    };
+    const reads = [];
+    const dbus = { systemBus: () => ({
+        connection: { on() {}, stream: { end() {} } },
+        invoke({ path, member }, callback) {
+            assert.equal(member, 'GetValue');
+            reads.push(path);
+            callback(null, [null, [samples[path]]]);
+        }
+    }) };
+    const controller = loadNode('01 Battery + Grid Controller.js', undefined, undefined, { dbus });
+    const hour = Date.parse('2026-11-16T12:00:00Z');
+    const send = (topic, payload, second) => controller.run({ topic, payload }, { now: hour + second * 1000 });
+    send('grid-control-tick', null, 3598);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(reads.sort(), Object.keys(samples).sort());
+    controller.context.set('gridBudgetAccounting', { hour, allowanceWh: 4950, factor: 1, second: 3598,
+        usedWh: 5100, samples: 3599, maxW: 5100, missSeconds: 0, satSeconds: 0, staleSeconds: 0, topLoads: [] });
+    controller.context.set('gridWriteFeedback', [null, { value: 4950 }]);
+    send('battery-voltage', 54, 3599);
+    send('grid-power', 5100, 3599);
+    assert.equal(send('grid-live-second', null, 3599).result, null);
+    assert.equal(controller.context.get('gridBudgetAccounting').satSeconds, 1);
+    send('grid-live-second', null, 3600);
+    const out = send('grid-control-tick', null, 3600).result;
+    assert.match(out[3].payload, /battery\/inverter limit/);
+});
+
 test('disabling the planner restores the fixed VE.Bus limit even while budget read-back is pending', () => {
     const controller = loadNode('01 Battery + Grid Controller.js');
     controller.flow.set('controllerConstantsOverrides', { HOUR_BUDGET_ENABLED: 1 });
