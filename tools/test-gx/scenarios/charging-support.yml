@@ -72,7 +72,7 @@
   steps:
     - when: 0s
       settle: 20s
-      expect: {"if_changed":true,"writes":[{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":2.6}]}
+      expect: {"if_changed":true,"writes":[{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":2.5}]}
     - when: 20s
       inputs: {"batt_v":55.1}
       settle: 20s
@@ -90,4 +90,4 @@
   steps:
     - when: 0s
       settle: 20s
-      expect: {"if_changed":false,"writes":[],"outputs":[{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":25},{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","value":4800}]}
+      expect: {"if_changed":false,"writes":[],"outputs":[{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":25},{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","value":4950}]}

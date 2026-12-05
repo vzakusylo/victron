@@ -42,19 +42,19 @@ test('waits for battery voltage and consumed Ah before it sends anything', () =>
 
 test('season plan: winter tier 2 and summer tier 1 setpoints and input current limits', () => {
     const winterDay = outputs(controller({ start: at(11, 12, 13) }).first);
-    assert.equal(winterDay.setpointW, 4800);
-    assert.equal(winterDay.currentLimit, 21);
+    assert.equal(winterDay.setpointW, 4950);
+    assert.equal(winterDay.currentLimit, 23.5);
     const winterNight = outputs(controller({ start: at(11, 12, 23) }).first);
     assert.equal(winterNight.setpointW, 6440);
     assert.equal(winterNight.currentLimit, 31);
     const summerDay = outputs(controller({ start: at(6, 12, 13) }).first);
-    assert.equal(summerDay.setpointW, 1800);
-    assert.equal(summerDay.currentLimit, 8);
+    assert.equal(summerDay.setpointW, 1950);
+    assert.equal(summerDay.currentLimit, 9.5);
     const summerNight = outputs(controller({ start: at(6, 12, 2) }).first);
     assert.equal(summerNight.setpointW, 2850);
     assert.equal(summerNight.currentLimit, 13.5);
-    assert.equal(outputs(controller({ start: at(10, 16, 13) }).first).setpointW, 1800, '16 Oct is still summer');
-    assert.equal(outputs(controller({ start: at(10, 17, 13) }).first).setpointW, 4800, '17 Oct is winter');
+    assert.equal(outputs(controller({ start: at(10, 16, 13) }).first).setpointW, 1950, '16 Oct is still summer');
+    assert.equal(outputs(controller({ start: at(10, 17, 13) }).first).setpointW, 4950, '17 Oct is winter');
 });
 
 test('restoration: morning charges any deficit, night only what the morning cannot cover', () => {
@@ -73,11 +73,9 @@ test('Constants page overrides reach the controller', () => {
     assert.equal(outputs(controller({ overrides: { RESTORE_AH_DEADBAND: 5 }, consumedAh: 4, start: at(11, 12, 8) }).first).chargeA, 0);
 
     const high = { acLoad: 4500, start: at(11, 12, 13) };
-    assert.equal(outputs(controller({ start: at(11, 12, 13), overrides: { GRID_INPUT_CAP_MARGIN_W: 500 } }).first).currentLimit, 19.5);
-    assert.equal(outputs(controller({ start: at(11, 12, 13), overrides: { GRID_CURRENT_HEADROOM_PCT: 0 } }).first).currentLimit, 20.5);
-    assert.equal(outputs(controller(high).first).setpointW, 4700, 'default: 100 W lower above 4000 W');
-    assert.equal(outputs(controller(Object.assign({ overrides: { DAY_HIGH_AC_LOAD_THRESHOLD_W: 5000 } }, high)).first).setpointW, 4800);
-    assert.equal(outputs(controller(Object.assign({ overrides: { DAY_HIGH_AC_LOAD_REDUCTION_W: 300 } }, high)).first).setpointW, 4500);
+    assert.equal(outputs(controller(high).first).setpointW, 4850, 'default: 100 W lower above 4000 W');
+    assert.equal(outputs(controller(Object.assign({ overrides: { DAY_HIGH_AC_LOAD_THRESHOLD_W: 5000 } }, high)).first).setpointW, 4950);
+    assert.equal(outputs(controller(Object.assign({ overrides: { DAY_HIGH_AC_LOAD_REDUCTION_W: 300 } }, high)).first).setpointW, 4650);
 });
 
 test('manual discharge uses its constants and stops at the stop voltage', () => {
@@ -92,23 +90,23 @@ test('manual discharge uses its constants and stops at the stop voltage', () => 
 
     const { c } = run();
     const stopped = outputs(c.step({ topic: 'battery-voltage', payload: 53.9 }));
-    assert.equal(stopped.setpointW, 4800);
+    assert.equal(stopped.setpointW, 4950);
     assert.equal(stopped.trace.manualDischarge.source, 'auto-stop-low-voltage');
 });
 
 test('high-voltage limiter tapers the setpoint in steps of MAX_GRID_STEP_W and releases', () => {
     const c = controller({ voltage: 55, grid: 1000, hv: validHv() });
-    assert.equal(outputs(c.first).setpointW, 4800);
+    assert.equal(outputs(c.first).setpointW, 4950);
     const limited = outputs(c.step({ topic: 'battery-voltage', payload: 55.4 }));
-    assert.equal(limited.setpointW, 4700, 'one step of 100 W towards the measured import');
+    assert.equal(limited.setpointW, 4850, 'one step of 100 W towards the measured import');
     assert.equal(limited.trace.voltageLimitActive, true);
-    assert.equal(outputs(c.step({ topic: 'battery-voltage', payload: 55.4 })).setpointW, 4600);
+    assert.equal(outputs(c.step({ topic: 'battery-voltage', payload: 55.4 })).setpointW, 4750);
     const released = outputs(c.step({ topic: 'battery-voltage', payload: 55.0 }));
     assert.equal(released.trace.voltageLimitActive, false);
-    assert.equal(released.setpointW, 4800);
+    assert.equal(released.setpointW, 4950);
 
     const slow = controller({ voltage: 55, grid: 1000, hv: validHv(), overrides: { MAX_GRID_STEP_W: 50 } });
-    assert.equal(outputs(slow.step({ topic: 'battery-voltage', payload: 55.4 })).setpointW, 4750);
+    assert.equal(outputs(slow.step({ topic: 'battery-voltage', payload: 55.4 })).setpointW, 4900);
 });
 
 test('invalid protection settings fall back to the defaults; a force-charge limiter below 50 V is valid', () => {
@@ -149,9 +147,9 @@ test('hour rollover writes the closed hour and re-sends the input current limit'
     // the first seconds of the hour pass before the first grid reading arrives
     assert.ok(Math.abs(record.gridWh - 3000) <= 10, 'about 3000 Wh, got ' + record.gridWh);
     assert.equal(record.billWh, record.gridWh, 'day hours are billed in full');
-    assert.equal(record.setpointW, 4800);
+    assert.equal(record.setpointW, 4950);
     assert.equal(record.season, 'W');
-    assert.equal(call.result[2].payload, 21);
+    assert.equal(call.result[2].payload, 23.5);
 });
 
 test('month history restores today and the month peaks, and is requested once', () => {

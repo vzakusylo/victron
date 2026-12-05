@@ -241,8 +241,6 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
-- **GRID-CAP-4900** — #243, d#286 / i#112. Default day ESS targets are 4,800 W (winter) and 1,800 W (summer). Floor the VE.Bus current to 0.5 A after capping daytime input at 4,900 W / 1,900 W using measured voltage. Night targets and rounding are unchanged.
-
 - **GRID-LIVE-1S-GRAPH** — #243, d#284 / i#112. Select a saved Oslo hour or the current breached hour on Grid control status. Plot 1-second grid and AC load, tier, and recorded force-charge tier holds. Reads are capped at 1 MiB and 3,600 samples per hour; legacy files still display.
 
 - **GRID-CURRENT-VOLTAGE** (#242, d#283 · i#111) — calculate the VE.Bus current limit from the five-minute grid-voltage median, with bounded readings, stale/nominal fallback and at most one changed target per minute. Show the voltage and its source on the status page.

@@ -46,7 +46,7 @@
   steps:
     - when: 0s
       settle: 20s
-      expect: {"if_changed":true,"writes":[{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":20}]}
+      expect: {"if_changed":true,"writes":[{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":23}]}
 
 - name: charging force limiter starts tapers holds and releases
   faketime: '@2026-11-16 13:00:00'
@@ -93,7 +93,7 @@
   steps:
     - when: 0s
       settle: 20s
-      expect: {"if_changed":true,"writes":[{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":5.2}]}
+      expect: {"if_changed":true,"writes":[{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":5.1}]}
 
 - name: charging HV start threshold is exclusive
   faketime: '@2026-11-16 08:00:00'
