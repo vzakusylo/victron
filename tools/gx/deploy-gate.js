@@ -58,16 +58,16 @@ const git = (...args) => exec('git', args);
 const lines = text => text ? text.split(/\r?\n/) : [];
 const api = (...args) => exec('gh', ['api', ...args]);
 
-function workflowRuns(repo, workflow, sha, parameters) {
-  return lines(api('--paginate',
+function workflowRuns(repo, workflow, sha, parameters, readApi = api) {
+  return lines(readApi('--paginate',
     `repos/${repo}/actions/workflows/${workflow}/runs?head_sha=${sha}&${parameters}&per_page=100`,
     '--jq', '.workflow_runs[] | {id, head_sha, head_repository, pull_requests, event, head_branch} | @json'))
     .map(JSON.parse)
     .filter(run => run.head_sha === sha && run.head_repository?.full_name === repo);
 }
 
-function runJobs(repo, run) {
-  return run ? lines(api('--paginate', `repos/${repo}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`,
+function runJobs(repo, run, readApi = api) {
+  return run ? lines(readApi('--paginate', `repos/${repo}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`,
     '--jq', '.jobs[] | {name, conclusion} | @json')).map(JSON.parse) : [];
 }
 
@@ -77,26 +77,41 @@ function masterJobs(repo, workflow, sha) {
   return runJobs(repo, run);
 }
 
-function reviewPassed(repo, sha) {
+function commentReviewPassed(repo, head, readApi) {
+  const checks = lines(readApi('--paginate',
+    `repos/${repo}/commits/${head}/check-runs?check_name=review&filter=latest&per_page=100`,
+    '--jq', '.check_runs[] | {name, head_sha, conclusion, app: .app.slug, details_url} | @json')).map(JSON.parse);
+  const prefix = `https://github.com/${repo}/actions/runs/`;
+  return checks.some(check => {
+    if (check.name !== 'review' || check.head_sha !== head || check.conclusion !== 'success' ||
+        check.app !== 'github-actions' || !check.details_url?.startsWith(prefix)) return false;
+    const match = /^(\d+)\/job\/\d+$/.exec(check.details_url.slice(prefix.length));
+    if (!match) return false;
+    const run = JSON.parse(readApi(`repos/${repo}/actions/runs/${match[1]}`));
+    return run.event === 'issue_comment' && run.path === '.github/workflows/claude-code-review.yml';
+  });
+}
+
+function reviewPassed(repo, sha, { readApi = api, runGit = git, readMasterJobs = masterJobs } = {}) {
   const workflow = 'claude-code-review.yml';
-  if (passed(masterJobs(repo, workflow, sha), 'review')) return true;
-  const [, , head, extra] = git('rev-list', '--parents', '-n', '1', sha).split(' ');
+  if (passed(readMasterJobs(repo, workflow, sha), 'review')) return true;
+  const [, , head, extra] = runGit('rev-list', '--parents', '-n', '1', sha).split(' ');
   if (!validSha(head) || extra) return false;
-  const prsFor = commit => lines(api('--paginate', `repos/${repo}/commits/${commit}/pulls?per_page=100`,
+  const prsFor = commit => lines(readApi('--paginate', `repos/${repo}/commits/${commit}/pulls?per_page=100`,
     '--jq', '.[] | {number, merged_at, merge_commit_sha, base: .base.ref, head: .head.sha, branch: .head.ref, head_repo: .head.repo.full_name} | @json')).map(JSON.parse);
   const pr = prsFor(sha).find(pr => pr.merged_at && pr.merge_commit_sha === sha &&
     pr.base === 'master' && pr.head === head && pr.head_repo === repo);
   if (!pr) return false;
-  const run = workflowRuns(repo, workflow, head, 'event=pull_request')
+  const associated = prsFor(head).filter(candidate => candidate.head === head && candidate.head_repo === repo);
+  const unique = associated.length === 1 && associated[0].number === pr.number;
+  if (unique && commentReviewPassed(repo, head, readApi)) return true;
+  const run = workflowRuns(repo, workflow, head, 'event=pull_request', readApi)
     .find(run => run.event === 'pull_request' && run.head_branch === pr.branch &&
       (run.pull_requests.length === 0 || run.pull_requests.some(link =>
         link.number === pr.number && link.head.sha === head && link.base.ref === 'master')));
   // GitHub may omit pull_requests after the merged head branch is deleted.
-  if (run?.pull_requests.length === 0) {
-    const associated = prsFor(head).filter(candidate => candidate.branch === pr.branch && candidate.head_repo === repo);
-    if (associated.length !== 1 || associated[0].number !== pr.number) return false;
-  }
-  return passed(runJobs(repo, run), 'review');
+  if (run?.pull_requests.length === 0 && !unique) return false;
+  return passed(runJobs(repo, run, readApi), 'review');
 }
 
 function eligibleHistory(tip, runGit = git) {
@@ -193,4 +208,4 @@ function append(file, text) {
 
 if (require.main === module) process.exit(main(process.env, sources, process.argv[2]));
 
-module.exports = { decide, decideForce, eligibleHistory, main, newerAutomaticRunIds, recheck };
+module.exports = { decide, decideForce, eligibleHistory, main, newerAutomaticRunIds, recheck, reviewPassed };
