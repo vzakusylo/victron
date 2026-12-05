@@ -90,8 +90,7 @@ const controllerOverrides = scenarioBudget === "0" || scenarioBudget === "1"
 const budgetTick = msg.topic === "grid-live-second" &&
     Boolean(getConstants(controllerOverrides).HOUR_BUDGET_ENABLED);
 if (msg.topic === "grid-live-second" && !budgetTick) {
-    context.set("gridBudgetPlan", null);
-    context.set("gridBudgetAccounting", null);
+    if (scenarioBudget !== "0") gridBudgetSampleFromInputs(now, nowTs, getConstants(controllerOverrides));
     gridLiveSecondsTick(now, nowTs);
     return null;
 }

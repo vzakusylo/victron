@@ -123,7 +123,8 @@ test('one-second writer keeps only breached hours using the active seasonal tier
     control.flow.set('controllerConstantsOverrides', { HOUR_BUDGET_ENABLED: 0 });
     const summer = Date.parse('2026-07-16T10:00:00Z');
     const send = (topic, payload, at) => control.run({ topic, payload }, { now: at });
-    const second = at => send('grid-live-second', null, at);
+    const second = at => control.run({ topic: 'grid-live-second' },
+        { now: at, env: { TEST_GX_HOUR_BUDGET: '0' } });
     const drain = () => new Promise(resolve => setImmediate(resolve));
     for (let i = 0; i < 3600; i++) {
         const at = summer + i * 1000;
@@ -187,7 +188,7 @@ test('one-second writer keeps only breached hours using the active seasonal tier
     second(winter + 2000);
     second(winter + 4000);
     assert.equal(state.current.longestGridOver, 2, 'missing seconds break a measured over-tier run');
-    assert.deepEqual(control.run({ topic: 'grid-live-second' }, { now: winter + 5000 }).warnings, []);
+    assert.deepEqual(second(winter + 5000).warnings, []);
 });
 
 test('hour selection validates names, bounds reads, and supports both CSV headers', async () => {

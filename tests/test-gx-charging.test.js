@@ -5,14 +5,68 @@ const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 const {
-    assertChangedWrites, assertOutputs, ScenarioAssertionError, createAdmin, faketimeRate, loadScenarios, parseDuration,
+    assertChangedWrites, assertOutputs, assertView, ScenarioAssertionError, createAdmin, faketimeRate, loadScenarios, parseDuration,
     runScenario, runScenarios
 } = require('../tools/test-gx/run-scenarios');
 const { preserveController, CONTEXT_KEYS, contextBridgeSource } = require('../tools/test-gx/scenario-controller');
 const { loadNode, loadGrid } = require('./harness');
 
+for (const scenario of loadScenarios().filter(item => item.controller?.hourBudget)) {
+    test(`budget fixture decision replay: ${scenario.name}`, () => {
+        const controller = loadNode('01 Battery + Grid Controller.js');
+        controller.flow.set('controllerConstantsOverrides', { HOUR_BUDGET_ENABLED: 1 });
+        const start = new Date(scenario.faketime.slice(1, 20).replace(' ', 'T')).getTime();
+        const inputs = { ...scenario.initial.inputs };
+        const topics = { batt_v: 'battery-voltage', consumed_ah: 'battery-consumed-ah',
+            grid_w: 'grid-power', load_w: 'ac-load-power' };
+        const selectors = [
+            { service: 'settings', path: '/Settings/SystemSetup/MaxChargeCurrent' },
+            { service: 'settings', path: '/Settings/CGwacs/AcPowerSetPoint' },
+            { service: 'vebus', path: '/Ac/In/1/CurrentLimit' }
+        ];
+        const protection = loadNode('06 Apply HV settings.js');
+        const settings = protection.run({ payload: JSON.stringify({
+            start: 55.2, release: 55, full: 55.4, exportGuardEnabled: false, ...scenario.controller.protection
+        }) }, { now: start });
+        controller.flow.set('highVoltageSettings', settings.result[0].payload);
+        let second = 0;
+        const tick = () => {
+            const now = start + second * 1000;
+            for (const [key, topic] of Object.entries(topics)) {
+                const dither = inputs[key === 'grid_w' ? 'grid_sample_dither_w' : 'load_sample_dither_w'];
+                const varying = (key === 'grid_w' || key === 'load_w') && dither;
+                const value = inputs[key] + (varying ? (second % 2 ? dither : -dither) : 0);
+                if (controller.context.get(`replay:${key}`) === value) continue;
+                controller.context.set(`replay:${key}`, value);
+                controller.run({ topic, payload: value }, { now });
+            }
+            controller.run({ topic: 'grid-live-second' }, { now });
+            for (const state of controller.context.get('gridWriteFeedback')) {
+                if (state.phase === 'reading') state.reading = { value: state.value };
+            }
+            second++;
+        };
+        for (const [index, step] of scenario.steps.entries()) {
+            const when = parseDuration(step.when) / 1000;
+            while (second < when) tick();
+            Object.assign(inputs, step.inputs);
+            while (second <= when + parseDuration(step.settle) / 1000) tick();
+            if (step.expect.outputs) {
+                const feedback = controller.context.get('gridWriteFeedback');
+                const outputs = selectors.map((selector, i) => ({ ...selector, value: feedback[i].value }));
+                assertOutputs({ outputs }, step.expect.outputs, scenario.name, index + 1);
+            }
+            if (step.expect.grid) {
+                const view = Object.fromEntries(step.expect.grid.map(item => item.path.split('.')[0])
+                    .map(key => [key, controller.context.get(key)]));
+                assertView(view, step.expect.grid, scenario.name, index + 1);
+            }
+        }
+    });
+}
+
 // Read-back faults require a real D-Bus fixture; this replay covers decisions only.
-for (const scenario of loadScenarios().filter(item => item.controller &&
+for (const scenario of loadScenarios().filter(item => item.controller && !item.controller.hourBudget &&
     item.steps.some(step => step.expect.outputs || step.expect.writes) &&
     ![item.initial, ...item.steps].some(step => Object.values(step?.fail || {}).includes('ignore-write')))) {
     test(`controller fixture: ${scenario.name}`, () => {

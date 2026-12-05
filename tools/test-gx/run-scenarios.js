@@ -281,10 +281,11 @@ function validateScenario(scenario, source = 'scenario') {
         }
         if (step.expect.outputs !== undefined && (!Array.isArray(step.expect.outputs) ||
             step.expect.outputs.some(item => !item || typeof item !== 'object' || Array.isArray(item) ||
-                Object.keys(item).some(key => !['service', 'path', 'value'].includes(key)) ||
+                Object.keys(item).some(key => !['service', 'path', 'value', 'lessThan', 'greaterThan'].includes(key)) ||
                 typeof item.service !== 'string' || !item.service || typeof item.path !== 'string' || !item.path ||
-                !Object.hasOwn(item, 'value')))) {
-            throw new Error(`${source} step ${index + 1} expect.outputs must contain service, path, and value`);
+                ['value', 'lessThan', 'greaterThan'].filter(key => Object.hasOwn(item, key)).length !== 1 ||
+                ['lessThan', 'greaterThan'].some(key => Object.hasOwn(item, key) && !Number.isFinite(item[key]))))) {
+            throw new Error(`${source} step ${index + 1} expect.outputs requires service, path, and one value comparison`);
         }
         const ticks = step.expect.ticks;
         if (ticks !== undefined && (!Array.isArray(ticks) || !ticks.length ||
@@ -433,10 +434,14 @@ function assertOutputs(state, expected, scenarioName, stepIndex) {
     if (!Array.isArray(state?.outputs)) throw new ScenarioAssertionError(`${scenarioName} step ${stepIndex}: /state did not return outputs`);
     for (const wanted of expected) {
         const got = state.outputs.find(output => output.service === wanted.service && output.path === wanted.path);
-        if (!got || got.error || !isEqual(got.value, wanted.value)) {
+        const limit = Object.hasOwn(wanted, 'lessThan') ? ['below', wanted.lessThan]
+            : Object.hasOwn(wanted, 'greaterThan') ? ['above', wanted.greaterThan] : null;
+        const match = limit ? Number.isFinite(got?.value) &&
+            (limit[0] === 'below' ? got.value < limit[1] : got.value > limit[1]) : isEqual(got?.value, wanted.value);
+        if (!got || got.error || !match) {
             const actual = got?.error ? `unavailable: ${got.error}` : formatValue(got?.value);
             throw new ScenarioAssertionError(
-                `${scenarioName} step ${stepIndex}: final ${JSON.stringify([wanted.service, wanted.path])} expected ${formatValue(wanted.value)}, received ${actual}`);
+                `${scenarioName} step ${stepIndex}: final ${JSON.stringify([wanted.service, wanted.path])} expected ${limit ? limit.join(' ') : formatValue(wanted.value)}, received ${actual}`);
         }
     }
 }
@@ -606,7 +611,9 @@ function createAdmin(baseUrl = DEFAULT_ADMIN, fetchImpl = globalThis.fetch,
                 assert.equal(encoded?.format, 'number', `Controller has not received ${input}`);
                 const actual = Number(encoded.msg);
                 const expected = normalize(inputs[input]);
-                const tolerance = input === 'grid_w' ? Math.abs(inputs.grid_sample_dither_w ?? 0) : 0;
+                const dither = input === 'grid_w' ? inputs.grid_sample_dither_w
+                    : input === 'load_w' ? inputs.load_sample_dither_w : undefined;
+                const tolerance = Math.abs(dither ?? 0);
                 assert.ok(Math.abs(actual - expected) <= tolerance,
                     `Controller received stale ${input}: expected ${expected} ± ${tolerance}, received ${actual}`);
             }

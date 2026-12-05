@@ -38,7 +38,7 @@ const GROUPS = [
             { key: 'GRID_NOMINAL_VOLTAGE',      def: 230,  label: 'Grid voltage for current calc',       unit: 'V', step: 1,   min: 200, max: 250 },
             { key: 'GRID_CURRENT_HEADROOM_PCT', def: 10,   label: 'Grid current headroom over setpoint', unit: '%', step: 1,   min: 0,   max: 30 },
             { key: 'GRID_CURRENT_MAX_A',        def: 32,   label: 'Max grid input current (fuse)',       unit: 'A', step: 0.5, min: 5,   max: 50 },
-            { key: 'HOUR_BUDGET_ENABLED', def: 1, label: 'Hourly grid budget (0 off, 1 on)', unit: '', step: 1, min: 0, max: 1, kind: 'int' },
+            { key: 'HOUR_BUDGET_ENABLED', def: 0, label: 'Hourly grid budget (0 off, 1 on)', unit: '', step: 1, min: 0, max: 1, kind: 'int' },
             { key: 'HOUR_BUDGET_LOAD_WINDOW_S', def: 600, label: 'Reserve load window', unit: 's', step: 1, min: 60, max: 600 },
             { key: 'HOUR_BUDGET_GRID_WINDOW_S', def: 120, label: 'Projection and spare power window', unit: 's', step: 1, min: 30, max: 120 },
             { key: 'HOUR_BUDGET_PROJECTION_S', def: 10, label: 'Projection refresh interval', unit: 's', step: 1, min: 1, max: 60 },

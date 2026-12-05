@@ -66,20 +66,22 @@ function simulate(trace, { allowanceWh = 4950, warm = true, dcl = 85, lag = 5, r
 
 const scenarios = [
     ['dinner peak', [['hob', 300], ['hob', 530], ['oven', 0], ['kettle', 600], ['dishwasher', 720], ['heatPump', 0]]],
-    ['morning peak', [['kettle', 0], ['microwave', 20], ['hair', 90], ['boiler', 0], ['heatPump', 0]]],
+    ['morning peak', [['kettle', 0], ['microwave', 20], ['hair', 90], ['boiler', 0], ['heatPump', 0, { watts: 2000 }]]],
     ['laundry', [['washer', 0], ['dryer', 0], ['heatPump', 0]]],
     ['car and house', [['ev', 0], ['hob', 2400, { duration: 900 }], ['oven', 2400, { duration: 900 }],
         ['boiler', 900, { duration: 1800 }], ['heatPump', 0]], { allowanceWh: 4950 / 0.70 }],
     ['late spike', [['kettle', 3300], ['oven', 3300]]],
     ['early spike', [['boiler', 180, { watts: 8600, duration: 300 }], ['heatPump', 480]]],
-    ['summer solar', [['kettle', 120], ['hob', 0]], { allowanceWh: 1950, solar: 800 }],
+    ['summer solar', [['kettle', 120], ['hob', 0], ['ac', 400]], { allowanceWh: 1950, solar: 800 }],
+    ['summer night', [['ev', 0], ['heatPump', 0]], { allowanceWh: 1950 / 0.70 }],
     ['restart mid-hour', [['ev', 0], ['oven', 1100], ['heatPump', 0]], { restart: 1800 }],
     ['ESS lag', [['oven', 0], ['hob', 900], ['kettle', 1400], ['heatPump', 0]], { lag: 10, warm: false }]
 ];
 for (const [name, events, options] of scenarios) {
     test(`${name} stays within the hour allowance`, () => {
         const result = simulate(household(events, options), options);
-        assert.equal(result.status, 'PASS', `${result.usedWh} Wh`);
+        assert.ok(result.usedWh <= (options?.allowanceWh ?? 4950), `${result.usedWh} Wh`);
+        assert.equal(result.status, 'PASS');
     });
 }
 
@@ -87,8 +89,12 @@ test('winter saturation can pass; an impossible summer hour fails with the hardw
     const trace = household([['boiler', 0, { watts: 8100, duration: 1800 }]]);
     const winter = simulate(trace);
     assert.ok(winter.satSeconds > 0);
+    assert.ok(winter.usedWh <= 4950);
     assert.equal(winter.status, 'PASS');
     const summer = simulate(trace, { allowanceWh: 1950, dcl: 60 });
+    assert.ok(trace.reduce((wh, loadW) => wh + Math.max(0, loadW - 60 * 54) / 3600, 0) > 1950);
+    assert.ok(summer.satSeconds > 0);
+    assert.ok(summer.usedWh > 1950);
     assert.equal(summer.status, 'FAIL');
     assert.equal(summer.reason, 'battery/inverter limit');
 });
@@ -104,6 +110,7 @@ test('recorded Oslo night hour passes using actual measured import, not the plan
         plan = planGridHour(plan, { ...input, second, allowanceWh, usedWh, measuredW, loadW, writtenW }, C);
     }
     assert.equal(plan.usedWh, usedWh);
+    assert.ok(usedWh <= allowanceWh);
     assert.equal(checkGridHour({ usedWh, allowanceWh }, rows.length >= 3420).status, 'PASS');
 });
 
@@ -116,6 +123,7 @@ test('controller resumes the checkpoint and sends exactly one failure notificati
         promises: { mkdir: async () => {}, writeFile: async () => {}, appendFile: async () => {},
             rename: async () => {}, readdir: async () => [] } };
     const controller = loadNode('01 Battery + Grid Controller.js', undefined, undefined, { gridLiveFs: fs });
+    controller.flow.set('controllerConstantsOverrides', { HOUR_BUDGET_ENABLED: 1 });
     const send = (topic, payload, second) => controller.run({ topic, payload }, { now: hour + second * 1000 });
     send('grid-power', 3600, 1800);
     send('grid-live-second', null, 1800);
@@ -128,6 +136,7 @@ test('controller resumes the checkpoint and sends exactly one failure notificati
 
 test('disabling the planner restores the fixed VE.Bus limit even while budget read-back is pending', () => {
     const controller = loadNode('01 Battery + Grid Controller.js');
+    controller.flow.set('controllerConstantsOverrides', { HOUR_BUDGET_ENABLED: 1 });
     const start = Date.parse('2026-11-16T12:00:00Z');
     const send = (topic, payload, offset = 0) => controller.run({ topic, payload }, { now: start + offset }).result;
     send('battery-voltage', 54);
@@ -150,6 +159,21 @@ test('Test GX selects fixed mode before its first actuator write', () => {
     send('grid-power', 1000);
     send('ac-load-power', 1500);
     assert.equal(send('grid-live-second'), null);
+    const outputs = send('grid-control-tick');
+    assert.equal(outputs[1].payload, 1950);
+    assert.equal(outputs[2].payload, 9.5);
+});
+
+test('first-deploy defaults record measured import without replacing fixed setpoints', () => {
+    const controller = loadNode('01 Battery + Grid Controller.js');
+    const now = Date.parse('2026-07-16T10:00:00Z');
+    const send = (topic, payload) => controller.run({ topic, payload }, { now }).result;
+    send('battery-voltage', 54);
+    send('battery-consumed-ah', -40);
+    send('grid-power', 1800);
+    send('ac-load-power', 1500);
+    assert.equal(send('grid-live-second'), null);
+    assert.equal(controller.context.get('gridBudgetPlan').usedWh, 0.5);
     const outputs = send('grid-control-tick');
     assert.equal(outputs[1].payload, 1950);
     assert.equal(outputs[2].payload, 9.5);
