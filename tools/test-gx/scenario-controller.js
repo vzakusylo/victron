@@ -35,7 +35,8 @@ try {
             setTimeout(work, 0);
         }
     } else if (msg.payload.action === 'reset') {
-        flow.set('controllerConstantsOverrides', { HOUR_BUDGET_ENABLED: Number(msg.payload.hourBudget) });
+        flow.set('controllerConstantsOverrides', typeof msg.payload.hourBudget === 'boolean'
+            ? { HOUR_BUDGET_ENABLED: Number(msg.payload.hourBudget) } : {});
         flow.set('solarForecastToday', undefined);
         flow.set('solarForecastAdjusted', undefined);
     } else if (msg.payload.action === 'remember') {
