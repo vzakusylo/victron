@@ -134,11 +134,15 @@ test('controller resumes the checkpoint and sends exactly one failure notificati
     assert.equal(controller.context.get('gridBudgetLastHour').status, 'FAIL');
 });
 
-test('a 60-second restart gap at 7 kW consumes budget and leaves the hour unverified', () => {
+for (const { gap, usedWh, status } of [
+    { gap: 60, usedWh: 6900, status: 'UNVERIFIED' },
+    { gap: 10, usedWh: 7060, status: 'UNVERIFIED' },
+    { gap: 10, usedWh: 7200, status: 'FAIL' }
+]) test(`${usedWh} Wh before a ${gap}-second restart at 7 kW ends ${status}`, () => {
     const hour = Date.parse('2026-11-16T22:00:00Z');
     const allowanceWh = 4950 / 0.70;
-    const progress = { hour, allowanceWh, factor: 0.70, second: 3538, usedWh: 6900,
-        samples: 3539, maxW: 7000, missSeconds: 0, satSeconds: 0, staleSeconds: 0,
+    const progress = { hour, allowanceWh, factor: 0.70, second: 3598 - gap, usedWh,
+        samples: 3599 - gap, maxW: 7000, missSeconds: 0, satSeconds: 0, staleSeconds: 0,
         topLoads: [7000], lastPlannedW: 6900, lastWrittenW: 7000, lastMeasuredW: 6800 };
     const fs = { readFileSync: () => JSON.stringify({ progress }),
         promises: { mkdir: async () => {}, writeFile: async () => {}, appendFile: async () => {},
@@ -146,14 +150,20 @@ test('a 60-second restart gap at 7 kW consumes budget and leaves the hour unveri
     const controller = loadNode('01 Battery + Grid Controller.js', undefined, undefined, { gridLiveFs: fs });
     controller.flow.set('controllerConstantsOverrides', { HOUR_BUDGET_ENABLED: 1 });
     const send = (topic, payload, second) => controller.run({ topic, payload }, { now: hour + second * 1000 });
-    // Resume one hour-second before rollover with no fresh CT sample yet.
+    // Resume one hour-second before rollover with a fresh, zero-import CT sample.
+    send('grid-power', 0, 3599);
     send('grid-live-second', null, 3599);
     const plan = controller.context.get('gridBudgetPlan');
-    assert.equal(plan.usedWh, 6900 + 60 * 7000 / 3600);
+    const gapWh = gap * 7000 / 3600;
+    assert.equal(plan.usedWh, usedWh + gapWh);
+    assert.equal(controller.context.get('gridBudgetAccounting').restartGapWh, gapWh);
     assert.equal(plan.leftWh, allowanceWh - plan.usedWh);
-    assert.equal(send('grid-live-second', null, 3600).result[3], null);
-    assert.equal(controller.context.get('gridBudgetLastHour').status, 'UNVERIFIED');
-    assert.equal(controller.context.get('gridBudgetLastHour').reason, 'estimated restart gap');
+    const alarm = send('grid-live-second', null, 3600).result[3];
+    if (status === 'FAIL') assert.match(alarm.payload, /Hour over budget: controller miss/);
+    else assert.equal(alarm, null);
+    assert.equal(controller.context.get('gridBudgetLastHour').status, status);
+    assert.equal(controller.context.get('gridBudgetLastHour').reason,
+        status === 'FAIL' ? 'controller miss' : 'estimated restart gap');
 });
 
 test('default log mode polls read-only telemetry and attributes an over-budget hour to proven saturation', async () => {
