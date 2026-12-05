@@ -1,5 +1,5 @@
 {
-  "i": 117,
+  "i": 118,
   "changes": [
     {
       "i": 1,
@@ -702,6 +702,12 @@
       "date": "2026-12-05",
       "pr": null,
       "what": "Accept Claude review reruns in the force deploy gate"
+    },
+    {
+      "i": 118,
+      "date": "2026-12-05",
+      "pr": null,
+      "what": "Bound Health and Automation log storage"
     }
   ]
 }
