@@ -179,6 +179,17 @@ const conditions = {
     equals(check, [actual]) {
         return actual === check.expected ? ok('SerialBattery connected') : failed(check, 'SerialBattery not connected');
     },
+    meterOnline(check, [meter], state) {
+        if (meter?.connection === 'CONNECTED' && fresh(meter.lastData, check.maxAgeMin, state) &&
+            Number.isFinite(meter.reading?.powerW)) return ok('Meter reading is fresh');
+        if (Number.isFinite(meter?.offlineSince) && meter.offlineSince <= state.now) {
+            const since = new Intl.DateTimeFormat('en-GB', {
+                timeZone: 'Europe/Oslo', hour: '2-digit', minute: '2-digit'
+            }).format(meter.offlineSince);
+            return failed(check, `meter offline since ${since} (Oslo)`);
+        }
+        return failed(check, 'Meter reading unavailable');
+    },
     ownedErrors(check, [log], state) {
         const { failures, warnings, diagnostics } = ownedErrors(log.entries, check, state.owned);
         const counts = check.node ? `${failures} node error(s)` : `${failures} owned error(s), ${warnings} classified warning(s)`;
@@ -311,7 +322,7 @@ function validate(config) {
     if (![config.intervalMin, config.durationMin].every(value => Number.isSafeInteger(value) && value > 0) ||
         config.durationMin % config.intervalMin || !Number.isSafeInteger(config.historyLimit) || config.historyLimit < 1 ||
         !Array.isArray(config.checks) || !config.checks.length) throw new Error('Invalid health monitor schedule or history');
-    const conditionsWithAges = ['fresh', 'finite', 'ownerCurve', 'curveOffset', 'confirmed', 'watchdogOk'];
+    const conditionsWithAges = ['fresh', 'finite', 'ownerCurve', 'curveOffset', 'confirmed', 'watchdogOk', 'meterOnline'];
     const logConditions = ['ownedErrors', 'stoppedTime', 'startCount'];
     const ids = new Set();
     for (const check of config.checks) {

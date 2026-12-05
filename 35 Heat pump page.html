@@ -141,7 +141,7 @@
     <div class="hpw-card" title="Measured by the SA1 power meter ({{msg.payload.summary.powerSource || 'not connected'}}). Estimate = current × {{msg.payload.summary.compressorPowerBasis}}.">
       <div class="k">Power</div>
       <div class="v">{{msg.payload.summary.powerW === null ? '—' : (msg.payload.summary.powerW | number:0)}}<span class="u">W</span></div>
-      <div class="s"><span ng-if="msg.payload.summary.powerV !== null">{{msg.payload.summary.powerV}} V · {{msg.payload.summary.powerA}} A</span><span ng-if="msg.payload.summary.powerW === null">meter offline</span><span ng-if="msg.payload.summary.compressorPowerW !== null"><br>estimate ≈{{(msg.payload.summary.compressorPowerW / 1000) | number:2}} kW</span></div>
+      <div class="s"><span ng-if="msg.payload.summary.powerV !== null">{{msg.payload.summary.powerV}} V · {{msg.payload.summary.powerA}} A</span><span ng-if="msg.payload.summary.powerW === null">{{msg.payload.summary.meterOfflineSince == null ? 'meter reading unavailable' : 'meter offline since ' + (msg.payload.summary.meterOfflineSince | date:'HH:mm')}}</span><span ng-if="msg.payload.summary.compressorPowerW !== null"><br>estimate ≈{{(msg.payload.summary.compressorPowerW / 1000) | number:2}} kW</span></div>
     </div>
   </div>
 

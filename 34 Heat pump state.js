@@ -108,6 +108,10 @@ const CLOUD_STALE_MS = 24 * 3600 * 1000;
 
 // ---------------------------------------------------------------------------
 const now = Date.now();
+if (msg.topic === 'meter-poll') {
+    return flow.get('heatPump')?.meter?.connection === 'CONNECTED'
+        ? [null, { payload: { operation: 'GET', schema: true } }, null] : null;
+}
 const statusOnly = typeof msg.topic === 'string' && msg.topic.endsWith('-status');
 const role = statusOnly ? msg.topic.slice(0, -7) : msg.topic;
 if (!ROLES.includes(role)) {
@@ -119,11 +123,40 @@ const st = flow.get('heatPump') || {};
 ROLES.forEach((r) => { if (!st[r]) st[r] = emptyDevice(); });
 const dev = st[role];
 const p = msg.payload || {};
+let meterCommand = null;
 
 if (typeof p.state === 'string' && !p.data) {
+    if (role === 'meter' && !['CONNECTING', 'CONNECTED', 'DISCONNECTED', 'ERROR'].includes(p.state)) return null;
+    if (role === 'meter' && p.state !== dev.connection) {
+        const previous = dev.connection;
+        dev.connection = p.state;
+        if (p.state === 'CONNECTED') {
+            node.log('SA1 power meter connected; periodic GET enabled');
+            dev.offlineSince = null;
+            dev.lastData = 0;
+            dev.dps = {};
+            dev.dpObservedAt = {};
+            dev.reading = null;
+            dev.retryDelay = 30000;
+        } else {
+            if (!previous || previous === 'CONNECTED') {
+                dev.offlineSince = now;
+                node.warn('SA1 power meter offline; periodic GET suspended');
+            }
+            // Adjust the palette's own retry timer rather than racing it with RECONNECT.
+            if (p.state === 'CONNECTING' && previous && previous !== 'CONNECTED') {
+                const delay = dev.retryDelay || 30000;
+                dev.retryDelay = delay === 120000 ? 300000 : Math.min(delay * 2, 300000);
+            }
+        }
+        if (p.state === 'CONNECTED' || p.state === 'CONNECTING' && previous) {
+            meterCommand = { payload: { operation: 'CONTROL', action: 'SET_RETRY_TIMEOUT', value: dev.retryDelay } };
+        }
+    }
     dev.state = p.state;
     dev.lastState = now;
 } else if (!statusOnly && p.data && typeof p.data === 'object') {
+    if (role === 'meter' && dev.connection && dev.connection !== 'CONNECTED') return null;
     const dps = p.data.dps || {};
     // reading time only for the battery sensors (46 / 44, ms). The Tuya nodes also send data.t,
     // in SECONDS: using it made hp / valve / bypass look stale (d#135 bug, fixed in d#138).
@@ -154,7 +187,7 @@ flow.set('heatPump', st);
 // Control reads the raw state above immediately; only the derived model waits.
 const pending = context.get('modelPending');
 context.set('modelPending', role);
-if (pending) return null;
+if (pending) return meterCommand ? [null, meterCommand, null] : null;
 setTimeout(() => {
     const lastRole = context.get('modelPending');
     context.set('modelPending', false);
@@ -167,4 +200,4 @@ setTimeout(() => {
     node.status({ fill: model.devices.every((x) => x.state === 'CONNECTED') ? 'green' : 'yellow', shape: 'dot', text: statusText });
     node.send([{ payload: model }, null, null]);
 }, 5000);
-return null;
+return meterCommand ? [null, meterCommand, null] : null;
