@@ -55,7 +55,7 @@ test('Health bounds memory and context sampling and only accepts allowlisted com
     let reads = 0;
     const sample = { text: 'a'.repeat(50000), get unsafe() { throw new Error('must not call getter'); } };
     sample.circular = sample;
-    const moduleOverrides = { __perfProcess: clock };
+    const moduleOverrides = { __perfProcess: clock, fs: { lstatSync: () => undefined } };
     const flow = { keys: () => Array.from({ length: 60 }, (_, i) => String(i)), get: () => { reads++; return sample; } };
     const subject = loadNode('66 Read deploy health.js', undefined, flow, moduleOverrides);
     const msg = { topic: 'health', error: { message: 'ENOENT' } };

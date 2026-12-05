@@ -1,3 +1,5 @@
+// #libs [{"var":"fs","module":"fs"}]
+// #include lib/storage-health.js
 // Node load: sample runtime-only counters and bounded memory hints; never send context values.
 const now = Date.now();
 const enabled = env.get('PERF_NODES_ENABLED') !== 'false';
@@ -11,6 +13,10 @@ if (msg.socketid || (msg.topic !== 'health' && msg.error?.source?.id !== 'health
 }
 
 const state = __perfProcess.perfNodes ??= { since: now, nodes: Object.create(null) };
+let storage = state.storage;
+if (!storage || now - storage.at >= 600000) {
+    storage = state.storage = { at: now, rows: storageHealth(fs, '/data/home/nodered', text => node.warn(text)) };
+}
 const memory = state.__mem ??= [];
 if (enabled && (state.sampledAt === undefined || now - state.sampledAt >= 600000)) {
     state.sampledAt = now;
@@ -72,12 +78,12 @@ const perf = {
 // Never forward file errors, raw context or log lines to the browser.
 if (msg.error) {
     const missing = String(msg.error.message || '').includes('ENOENT');
-    return { payload: { perf, message: missing ? 'No deployments have been monitored yet.' : 'Health history could not be read.' } };
+    return { payload: { perf, storage, message: missing ? 'No deployments have been monitored yet.' : 'Health history could not be read.' } };
 }
 try {
     const { deploys } = JSON.parse(msg.payload);
     if (!Array.isArray(deploys) || !deploys.length) throw new Error('Empty or invalid history');
-    return { payload: { perf, deploys: deploys.map(deploy => {
+    return { payload: { perf, storage, deploys: deploys.map(deploy => {
         const { id, version, startedAt, windowStartedAt, endsAt, finishedAt, samples } = deploy;
         const { at, status, checks } = samples.at(-1);
         return { id, version, startedAt, windowStartedAt, endsAt, finishedAt, at, status,
@@ -85,5 +91,5 @@ try {
     }) } };
 } catch (error) {
     node.warn('Invalid post-deploy health history: ' + error.name);
-    return { payload: { perf, message: 'Health history is invalid.' } };
+    return { payload: { perf, storage, message: 'Health history is invalid.' } };
 }
