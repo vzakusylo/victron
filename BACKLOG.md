@@ -44,6 +44,10 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 
 ## 3. Production backlog
 
+- **LOAD-PROFILES-LEARN** — in progress, branch `load-profiles-learn`: learn fixture shapes from read-only GX
+  recordings. Kettle and microwave measured; eight clusters unidentified and ten fixtures remain synthetic
+  ([results](docs/load-profiles.md)). Queued after deploy-force and f6-snapshots.
+
 ### Plan 2026-12-05 (owner: "implement performance, grid control, Test GX speed-up")
 One PR at a time, in this order; each opens as a draft, Claude reviews before merge.
 1. **GRID-HOUR-BUDGET** — in progress, branch `grid-hour-budget` (Herdr worker). Hour-budget controller per

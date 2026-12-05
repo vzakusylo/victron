@@ -7,6 +7,7 @@ const profiles = {
 
 function appliance(profile, second) {
     if (second < 0 || second >= profile.duration) return 0;
+    if (profile.trace) return (profile.trace[second] ?? 0) * profile.watts / profile.measuredWatts;
     if (second === 0 && profile.start) return profile.start;
     if (second < (profile.heat || 0)) return profile.watts;
     if (profile.on && (second - (profile.heat || 0)) % (profile.on + profile.off) >= profile.on) {
