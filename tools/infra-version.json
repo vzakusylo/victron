@@ -1,5 +1,5 @@
 {
-  "i": 116,
+  "i": 117,
   "changes": [
     {
       "i": 1,
@@ -696,6 +696,12 @@
       "date": "2026-12-05",
       "pr": null,
       "what": "Add manual GX force deploy gate"
+    },
+    {
+      "i": 117,
+      "date": "2026-12-05",
+      "pr": null,
+      "what": "Accept Claude review reruns in the force deploy gate"
     }
   ]
 }

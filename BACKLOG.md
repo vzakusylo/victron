@@ -259,7 +259,8 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
-- **DEPLOY-FORCE** — implemented in draft #248 (`d#287`, `i#116`). The manual `unit-and-review` gate can skip Test GX verification without bypassing owner approval, drift checks, or deploy safety checks. Awaiting review; not deployed.
+- **DEPLOY-FORCE** — merged in #248 (`d#287`, `i#116`). The manual `unit-and-review` gate can skip Test GX verification without bypassing owner approval, drift checks, or deploy safety checks.
+- **DEPLOY-FORCE-REVIEW-RERUN** — in progress on `deploy-force-review-rerun` (`d#287`, `i#117`). Follow-up to the #248 review: accept successful Claude rerun checks attached to the exact merged PR head.
 
 - **GRID-HOUR-BUDGET** — #245 (draft, awaiting review), `grid-hour-budget`, d#286 / i#113. Added [hourly import planning and measured checks](docs/grid-hour-budget.md). First deploy keeps the fixed controller active while recording the hour log; the owner can opt in after reviewing it. Moved Grid control status and the 1 s recording to the Grid tab after Analytics, leaving Protection for HV settings, and repaired graph gaps, fill, axes, legend and empty summary. All ten plant cases and the recorded-hour replay pass. Expanded Test GX assertions and added budget-on companion cases; CI rerun pending. Do not auto-merge.
 
