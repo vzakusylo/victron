@@ -21,16 +21,20 @@ async function run(pages, { previous = {}, files = new Map(), now = NOW, localRe
     const requests = [];
     const diagnostics = [];
     let page = 0;
+    const readFile = (file) => {
+        if (!files.has(file)) throw Object.assign(new Error('missing ' + file), { code: 'ENOENT' });
+        if (files.get(file) instanceof Error) throw files.get(file);
+        return files.get(file);
+    };
     await vm.runInNewContext(SOURCE, {
         require: (name) => name !== 'fs' ? require(name) : {
-            readFileSync: (file) => {
-                if (!files.has(file)) throw Object.assign(new Error('missing ' + file), { code: 'ENOENT' });
-                if (files.get(file) instanceof Error) throw files.get(file);
-                return files.get(file);
-            },
+            readFileSync: readFile,
             writeFileSync: (file, text) => files.set(file, text),
-            mkdirSync: () => {},
-            appendFileSync: (file, text) => files.set(file, (files.get(file) || '') + text)
+            promises: {
+                readFile: async file => readFile(file),
+                mkdir: async () => {},
+                appendFile: async (file, text) => files.set(file, (files.get(file) || '') + text)
+            }
         },
         Date: class extends Date { static now() { return now; } },
         URLSearchParams, AbortSignal,
@@ -59,9 +63,10 @@ async function run(pages, { previous = {}, files = new Map(), now = NOW, localRe
     return { files, requests, events, diagnostics, state: JSON.parse(files.get(DIR + 'tuya-devices-cloud.json')) };
 }
 
-test('PIR history preserves real motion and clear values with report timestamps, not online events', async () => {
+test('PIR history preserves transitions and suppresses repeated state reports', async () => {
     const result = await run([{ hasMore: false, logs: [
         { code: 'pir_state', value: 'none', eventTime: NOW },
+        { code: 'pir_state', value: 'pir', eventTime: NOW - 500 },
         { code: 'pir_state', value: 'pir', eventTime: NOW - 1000 }
     ] }], { previous: { logTo: NOW - 500 } });
     assert.deepEqual(result.events.map((e) => [e.t, e.dps['101'], e.source]), [
@@ -211,6 +216,8 @@ test('known-IP PIR listener waits for PIR after a battery-first packet and share
     ]);
     const source = fs.readFileSync(path.join(__dirname, '..', 'tools', 'tuya-local-sensors.js'), 'utf8');
     let probes = 0;
+    let now = NOW;
+    const locks = new Map();
     function worker() {
         const timers = [];
         let tick;
@@ -245,24 +252,27 @@ test('known-IP PIR listener waits for PIR after a battery-first packet and share
                 const missing = () => Object.assign(new Error('missing file'), { code: 'ENOENT' });
                 return {
                     readFileSync: (file) => { if (!files.has(file)) throw missing(); return files.get(file); },
-                    statSync: (file) => { if (!files.has(file)) throw missing(); return { mtimeMs: NOW }; },
-                    unlinkSync: (file) => { if (!files.delete(file)) throw missing(); },
+                    statSync: (file) => { if (!locks.has(file)) throw missing(); return { mtimeMs: locks.get(file) }; },
+                    unlinkSync: (file) => { if (!locks.delete(file)) throw missing(); },
                     openSync: (file) => {
-                        if (files.has(file)) throw Object.assign(new Error('locked'), { code: 'EEXIST' });
-                        files.set(file, '');
+                        if (locks.has(file)) throw Object.assign(new Error('locked'), { code: 'EEXIST' });
+                        locks.set(file, now);
                         return 1;
                     },
-                    closeSync() {}, mkdirSync() {},
+                    closeSync() {},
                     writeFileSync: (file, value) => files.set(file, value),
-                    appendFileSync: (file, value) => files.set(file, (files.get(file) || '') + value)
+                    promises: {
+                        mkdir: async () => {},
+                        appendFile: async (file, value) => files.set(file, (files.get(file) || '') + value)
+                    }
                 };
             },
-            Date: class extends Date { static now() { return NOW; } },
+            Date: class extends Date { static now() { return now; } },
             process: { argv: ['node', 'listener'], env: {}, stdout: { write: (text) => messages.push(JSON.parse(text)) }, exit() {} },
             setInterval: (fn) => { tick = fn; },
-            setTimeout: (fn, delay) => { timers.push({ fn, delay }); }
+            setTimeout: (fn, delay) => timers.push({ fn, delay })
         });
-        return { tick: () => tick(), timers, messages, emitPir: () => device.emit('data', { dps: { 101: 'pir' } }) };
+        return { tick: () => tick(), timers, messages, emitPir: (state = 'pir') => device.emit('data', { dps: { 101: state } }) };
     }
     const first = worker();
     first.tick();
@@ -275,6 +285,8 @@ test('known-IP PIR listener waits for PIR after a battery-first packet and share
     assert.equal(reading.dps['102'], 'high');
     assert.equal(reading.pirSeenAt, NOW);
     assert.equal(reading.reportedDps['101'], 'pir');
+    assert.ok(![...files.keys()].some(file => file.startsWith(EVENTS)));
+    await first.timers.find(timer => timer.delay === 20000).fn();
     const event = [...files.entries()].find(([file]) => file.startsWith(EVENTS));
     assert.equal(JSON.parse(event[1]).source, 'local');
     assert.equal(JSON.parse(event[1]).dps['101'], 'pir');
@@ -282,4 +294,18 @@ test('known-IP PIR listener waits for PIR after a battery-first packet and share
     second.tick();
     await new Promise(setImmediate);
     assert.equal(probes, 1, 'the overlapping listener must not connect during the same wake');
+    now += 21000;
+    first.tick();
+    await new Promise(setImmediate);
+    first.emitPir();
+    first.timers.findLast(timer => timer.delay === 1500).fn();
+    assert.equal(first.timers.filter(timer => timer.delay === 20000).length, 1, 'unchanged PIR requires no append');
+    assert.equal(first.messages.filter(message => message.kind === 'reading').length, 2, 'the live reading still updates');
+    now += 21000;
+    first.tick();
+    await new Promise(setImmediate);
+    first.emitPir('none');
+    first.timers.findLast(timer => timer.delay === 1500).fn();
+    await first.timers.findLast(timer => timer.delay === 20000).fn();
+    assert.deepEqual(files.get(event[0]).trim().split('\n').map(line => JSON.parse(line).dps['101']), ['pir', 'none']);
 });

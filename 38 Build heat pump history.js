@@ -411,9 +411,13 @@ async function readDay(day, includeMotion) {
         for await (const { line } of historyLines(file, inflate)) parser.next(line.replace(/\r$/, ''));
     }
     if (includeMotion && names.length) {
-        const file = await openHistoryFile(`${MOTION_DIR}/${day}.jsonl`);
+        const filename = `${MOTION_DIR}/${day}.jsonl`;
+        const plain = await openHistoryFile(filename);
+        const file = plain || await openHistoryFile(filename + '.gz');
         parser.next(file ? '#motion available' : '#motion missing');
-        for await (const { line } of historyLines(file)) parser.next(line.replace(/\r$/, ''));
+        for await (const { line } of historyLines(file, plain ? undefined : () => zlib.createGunzip())) {
+            parser.next(line.replace(/\r$/, ''));
+        }
     }
     return parser.next().value.days[day];
 }

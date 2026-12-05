@@ -11,10 +11,19 @@ const quote = manager.match(/function shellQuote\(script\) \{[\s\S]*?\n\}/)[0];
 const mail = fs.readFileSync(path.join(root, 'lib', 'backup', 'mail-scripts.js'), 'utf8');
 const source = fs.readFileSync(path.join(root, 'lib', 'backup', 'offload.js'), 'utf8');
 const chunks = fs.readFileSync(path.join(root, 'lib', 'backup', 'chunked-offload.js'), 'utf8');
-const { oldestOffloadMonth, offloadConfirmationError, sendOffloadParts, runMonthOffload, backupTimeoutFallback } = new Function(
+const { offloadFileMonth, oldestOffloadMonth, offloadConfirmationError, sendOffloadParts, runMonthOffload, backupTimeoutFallback } = new Function(
     'require', [quote, mail, chunks, source,
-        'return { oldestOffloadMonth, offloadConfirmationError, sendOffloadParts, runMonthOffload, backupTimeoutFallback };'].join('\n')
+        'return { offloadFileMonth, oldestOffloadMonth, offloadConfirmationError, sendOffloadParts, runMonthOffload, backupTimeoutFallback };'].join('\n')
 )(require);
+
+test('month offload recognizes closed day logs but not temporary or unsupported files', () => {
+    for (const name of ['automations/2026-11-11.jsonl', 'automations/2026-11-11.jsonl.gz',
+        'sensor-events/2026-11-11.jsonl.gz', 'air/2026-11-11.csv.gz', 'heatpump/2026-11-11/00.csv.gz']) {
+        assert.equal(offloadFileMonth(name), '2026-11');
+    }
+    assert.equal(offloadFileMonth('temperatures/2026-11-11.jsonl.gz'), null);
+    assert.equal(offloadFileMonth('air/2026-11-11.csv.gz.tmp'), null);
+});
 
 const sum = bytes => createHash('sha256').update(bytes).digest('hex');
 
