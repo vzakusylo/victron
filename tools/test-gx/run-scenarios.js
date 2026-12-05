@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { isDockerUnavailable, runDocker } = require('./docker-command');
 const { randomBytes } = require('node:crypto');
 const { preserveSettings, ScenarioCleanupError, assertFunctionHashes, assertNoTemporaryFlows } = require('./scenario-state');
 const { preserveController } = require('./scenario-controller');
@@ -534,16 +534,13 @@ function runCompose(command, options = {}) {
     const args = ['compose', '-p', project, '-f', 'docker-compose.yml'];
     if (process.env.TEST_GX_COMPOSE_OVERRIDE) args.push('-f', process.env.TEST_GX_COMPOSE_OVERRIDE);
     args.push(...command);
-    const result = spawnSync('docker', args, {
+    runDocker(args, {
         cwd: composeDir,
-        encoding: 'utf8',
+        timeout: 60_000,
         env: { ...process.env,
             ...(options.faketime === undefined ? {} : { TEST_GX_FAKETIME: options.faketime }),
             TEST_GX_HOUR_BUDGET: options.hourBudget === undefined ? '' : String(Number(options.hourBudget)) },
-        windowsHide: true
     });
-    if (result.error) throw new Error(`Test GX compose ${command[0]} failed: ${result.error.message}`);
-    if (result.status !== 0) throw new Error(`Test GX compose ${command[0]} failed (exit ${result.status}): ${(result.stderr || result.stdout || '').trim()}`);
 }
 
 function setFaketime(value, options = {}) {
@@ -1008,6 +1005,7 @@ async function runScenarios(scenarios, options = {}) {
             } catch (error) {
                 cleanupFailed = error instanceof ScenarioCleanupError;
                 let stopError;
+                if (isDockerUnavailable(error)) stopError = error;
                 if (error instanceof ScenarioTimeoutError) {
                     abort.abort(error);
                     const outcome = await Promise.race([
@@ -1059,7 +1057,7 @@ function loadScenarios(directory = SCENARIOS) {
                 throw new Error(`Duplicate scenario name "${scenario.name}" in ${source} and ${origins.get(scenario.name)}`);
             }
             origins.set(scenario.name, source);
-            // T1: the source file, for --file (one CI job per scenario file); not enumerable, so it is never sent anywhere
+            // Source file for --file; non-enumerable so it is never sent to the emulator.
             Object.defineProperty(scenario, 'file', { value: name, enumerable: false });
             return scenario;
         });
@@ -1100,6 +1098,7 @@ async function main(args = process.argv.slice(2), overrides = {}) {
     if (options.scenarioName) scenarios = scenarios.filter(s => s.name === options.scenarioName);
     if (!scenarios.length) throw new Error(`No scenarios selected${options.scenarioName ? ` for ${options.scenarioName}` : ''}`);
 
+    if (!selfTest && !overrides.setFaketime) runDocker(['info', '--format', '{{.ServerVersion}}']);
     if (selfTest) {
         const api = {
             post: async () => ({ ok: true }),
@@ -1141,7 +1140,7 @@ async function main(args = process.argv.slice(2), overrides = {}) {
 if (require.main === module) {
     main().catch(error => {
         console.error(error.message);
-        process.exitCode = 1;
+        process.exitCode = isDockerUnavailable(error) ? 2 : 1;
     });
 }
 
