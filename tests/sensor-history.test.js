@@ -225,6 +225,25 @@ test('corrupt JSONL and invalid typed rows preserve valid history, navigation an
     } finally {fs.rmSync(dir,{recursive:true,force:true});}
 });
 
+test('sensor history discovers archived air and PIR days and prefers plain files during rotation', t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sensor-history-gzip-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const { gzipSync } = require('node:zlib');
+    for (const folder of ['air', 'sensor-events', 'temperatures']) fs.mkdirSync(path.join(dir, folder));
+    fs.writeFileSync(path.join(dir, 'temperatures', 'catalog.json'), JSON.stringify({ sensors: [], motionId: 'pir' }));
+    const csv = path.join(dir, 'air', day + '.csv');
+    const report = JSON.stringify({ t: Date.parse(day + 'T12:00:00Z'), id: 'pir', source: 'local', dps: { 101: 'pir' } }) + '\n';
+    fs.writeFileSync(path.join(dir, 'sensor-events', day + '.jsonl.gz'), gzipSync(report));
+    fs.writeFileSync(csv + '.gz', gzipSync('01:00:00,450,0,0,100,20,48\n'));
+    fs.writeFileSync(path.join(dir, 'air', '2026-11-11.csv.gz'), gzipSync(''));
+    const archived = read(day, dir);
+    assert.equal(archived.motion.count, 1);
+    assert.equal(archived.series[0].points[0].value, 20);
+    assert.ok(archived.days.includes('2026-11-11'));
+    fs.writeFileSync(csv, '01:00:00,450,0,0,100,23,48\n');
+    assert.equal(read(day, dir).series[0].points[0].value, 23);
+});
+
 test('bad archive times and nonnumeric cells are counted without poisoning later delta samples', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(),'sensor-history-cells-'));
     try {
