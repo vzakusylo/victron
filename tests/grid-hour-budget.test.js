@@ -139,3 +139,18 @@ test('disabling the planner restores the fixed VE.Bus limit even while budget re
     assert.equal(send('grid-control-tick', null, 1000)[2].payload, 23.5);
     assert.equal(send('grid-control-tick', null, 2000)[2], null);
 });
+
+test('Test GX selects fixed mode before its first actuator write', () => {
+    const controller = loadNode('01 Battery + Grid Controller.js');
+    const now = Date.parse('2026-07-16T10:00:00Z');
+    const send = (topic, payload) => controller.run({ topic, payload },
+        { now, env: { TEST_GX_HOUR_BUDGET: '0' } }).result;
+    send('battery-voltage', 54);
+    send('battery-consumed-ah', -40);
+    send('grid-power', 1000);
+    send('ac-load-power', 1500);
+    assert.equal(send('grid-live-second'), null);
+    const outputs = send('grid-control-tick');
+    assert.equal(outputs[1].payload, 1950);
+    assert.equal(outputs[2].payload, 9.5);
+});

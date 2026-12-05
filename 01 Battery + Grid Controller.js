@@ -83,8 +83,12 @@ if (msg.topic === "Grid L1 voltage") {
     gridLineVoltageSample(msg.payload, nowTs);
     return null;
 }
+const overrides = flow.get("controllerConstantsOverrides");
+const scenarioBudget = env.get("TEST_GX_HOUR_BUDGET");
+const controllerOverrides = scenarioBudget === "0" || scenarioBudget === "1"
+    ? { ...overrides, HOUR_BUDGET_ENABLED: Number(scenarioBudget) } : overrides;
 const budgetTick = msg.topic === "grid-live-second" &&
-    Boolean(getConstants(flow.get("controllerConstantsOverrides")).HOUR_BUDGET_ENABLED);
+    Boolean(getConstants(controllerOverrides).HOUR_BUDGET_ENABLED);
 if (msg.topic === "grid-live-second" && !budgetTick) {
     context.set("gridBudgetPlan", null);
     context.set("gridBudgetAccounting", null);

@@ -532,7 +532,9 @@ function runCompose(command, options = {}) {
     const result = spawnSync('docker', args, {
         cwd: composeDir,
         encoding: 'utf8',
-        env: { ...process.env, ...(options.faketime === undefined ? {} : { TEST_GX_FAKETIME: options.faketime }) },
+        env: { ...process.env,
+            ...(options.faketime === undefined ? {} : { TEST_GX_FAKETIME: options.faketime }),
+            TEST_GX_HOUR_BUDGET: options.hourBudget === undefined ? '' : String(Number(options.hourBudget)) },
         windowsHide: true
     });
     if (result.error) throw new Error(`Test GX compose ${command[0]} failed: ${result.error.message}`);
@@ -786,7 +788,7 @@ async function runScenario(scenario, options = {}) {
             }
             await applyActions(api, scenario.initial || {});
         }
-        await clock(scenario.faketime);
+        await clock(scenario.faketime, { hourBudget: scenario.controller && scenario.controller.hourBudget === true });
         stopped = false;
         if (options.waitReady !== false) {
             await waitReady(api, options.readyTimeoutMs, signal);
