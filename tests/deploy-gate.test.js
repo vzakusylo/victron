@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { decide, decideForce, eligibleHistory, main, newerAutomaticRunIds, recheck } = require('../tools/gx/deploy-gate.js');
+const { decide, decideForce, eligibleHistory, main, newerAutomaticRunIds, recheck, reviewPassed } = require('../tools/gx/deploy-gate.js');
 
 const SHA = 'a'.repeat(40);
 const ok = {
@@ -22,6 +22,34 @@ const forceChecks = {
   },
   reviewPassed: () => true,
 };
+
+test('accepts a successful Claude issue_comment check only when attached to the merged PR head', () => {
+  const head = 'b'.repeat(40);
+  const pr = { number: 248, merged_at: '2026-12-05', merge_commit_sha: SHA,
+    base: 'master', head, branch: 'deploy-force', head_repo: ok.repository };
+  const check = { name: 'review', head_sha: head, conclusion: 'success', app: 'github-actions',
+    details_url: 'https://github.com/o/r/actions/runs/12/job/34' };
+  const lookup = record => ({
+    readMasterJobs: () => [],
+    runGit: () => `${SHA} ${'c'.repeat(40)} ${head}`,
+    readApi: (...args) => {
+      const endpoint = args[0] === '--paginate' ? args[1] : args[0];
+      if (endpoint.endsWith('/pulls?per_page=100')) return JSON.stringify(pr);
+      if (endpoint.includes(`/commits/${head}/check-runs?check_name=review&`)) {
+        return record ? JSON.stringify(record) : '';
+      }
+      if (endpoint === 'repos/o/r/actions/runs/12') {
+        return JSON.stringify({ event: 'issue_comment', path: '.github/workflows/claude-code-review.yml' });
+      }
+      if (endpoint.includes('/claude-code-review.yml/runs?')) return '';
+      assert.fail(`Unexpected request: ${endpoint}`);
+    },
+  });
+  assert.equal(reviewPassed(ok.repository, SHA, lookup(check)), true);
+  assert.equal(reviewPassed(ok.repository, SHA, lookup(null)), false);
+  assert.equal(reviewPassed(ok.repository, SHA, lookup({ ...check, head_sha: SHA })), false);
+  assert.equal(reviewPassed(ok.repository, SHA, lookup({ ...check, conclusion: 'failure' })), false);
+});
 
 test('force deploy accepts the checked master tip even if Test GX fails; auto does not', () => {
   assert.deepEqual(decideForce(ok, forceChecks), { deploy: true, sha: SHA });
