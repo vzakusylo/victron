@@ -30,6 +30,7 @@ Full rules (from Claude's memory and the owner's decisions): **[docs/claude-oper
 | `tools/test-gx/` | Test GX: Venus simulator + Node-RED in Docker, scenario runner, `scenarios/*.yml` |
 | `tools/gx/`, `scripts/gx-*.ps1` | Deploy tooling (compare, gate, deploy) |
 | [`docs/gx-access-paths.md`](docs/gx-access-paths.md) | GX access paths and VPN troubleshooting |
+| `tools/rpi-venus/` | Venus OS test Pi 4 (not the live GX): 4 GB card image build and setup scripts; see [`docs/rpi-venus-pi4.md`](docs/rpi-venus-pi4.md) |
 | `.github/workflows/` | `check`, `pr-tests`, `test-gx` (scenarios), `claude-code-review`, `deploy-gx-code`, `deploy-victron` |
 | `config/` | Device configs and install notes (serialbattery, MultiPlus) |
 | `docs/` | How things work (design, deploy, Test GX). `docs/archive/` = old handoffs, read only |
