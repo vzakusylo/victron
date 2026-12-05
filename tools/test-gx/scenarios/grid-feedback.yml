@@ -1,5 +1,5 @@
 name: Ignored VE.Bus grid limit is retried once and raises one alarm
-faketime: '@2026-11-16 21:58:30 x2'
+faketime: '@2026-11-16 21:57:30 x2'
 controller: {"protection":{}}
 observe: [{"service":"vebus","path":"/Ac/In/1/CurrentLimit"}]
 initial:
@@ -9,15 +9,16 @@ steps:
     settle: 35s
     expect:
       outputs: [{"service":"vebus","path":"/Ac/In/1/CurrentLimit","value":23.5}]
-  # The 22:00 transition commands a new limit after the normal daytime write.
-  - when: 40s
+  # Leave a full real-time pacing interval between the initial write and 22:00.
+  # Keep both fault observation windows at the same offsets from the transition.
+  - when: 100s
     fail: {"vebus./Ac/In/1/CurrentLimit":"ignore-write"}
     settle: 110s
     expect:
       writes: [{"service":"vebus","path":"/Ac/In/1/CurrentLimit","value":31,"applied":false},{"service":"vebus","path":"/Ac/In/1/CurrentLimit","value":31,"applied":false}]
       outputs: [{"service":"vebus","path":"/Ac/In/1/CurrentLimit","value":23.5}]
       grid: [{"path":"gridFeedbackAlarm.text","contains":"grid not following setpoint: VE.Bus: expected 31; read 23.5"}]
-  - when: 155s
+  - when: 215s
     settle: 50s
     expect:
       writes: []

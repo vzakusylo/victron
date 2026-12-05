@@ -5,13 +5,73 @@ const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 const {
-    assertChangedWrites, assertOutputs, ScenarioAssertionError, createAdmin, faketimeRate, loadScenarios, parseDuration, runScenario
+    assertChangedWrites, assertOutputs, assertView, ScenarioAssertionError, createAdmin, faketimeRate, loadScenarios, parseDuration,
+    runScenario, runScenarios
 } = require('../tools/test-gx/run-scenarios');
 const { preserveController, CONTEXT_KEYS, contextBridgeSource } = require('../tools/test-gx/scenario-controller');
 const { loadNode, loadGrid } = require('./harness');
 
+for (const scenario of loadScenarios().filter(item => item.controller?.hourBudget)) {
+    test(`budget fixture decision replay: ${scenario.name}`, () => {
+        const controller = loadNode('01 Battery + Grid Controller.js');
+        controller.flow.set('controllerConstantsOverrides', { HOUR_BUDGET_ENABLED: 1 });
+        const start = new Date(scenario.faketime.slice(1, 20).replace(' ', 'T')).getTime();
+        const inputs = { ...scenario.initial.inputs };
+        const topics = { batt_v: 'battery-voltage', consumed_ah: 'battery-consumed-ah',
+            grid_w: 'grid-power', load_w: 'ac-load-power' };
+        const selectors = [
+            { service: 'settings', path: '/Settings/SystemSetup/MaxChargeCurrent' },
+            { service: 'settings', path: '/Settings/CGwacs/AcPowerSetPoint' },
+            { service: 'vebus', path: '/Ac/In/1/CurrentLimit' }
+        ];
+        const protection = loadNode('06 Apply HV settings.js');
+        const settings = protection.run({ payload: JSON.stringify({
+            start: 55.2, release: 55, full: 55.4, exportGuardEnabled: false, ...scenario.controller.protection
+        }) }, { now: start });
+        controller.flow.set('highVoltageSettings', settings.result[0].payload);
+        let second = 0;
+        let gridFrozenUntil = 0;
+        const tick = () => {
+            const now = start + second * 1000;
+            for (const [key, topic] of Object.entries(topics)) {
+                if (key === 'grid_w' && second < gridFrozenUntil) continue;
+                const dither = inputs[key === 'grid_w' ? 'grid_sample_dither_w' : 'load_sample_dither_w'];
+                const varying = (key === 'grid_w' || key === 'load_w') && dither;
+                const value = inputs[key] + (varying ? (second % 2 ? dither : -dither) : 0);
+                if (controller.context.get(`replay:${key}`) === value) continue;
+                controller.context.set(`replay:${key}`, value);
+                controller.run({ topic, payload: value }, { now });
+            }
+            controller.run({ topic: 'grid-live-second' }, { now });
+            for (const state of controller.context.get('gridWriteFeedback')) {
+                if (state.phase === 'reading') state.reading = { value: state.value };
+            }
+            second++;
+        };
+        for (const [index, step] of scenario.steps.entries()) {
+            const when = parseDuration(step.when) / 1000;
+            while (second < when) tick();
+            Object.assign(inputs, step.inputs);
+            if (step.stale?.['system./Ac/Grid/L1/Power']) {
+                gridFrozenUntil = when + step.stale['system./Ac/Grid/L1/Power'];
+            }
+            while (second <= when + parseDuration(step.settle) / 1000) tick();
+            if (step.expect.outputs) {
+                const feedback = controller.context.get('gridWriteFeedback');
+                const outputs = selectors.map((selector, i) => ({ ...selector, value: feedback[i].value }));
+                assertOutputs({ outputs }, step.expect.outputs, scenario.name, index + 1);
+            }
+            if (step.expect.grid) {
+                const view = Object.fromEntries(step.expect.grid.map(item => item.path.split('.')[0])
+                    .map(key => [key, controller.context.get(key)]));
+                assertView(view, step.expect.grid, scenario.name, index + 1);
+            }
+        }
+    });
+}
+
 // Read-back faults require a real D-Bus fixture; this replay covers decisions only.
-for (const scenario of loadScenarios().filter(item => item.controller &&
+for (const scenario of loadScenarios().filter(item => item.controller && !item.controller.hourBudget &&
     item.steps.some(step => step.expect.outputs || step.expect.writes) &&
     ![item.initial, ...item.steps].some(step => Object.values(step?.fail || {}).includes('ignore-write')))) {
     test(`controller fixture: ${scenario.name}`, () => {
@@ -142,7 +202,7 @@ test('charging stops Node-RED and resets actuators before startup, so a precedin
     const options = {
         waitReady: false, wait: async () => {},
         stopNodeRed: async () => { calls.push('stop'); },
-        setFaketime: async value => { calls.push(['start', value]); },
+        setFaketime: async (value, options) => { calls.push(['start', value, options]); },
         api: {
             post: async (route, body) => {
                 calls.push([route, body]);
@@ -173,13 +233,18 @@ test('charging stops Node-RED and resets actuators before startup, so a precedin
         }
     };
     await runScenario(scenario, options);
-    assert.deepEqual(calls.slice(0, 3), ['stop', ['/reset', { outputs: true }], ['start', scenario.faketime]]);
+    assert.deepEqual(calls.slice(0, 3), ['stop', ['/reset', { outputs: true }],
+        ['start', scenario.faketime, { hourBudget: false }]]);
+    calls.length = 0;
+    await runScenarios([scenario], options);
+    assert.deepEqual(calls.slice(0, 3), ['stop', ['/reset', { outputs: true }],
+        ['start', scenario.faketime, { hourBudget: false }]]);
     applyOutput = false;
     await assert.rejects(runScenario(scenario, options), /expected 1 writes, received 0/);
     options.api.post = async () => { throw Error('reset unavailable'); };
     const beforeResetFailure = calls.length;
     await assert.rejects(runScenario(scenario, options), /reset unavailable/);
-    assert.deepEqual(calls.slice(beforeResetFailure), ['stop', ['start', '']]);
+    assert.deepEqual(calls.slice(beforeResetFailure), ['stop', ['start', '', undefined]]);
 });
 
 test('an abort during preserveController still lets restore() run', async () => {
@@ -377,7 +442,8 @@ test('controller preservation snapshots before injecting and restores keys, URL 
         { id: 'protection', name: 'Apply HV settings', type: 'function' },
         { id: 'refresh', name: 'Refresh solar forecast 15m', type: 'inject' },
         { id: 'forecast', name: 'Solar forecast Hokksund', type: 'subflow:forecast-template' },
-        { id: 'http', z: 'forecast-template', type: 'http request', url: '' }
+        { id: 'http', z: 'forecast-template', type: 'http request', url: '' },
+        { id: '751d13b6d943e5e5', type: 'victron-input-system', onlyChanges: false }
     ];
     let deployed = structuredClone(nodes);
     const calls = [];
@@ -391,11 +457,13 @@ test('controller preservation snapshots before injecting and restores keys, URL 
     };
     try {
         const session = await preserveController(request, async () => {}, {
-            faketime: '@2026-11-16 08:00:00', controller: { forecastWatts: 500 }
+            faketime: '@2026-11-16 08:00:00', controller: { forecastWatts: 500, hourBudget: true },
+            steps: [{ stale: { 'system./Ac/Grid/L1/Power': 60 } }]
         }, { backupDirectory: root });
         const backup = JSON.parse(fs.readFileSync(session.backupPath, 'utf8'));
         assert.deepEqual(backup.flows.flows, nodes);
         assert.deepEqual(backup.context, originalContext);
+        assert.equal(deployed.find(node => node.id === '751d13b6d943e5e5').onlyChanges, true);
         assert.equal(deployed.find(node => node.id === 'http').url, 'http://venus:8081/forecast?date=2026-11-16&watts=500');
         await session.apply({ protection: { forceChargeEnabled: true, forceChargeGridW: 1000 }, refreshForecast: true });
         const protection = calls.find(call => call.route.endsWith('-protection'));
