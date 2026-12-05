@@ -981,7 +981,7 @@ async function runScenarios(scenarios, options = {}) {
             try {
                 running = runScenario(scenario, {
                     ...options, signal: abort.signal,
-                    setFaketime: async value => { shifted = true; await setClock(value); }
+                    setFaketime: async (value, clockOptions) => { shifted = true; await setClock(value, clockOptions); }
                 });
                 running.catch(() => {});
                 await Promise.race([running, new Promise((resolve, reject) => {
