@@ -442,7 +442,8 @@ test('controller preservation snapshots before injecting and restores keys, URL 
         { id: 'protection', name: 'Apply HV settings', type: 'function' },
         { id: 'refresh', name: 'Refresh solar forecast 15m', type: 'inject' },
         { id: 'forecast', name: 'Solar forecast Hokksund', type: 'subflow:forecast-template' },
-        { id: 'http', z: 'forecast-template', type: 'http request', url: '' }
+        { id: 'http', z: 'forecast-template', type: 'http request', url: '' },
+        { id: '751d13b6d943e5e5', type: 'victron-input-system', onlyChanges: false }
     ];
     let deployed = structuredClone(nodes);
     const calls = [];
@@ -456,11 +457,13 @@ test('controller preservation snapshots before injecting and restores keys, URL 
     };
     try {
         const session = await preserveController(request, async () => {}, {
-            faketime: '@2026-11-16 08:00:00', controller: { forecastWatts: 500 }
+            faketime: '@2026-11-16 08:00:00', controller: { forecastWatts: 500, hourBudget: true },
+            steps: [{ stale: { 'system./Ac/Grid/L1/Power': 60 } }]
         }, { backupDirectory: root });
         const backup = JSON.parse(fs.readFileSync(session.backupPath, 'utf8'));
         assert.deepEqual(backup.flows.flows, nodes);
         assert.deepEqual(backup.context, originalContext);
+        assert.equal(deployed.find(node => node.id === '751d13b6d943e5e5').onlyChanges, true);
         assert.equal(deployed.find(node => node.id === 'http').url, 'http://venus:8081/forecast?date=2026-11-16&watts=500');
         await session.apply({ protection: { forceChargeEnabled: true, forceChargeGridW: 1000 }, refreshForecast: true });
         const protection = calls.find(call => call.route.endsWith('-protection'));
