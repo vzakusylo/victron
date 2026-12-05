@@ -18,12 +18,12 @@
   faketime: '@2026-11-16 13:00:00 x2'
   controller: {"protection":{"exportGuardEnabled":false}}
   observe: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint"}]
-  initial: {"inputs":{"batt_v":53,"consumed_ah":-40,"grid_w":4950,"grid_sample_dither_w":1,"load_w":3500,"pv_w":0}}
+  initial: {"inputs":{"batt_v":53,"consumed_ah":-40,"grid_w":4800,"grid_sample_dither_w":1,"load_w":3500,"pv_w":0}}
   steps:
     - when: 0s
       settle: 75s
       expect:
-        outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","value":4950}]
+        outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","value":4800}]
         grid: [{"path":"gridTrackingView.active","equals":null}]
     - when: 80s
       inputs: {"grid_w":5700}
@@ -33,10 +33,10 @@
     - when: 205s
       settle: 330s
       expect:
-        outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","value":4950}]
+        outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","value":4800}]
         grid: [{"path":"gridFeedbackAlarm.text","equals":""},{"path":"gridTrackingView.active","equals":"over"},{"path":"gridTrackingView.lastEvent.phase","equals":"start"}]
     - when: 540s
-      inputs: {"grid_w":4950}
+      inputs: {"grid_w":4800}
       settle: 130s
       expect:
         grid: [{"path":"gridTrackingView.active","equals":null},{"path":"gridTrackingView.lastEvent.phase","equals":"end"}]
@@ -79,17 +79,17 @@
     - when: 105s
       inputs: {"grid_w":1000}
       settle: 45s
-      expect: {"outputs":[{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","value":4950}]}
+      expect: {"outputs":[{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","value":4800}]}
     # Fresh PV samples drive the integrator down once the CT reports import.
     - when: 155s
       inputs: {"pv_w":1990}
       settle: 20s
-      expect: {"outputs":[{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","value":4950}]}
+      expect: {"outputs":[{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","value":4800}]}
     - when: 180s
       inputs: {"pv_w":1980}
       settle: 20s
-      expect: {"outputs":[{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","value":4950}]}
+      expect: {"outputs":[{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","value":4800}]}
     - when: 205s
       inputs: {"pv_w":1970}
       settle: 45s
-      expect: {"outputs":[{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":0},{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","value":4950}]}
+      expect: {"outputs":[{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":0},{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","value":4800}]}

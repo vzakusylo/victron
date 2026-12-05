@@ -52,8 +52,8 @@ The battery charging logic now uses the BMS `Consumed Amphours` value as the net
 
 Base target (derived from the active tariff season, see below):
 
-- summer: day `1950 W`, night `2850 W`
-- winter: day `4950 W`, night `6440 W`
+- summer: day `1800 W`, night `2850 W`
+- winter: day `4800 W`, night `6440 W`
 
 ### Tariff seasons (summer / winter)
 
@@ -61,11 +61,11 @@ In winter the house load is too high to stay in tier 1 (≤ 2 kW), so the contro
 
 - winter starts on `WINTER_START_MMDD` (default `1017` = 17 Oct), summer on `SUMMER_START_MMDD` (default `415` = 15 Apr)
 - each season has its own tier (`SUMMER_TARIFF_TIER` = 1, `WINTER_TARIFF_TIER` = 2); `TARIFF_SEASON_FORCE` = 1/2 pins summer/winter
-- day setpoint = tier limit − `TARIFF_TIER_MARGIN_W` (50 W); night setpoint = day setpoint + season night extra (summer 46 %, winter 30 %)
+- day setpoint = tier limit − `TARIFF_TIER_MARGIN_W` (200 W). Night still applies the season bonus (summer 46 %, winter 30 %) to the legacy 50 W margin unless a margin is explicitly overridden.
 - night hours are billed at `TARIFF_NIGHT_BILLING_PCT` (70 %), so the winter night `6440 W` bills as `4508 W`, under the 5 kW limit
 - the hourly budget equals the season setpoint
-- VE.Bus input current limit (controller output 3, replaces the fixed 06:00/22:00 inject values) = setpoint × (1 + `GRID_CURRENT_HEADROOM_PCT` 10 %) / `GRID_NOMINAL_VOLTAGE` 230 V, rounded to 0.5 A and capped at `GRID_CURRENT_MAX_A` (32 A, set this to your main fuse)
-  - summer: `9.5 A` day / `13.5 A` night (same as before); winter: `23.5 A` day / `31 A` night
+- VE.Bus input current limit uses setpoint × (1 + `GRID_CURRENT_HEADROOM_PCT` 10 %) divided by measured line voltage (230 V fallback). By day, the watts are capped at tier limit minus `GRID_INPUT_CAP_MARGIN_W` (100 W), and current is rounded down to 0.5 A. At night, the watt cap does not apply and the limit still rounds to nearest 0.5 A. Both respect `GRID_CURRENT_MAX_A` (32 A).
+  - at 230 V: summer `8 A` day / `13.5 A` night; winter `21 A` day / `31 A` night
   - sent when the value changes and re-asserted every hour
 - all of these are editable on the Constants page and apply live, without redeploy
 
