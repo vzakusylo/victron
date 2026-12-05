@@ -16,7 +16,7 @@ function controller() {
 }
 
 test('measured voltage changes the rounded current limit, with nominal fallback', () => {
-    for (const [voltage, expected, amp] of [[217, 217, 25], [230, 230, 23.5],
+    for (const [voltage, expected, amp] of [[207, 207, 26.5], [217, 217, 25], [230, 230, 23.5], [245, 245, 22],
         [190, 200, 27], [255, 250, 22], [100, 230, 23.5], [270, 230, 23.5], [null, 230, 23.5]]) {
         const node = controller();
         node.volts(voltage, 0);

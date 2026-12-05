@@ -135,6 +135,20 @@ function gridLiveWiring(flows, check = false) {
         pathObj: { path: voltagePath, type: 'float', name: 'Active AC input L1 voltage (V)' },
         roundValues: '1', y: 256
     });
+    const dashboard = flows.find(node => node.id === 'grid-control-status-01');
+    reconcile(dashboard && {
+        type: 'change', z: dashboard.z, name: 'Grid recording requests',
+        rules: [{ t: 'set', p: 'topic', pt: 'msg', to: 'grid-live-select', tot: 'str' }],
+        x: 470, y: 116, wires: [['e4766632305fb432']]
+    }, { id: 'grid-live-select-01' });
+    const dashboardWires = [['grid-live-select-01']];
+    if (dashboard && (!isDeepStrictEqual(dashboard.wires, dashboardWires) || dashboard.fwdInMessages !== false)) {
+        changed++;
+        if (!check) {
+            dashboard.wires = dashboardWires;
+            dashboard.fwdInMessages = false;
+        }
+    }
     return changed;
 }
 

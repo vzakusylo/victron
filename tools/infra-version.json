@@ -1,5 +1,5 @@
 {
-  "i": 111,
+  "i": 112,
   "changes": [
     {
       "i": 1,
@@ -666,6 +666,12 @@
       "date": "2026-12-04",
       "pr": null,
       "what": "Record and chart grid telemetry"
+    },
+    {
+      "i": 112,
+      "date": "2026-12-05",
+      "pr": null,
+      "what": "Add grid 1-second recording selection and coverage"
     }
   ]
 }

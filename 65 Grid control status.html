@@ -1,42 +1,42 @@
 <section aria-label="Grid control">
   <h3>Grid control</h3>
-  <p>Safe mode: {{msg.payload.safeMode || 'not implemented'}}</p>
-  <p ng-if="!msg.payload">Waiting for controller status.</p>
+  <p>Safe mode: {{status.safeMode || 'not implemented'}}</p>
+  <p ng-if="!status">Waiting for controller status.</p>
   <dl>
     <dt>Decision reason</dt>
-    <dd>{{msg.payload.decision || 'Waiting'}}: {{msg.payload.reason || 'No decision received'}}</dd>
+    <dd>{{status.decision || 'Waiting'}}: {{status.reason || 'No decision received'}}</dd>
     <dt>Scheduled cadence</dt>
-    <dd>p95 {{msg.payload.cadenceMs == null ? 'unavailable' : (msg.payload.cadenceMs + ' ms')}},
-        event-loop lag p95 {{msg.payload.lagMs == null ? 'unavailable' : (msg.payload.lagMs + ' ms')}}</dd>
+    <dd>p95 {{status.cadenceMs == null ? 'unavailable' : (status.cadenceMs + ' ms')}},
+        event-loop lag p95 {{status.lagMs == null ? 'unavailable' : (status.lagMs + ' ms')}}</dd>
   </dl>
-  <p>Alarms reported: write feedback {{msg.payload.feedbackAlerts == null ? '—' : msg.payload.feedbackAlerts}},
-      heartbeat {{msg.payload.heartbeatAlerts == null ? '—' : msg.payload.heartbeatAlerts}}.</p>
+  <p>Alarms reported: write feedback {{status.feedbackAlerts == null ? '—' : status.feedbackAlerts}},
+      heartbeat {{status.heartbeatAlerts == null ? '—' : status.heartbeatAlerts}}.</p>
   <table>
     <thead><tr><th scope="col">Output</th><th scope="col">Target</th><th scope="col">Last queued write</th>
       <th scope="col">Read-back</th></tr></thead>
     <tbody>
       <tr ng-repeat="name in ['DVCC', 'ESS', 'VE.Bus'] track by $index" ng-init="units = ['A', 'W', 'A']">
         <th scope="row">{{name}}</th>
-        <td>{{msg.payload.targets[$index] == null ? '—' : (msg.payload.targets[$index] + ' ' + units[$index])}}</td>
-        <td ng-if="msg.payload.outputs[$index].sentAt != null">
-          {{msg.payload.outputs[$index].value}} {{units[$index]}}
-          ({{msg.payload.outputs[$index].sentAt | date:'mediumTime'}})
+        <td>{{status.targets[$index] == null ? '—' : (status.targets[$index] + ' ' + units[$index])}}</td>
+        <td ng-if="status.outputs[$index].sentAt != null">
+          {{status.outputs[$index].value}} {{units[$index]}}
+          ({{status.outputs[$index].sentAt | date:'mediumTime'}})
         </td>
-        <td ng-if="msg.payload.outputs[$index].sentAt == null">Not sent</td>
+        <td ng-if="status.outputs[$index].sentAt == null">Not sent</td>
         <td>
-          {{msg.payload.outputs[$index].phase || 'not sent'}}
-          <strong ng-if="msg.payload.outputs[$index].read"> —
-            {{msg.payload.outputs[$index].read.state}}
-            {{msg.payload.outputs[$index].read.value == null ? '' : (msg.payload.outputs[$index].read.value + ' ' + units[$index])}}
+          {{status.outputs[$index].phase || 'not sent'}}
+          <strong ng-if="status.outputs[$index].read"> —
+            {{status.outputs[$index].read.state}}
+            {{status.outputs[$index].read.value == null ? '' : (status.outputs[$index].read.value + ' ' + units[$index])}}
           </strong>
-          <span ng-if="msg.payload.outputs[$index].read.error">({{msg.payload.outputs[$index].read.error}})</span>
-          <span ng-if="msg.payload.outputs[$index].fault"> — {{msg.payload.outputs[$index].fault}}</span>
+          <span ng-if="status.outputs[$index].read.error">({{status.outputs[$index].read.error}})</span>
+          <span ng-if="status.outputs[$index].fault"> — {{status.outputs[$index].fault}}</span>
         </td>
       </tr>
     </tbody>
   </table>
-  <p ng-if="msg.payload.lineVoltage">VE.Bus limit calculation: {{msg.payload.lineVoltage.volts | number:1}} V
-    ({{msg.payload.lineVoltage.measured ? 'measured median' : 'nominal fallback'}}).</p>
+  <p ng-if="status.lineVoltage">VE.Bus limit calculation: {{status.lineVoltage.volts | number:1}} V
+    ({{status.lineVoltage.measured ? 'measured median' : 'nominal fallback'}}).</p>
   <h4>Grid live (W)</h4>
   <p>Grid (blue), load (orange), battery discharge (green), ESS target (purple), tier (gray).
     Dots mark window maxima; green shading marks peak shaving. Red ticks mark seconds above the tier.</p>
@@ -60,18 +60,79 @@
       <td>{{hour.samples ? (hour.shavedKWh | number:3) : '—'}}</td>
     </tr></tbody>
   </table>
+  <h4>1-second recording</h4>
+  <label>Oslo hour
+    <select ng-model="recordingHour" ng-change="requestRecording(recordingHour)"
+            ng-options="file as (file === 'live' ? 'Current hour (live)' : file) for file in recording.files">
+      <option value="">Select an hour</option>
+    </select>
+  </label>
+  <button ng-click="requestRecording()">Refresh hours</button>
+  <p ng-if="recording.error" role="alert">{{recording.error}}</p>
+  <p ng-if="!recording.error && !recording.rows.length">No 1-second samples available.</p>
+  <p ng-if="recording.rows.length">Grid (blue), AC load (orange), tier (gray), FC-TIER-HOLD (red shading).
+    Older recordings may not contain hold data.</p>
+  <svg ng-if="recording.rows.length" viewBox="0 0 600 210" style="width: 100%; height: auto"
+       role="img" aria-label="Grid and load power by second for the selected hour">
+    <path ng-attr-d="{{recordingPlot.hold}}" fill="#dc2626" opacity=".25"></path>
+    <path ng-repeat="line in recordingPlot.lines" ng-attr-d="{{line.path}}" ng-attr-stroke="{{line.color}}"
+          fill="none" stroke-width="2" stroke-linecap="round"></path>
+    <text x="2" y="13" fill="currentColor">{{recordingPlot.high}} W</text>
+    <text x="2" y="191" fill="currentColor">{{recordingPlot.low}} W</text>
+    <text x="60" y="207" fill="currentColor">:00</text>
+    <text x="313" y="207" fill="currentColor">:30</text>
+    <text x="566" y="207" fill="currentColor">:60</text>
+  </svg>
   <h4>Input ages (last update received)</h4>
   <ul>
     <li ng-repeat="name in ['Battery voltage', 'BMS consumed Ah', 'Grid CT', 'AC load', 'DC power', 'PV charger'] track by $index">
-      {{name}}: {{inputAge(msg.payload.arrivals[$index])}}
+      {{name}}: {{inputAge(status.arrivals[$index])}}
     </li>
   </ul>
-  <small ng-if="msg.payload">Last status change: {{msg.payload.reportedAt | date:'mediumTime'}}.
+  <small ng-if="status">Last status change: {{status.reportedAt | date:'mediumTime'}}.
     Values and alarm counts reflect the last controller report.</small>
 </section>
 <script>
 (function(scope) {
     let now = Date.now();
+    let refreshAt = now;
+    let requestId = 0;
+    scope.requestRecording = hour => {
+        refreshAt = Date.now() + 5000;
+        scope.send({ topic: 'grid-live-select', payload: hour, requestId: ++requestId });
+    };
+    scope.$watch('msg', message => {
+        if (!message) return;
+        if (message.topic !== 'grid-live-selection') {
+            scope.status = message.payload;
+            return;
+        }
+        if (message.requestId !== requestId) return;
+        scope.recording = { ...scope.recording, ...message.payload, error: message.payload.error,
+            rows: message.payload.rows || [] };
+        if (!message.payload.error) scope.recordingHour = message.payload.selected;
+        const rows = scope.recording.rows;
+        const values = rows.flatMap(row => row.slice(1, 4)).filter(Number.isFinite);
+        const high = Math.ceil(Math.max(1000, ...values) / 1000) * 1000;
+        const low = Math.floor(Math.min(0, ...values) / 1000) * 1000;
+        const x = second => (60 + second * 532 / 3600).toFixed(2);
+        const y = watts => (191 - (watts - low) * 178 / (high - low)).toFixed(2);
+        scope.recordingPlot = {
+            high, low,
+            lines: ['#2563eb', '#ea580c', '#6b7280'].map((color, i) => {
+                let previous = -2;
+                const path = rows.map(row => {
+                    if (!Number.isFinite(row[i + 1])) return '';
+                    const contiguous = row[0] === previous + 1;
+                    previous = row[0];
+                    return `${contiguous ? 'L' : 'M'}${x(row[0])},${y(row[i + 1])}${contiguous ? '' : 'h.01'}`;
+                }).join(' ');
+                return { color, path };
+            }),
+            hold: rows.filter(row => row[4] === 1)
+                .map(row => `M${x(row[0])},13H${x(row[0] + 1)}V191H${x(row[0])}Z`).join(' ')
+        };
+    });
     scope.inputAge = arrival => arrival == null ? 'Not seen' : Math.max(0, Math.floor((now - arrival) / 1000)) + ' s';
     scope.$watch('msg.payload.gridLive', model => {
         if (!model?.points.length) return;
@@ -118,6 +179,9 @@
     });
     const timer = setInterval(() => {
         now = Date.now();
+        if ((!scope.recordingHour || scope.recordingHour === 'live') && now >= refreshAt) {
+            scope.requestRecording(scope.recordingHour);
+        }
         scope.$evalAsync();
     }, 1000);
     scope.$on('$destroy', () => clearInterval(timer));
