@@ -150,6 +150,15 @@ test('the first health-file read can warn before the monitor writes any history'
     assert.equal(sample().level, 'FAIL');
 });
 
+test('heat pump meter health states how long it has been offline despite recent watts', () => {
+    const offlineSince = Date.parse('2026-01-10T11:34:00Z');
+    const meter = { connection: 'DISCONNECTED', offlineSince, lastData: now - 1000, reading: { powerW: 420 } };
+    assert.equal(check('hp-meter', [meter]).detail, 'meter offline since 12:34 (Oslo)');
+    assert.equal(check('hp-meter', [meter]).level, 'WARN');
+    assert.equal(check('hp-meter', [{ ...meter, connection: 'CONNECTED', offlineSince: null }]).level, 'OK');
+    assert.equal(check('hp-meter', [{ connection: 'CONNECTED', lastData: now - 6 * MIN }]).level, 'WARN');
+});
+
 test('notification health fails only on new errors from the GX notification output', () => {
     const error = "[error] [victron-output-custom:GX notification output] TypeError: Cannot read properties of undefined (reading 'disabled')";
     const rows = [baseline, { ...baseline, line: error }, event(1, '[error] [function:Heat pump automations] unrelated')];
@@ -203,7 +212,7 @@ test('remote samples collect configured GETs and D-Bus values, persist bounded h
         '/context/node/hpa-fn-01/heat': {},
         '/context/flow/target-tab/dhwView': { ...view, recentCurveChanges: [change],
             ownerCurveResult: { ok: false, text: 'did not confirm', requestId: 'private-id' } },
-        '/context/flow/target-tab/heatPump': { hp },
+        '/context/flow/target-tab/heatPump': { hp, meter: { connection: 'CONNECTED', lastData: now - 1000, reading: { powerW: 420 } } },
         '/context/flow/target-tab/bmsWatchdogState': { status: 'ok', checkedAt: new Date(now - MIN).toISOString() }
     };
     const options = { file, now, readLog: () => [baseline], readDbus: match => {
