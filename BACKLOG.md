@@ -44,8 +44,7 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 
 ## 3. Production backlog
 
-- **GRID-D283-HEALTH** — In progress: `grid-1s-checks`. Deploy run 47418547935 applied d#283; its public health report gives counts only: two persistent owned errors and classified warnings rising from 3 to 123 at one per 30 s. Only the Tuya meter and missing health-history file match the warning classification, and both are polled every 30 s; the report cannot distinguish them or identify the errors. No classification change. Existing unit coverage exercises tier-guard recovery and urgent versus paced writes, and a restart before hour rollover; added measured 207 V and 245 V current-limit cases.
-- **GRID-LIVE-1S-GRAPH** — In progress: `grid-1s-checks`. Add an hour selector and 1-second power, tier, and force-charge hold plots.
+- **GRID-D283-HEALTH** — Blocked: `grid-1s-checks` / #243. Deploy run 47418547935 applied d#283; its public health report gives counts only: two persistent owned errors and classified warnings rising from 3 to 123 at one per 30 s. Only the Tuya meter and missing health-history file match the warning classification, and both are polled every 30 s; the report cannot distinguish them or identify the errors. Docker engine probes did not respond, so local reproduction and `force-charge-tier-spike.yml` remain pending. No classification change. Existing unit coverage exercises tier-guard recovery and urgent versus paced writes, and a restart before hour rollover; added measured 207 V and 245 V current-limit cases.
 
 - **GRID-IMPORT-POLICY** — owner decision after GRID-LIVE-RECORD captures a comparable event: whether to trade charge recovery for a stricter import target or reduce the VE.Bus current limit. Review measured load, discharge headroom, and ESS/DVCC tracking first.
 
@@ -241,6 +240,8 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+- **GRID-LIVE-1S-GRAPH** — #243, d#284 / i#112. Select a saved Oslo hour or the current breached hour on Grid control status. Plot 1-second grid and AC load, tier, and recorded force-charge tier holds. Reads are capped at 1 MiB and 3,600 samples per hour; legacy files still display.
 
 - **GRID-CURRENT-VOLTAGE** (#242, d#283 · i#111) — calculate the VE.Bus current limit from the five-minute grid-voltage median, with bounded readings, stale/nominal fallback and at most one changed target per minute. Show the voltage and its source on the status page.
 
