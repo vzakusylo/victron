@@ -18,10 +18,18 @@
   {
     "id": "ui-tab-analytics-01",
     "name": "Analytics",
-    "order": 3,
+    "order": 2,
     "disabled": false,
     "hidden": false,
     "route": "#!/0"
+  },
+  {
+    "id": "ui-tab-grid-01",
+    "name": "Grid",
+    "order": 3,
+    "disabled": false,
+    "hidden": false,
+    "route": "#!/1"
   },
   {
     "id": "ui-tab-hv-protection-01",
@@ -29,7 +37,7 @@
     "order": 4,
     "disabled": false,
     "hidden": false,
-    "route": "#!/2"
+    "route": "#!/3"
   },
   {
     "id": "ui-tab-files-root-01",
@@ -37,7 +45,7 @@
     "order": 4,
     "disabled": false,
     "hidden": false,
-    "route": "#!/1"
+    "route": "#!/2"
   },
   {
     "id": "ui-tab-constants-01",
@@ -45,7 +53,7 @@
     "order": 5,
     "disabled": false,
     "hidden": false,
-    "route": "#!/3"
+    "route": "#!/4"
   },
   {
     "id": "ui-tab-backup-01",
@@ -53,7 +61,7 @@
     "order": 6,
     "disabled": false,
     "hidden": false,
-    "route": "#!/4"
+    "route": "#!/5"
   },
   {
     "id": "ui-tab-device-01",
@@ -61,7 +69,7 @@
     "order": 7,
     "disabled": false,
     "hidden": false,
-    "route": "#!/5"
+    "route": "#!/6"
   },
   {
     "id": "ui-tab-driver-01",
@@ -69,7 +77,7 @@
     "order": 8,
     "disabled": false,
     "hidden": false,
-    "route": "#!/6"
+    "route": "#!/7"
   },
   {
     "id": "ui-tab-mcp-01",
@@ -77,7 +85,7 @@
     "order": 9,
     "disabled": false,
     "hidden": false,
-    "route": "#!/7"
+    "route": "#!/8"
   },
   {
     "id": "ui-tab-heatpump-01",
@@ -85,7 +93,7 @@
     "order": 10,
     "disabled": false,
     "hidden": false,
-    "route": "#!/8"
+    "route": "#!/9"
   },
   {
     "id": "ui-tab-hpdata-01",
@@ -93,7 +101,7 @@
     "order": 10,
     "disabled": false,
     "hidden": false,
-    "route": "#!/9"
+    "route": "#!/10"
   },
   {
     "id": "hpa-ui-tab-01",
@@ -101,7 +109,7 @@
     "order": 11,
     "disabled": false,
     "hidden": false,
-    "route": "#!/10"
+    "route": "#!/11"
   },
   {
     "id": "hpl-ui-tab-01",
@@ -109,7 +117,7 @@
     "order": 12,
     "disabled": false,
     "hidden": false,
-    "route": "#!/11"
+    "route": "#!/12"
   },
   {
     "id": "pb-ui-tab-01",
@@ -117,7 +125,7 @@
     "order": 13,
     "disabled": false,
     "hidden": false,
-    "route": "#!/12"
+    "route": "#!/13"
   },
   {
     "id": "dv-ui-tab-01",
@@ -125,7 +133,7 @@
     "order": 14,
     "disabled": false,
     "hidden": false,
-    "route": "#!/13"
+    "route": "#!/14"
   },
   {
     "id": "dv-aq-ui-tab-01",
@@ -133,7 +141,7 @@
     "order": 15,
     "disabled": false,
     "hidden": false,
-    "route": "#!/14"
+    "route": "#!/15"
   },
   {
     "id": "temps-tab-01",
@@ -141,7 +149,7 @@
     "order": 16,
     "disabled": false,
     "hidden": false,
-    "route": "#!/15"
+    "route": "#!/16"
   },
   {
     "id": "health-tab-01",
@@ -149,7 +157,7 @@
     "order": 18,
     "disabled": false,
     "hidden": false,
-    "route": "#!/17"
+    "route": "#!/18"
   },
   {
     "id": "anenji-tab",
@@ -157,7 +165,7 @@
     "order": 21,
     "disabled": false,
     "hidden": false,
-    "route": "#!/18"
+    "route": "#!/19"
   },
   {
     "id": "rooms-tab",
@@ -165,6 +173,6 @@
     "order": 17,
     "disabled": false,
     "hidden": false,
-    "route": "#!/16"
+    "route": "#!/17"
   }
 ]

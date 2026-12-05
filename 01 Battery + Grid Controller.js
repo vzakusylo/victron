@@ -19,6 +19,7 @@
 //   d#257: extract the output slot builder without changing the wiring.
 //   d#259: extract per-channel write planning and feedback notice messages.
 //   d#264: log sustained physical grid tracking divergence without alerting or changing writes.
+//   d#286: plan and verify measured hourly import; keep the fixed controller as an opt-out.
 //
 // Logic:
 // - Restoration: the BMS consumed Ah is the deficit to refill, less the Ah today's solar forecast is
@@ -62,6 +63,8 @@
 // #include lib/grid/live-record.js
 // #include lib/grid/live-seconds.js
 // #include lib/grid/line-voltage.js
+// #include lib/grid/hour-budget.js
+// #include lib/grid/hour-budget-stage.js
 
 const now = new Date();
 const nowTs = now.getTime();
@@ -80,7 +83,11 @@ if (msg.topic === "Grid L1 voltage") {
     gridLineVoltageSample(msg.payload, nowTs);
     return null;
 }
-if (msg.topic === "grid-live-second") {
+const budgetTick = msg.topic === "grid-live-second" &&
+    Boolean(getConstants(flow.get("controllerConstantsOverrides")).HOUR_BUDGET_ENABLED);
+if (msg.topic === "grid-live-second" && !budgetTick) {
+    context.set("gridBudgetPlan", null);
+    context.set("gridBudgetAccounting", null);
     gridLiveSecondsTick(now, nowTs);
     return null;
 }
@@ -95,9 +102,10 @@ context.set("gridLiveSetpoint", { at: nowTs, value: decision?.finalGridSetpoint 
     forceChargeTierHold: Boolean(decision?.forceChargeTierGuard) });
 if (msg.topic === CADENCE_TOPIC) gridLiveTick(decision, nowTs);
 const { commands, urgentCommands, alarm, logMessage, dashboard } = gridOutputStage(decision, hourKey, waiting, now, nowTs);
+if (budgetTick) gridLiveSecondsTick(now, nowTs);
 const live = context.get("gridLiveModel");
 if (dashboard && live && context.get("gridLivePublished") !== live.points.at(-1)?.at) {
     context.set("gridLivePublished", live.points.at(-1)?.at);
     dashboard.payload.gridLive = { ...live, seconds: gridLiveHighResolution(live) };
 }
-return gridOutputMessages(commands, alarm, gridBookkeepingTick(), logMessage, dashboard, urgentCommands);
+return gridOutputMessages(commands, alarm, budgetTick ? null : gridBookkeepingTick(), logMessage, dashboard, urgentCommands);
