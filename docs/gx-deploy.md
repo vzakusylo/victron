@@ -333,6 +333,8 @@ gh workflow run deploy-gx-code.yml --ref master -f mode=apply -f confirm=deploy-
 
 The gate requires successful `check`, `tests`, and `secret-files` jobs on the current `master` SHA. It also
 requires a successful Claude `review` on that SHA or on the exact PR head that produced the merge.
+An owner-triggered `@claude review` rerun also counts if GitHub attaches its successful `review` check
+to that exact PR head. A successful comment-triggered run listed only on the default branch does not count.
 Missing, pending, or failed required checks block the run. If `master` moves before approval, start a new run
 and review a fresh dry run.
 
