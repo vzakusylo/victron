@@ -35,6 +35,8 @@ const DIR = '/data/home/nodered/grid-control-logs/automations';
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_DAYS = 90;
 const KEEP_DAYS = 400;
+const configuredCap = Number(env.get('AUTOMATION_LOG_CACHE_EVENTS') ?? 2000);
+const eventCap = Number.isSafeInteger(configuredCap) && configuredCap >= 0 && configuredCap <= 10000 ? configuredCap : 2000;
 
 function pad(x) { return String(x).padStart(2, '0'); }
 function dayKey(t) { const d = new Date(t); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
@@ -42,12 +44,16 @@ const today = dayKey(Date.now());
 
 async function readDay(day) {
     const events = [];
+    let countEvents = 0;
     let bad = 0;
     for await (const { line } of historyLines(await openHistoryFile(`${DIR}/${day}.jsonl`))) {
         if (!line.trim()) continue;
         try {
             const event = JSON.parse(line);
-            if (event && typeof event === 'object' && Number.isFinite(event.t)) events.push(event);
+            if (event && typeof event === 'object' && Number.isFinite(event.t)) {
+                events[eventCap ? countEvents % eventCap : countEvents] = event;
+                countEvents++;
+            }
             else bad++;
         } catch (error) { bad++; }
     }
@@ -85,6 +91,7 @@ async function readDay(day) {
     }
     if (day !== (context.get('day') || today)) return null;
     context.set('events', events);
+    context.set('eventsTruncated', countEvents > events.length);
     context.set('days', days);
     context.set('dayCounts', dayCounts);
     context.set('loaded', day);
@@ -143,7 +150,9 @@ function model(note) {
     const days = (context.get('days') || []).slice();
     if (!days.find((d) => d.day === today)) days.push({ day: today, count: 0 });
     days.sort((a, b) => (a.day < b.day ? 1 : -1));
-    return { day, today, isToday: day === today, items, counts: counts(items), days, note: note || '', updated: Date.now() };
+    const capNote = context.get('eventsTruncated') ? `Showing the latest ${events.length} events; the day file retains all events.` : '';
+    return { day, today, isToday: day === today, items, counts: counts(items), days,
+        note: [note, capNote].filter(Boolean).join(' '), updated: Date.now() };
 }
 
 function page(note) {
@@ -182,7 +191,10 @@ if (msg.topic === 'log' && msg.event) {
     if ((context.get('day') || today) !== day || context.get('loaded') !== day) return null;
     const events = context.get('events') || [];
     events.push(e);
-    context.set('events', events);
+    if (eventCap && events.length > eventCap) {
+        context.set('eventsTruncated', true);
+        context.set('events', events.slice(-eventCap));
+    } else context.set('events', events);
     return page();
 }
 return null;

@@ -213,6 +213,19 @@ after on the GX (NR1 table). Grid control (energy controller) is the top priorit
 | F9-HOUR-BUDGET-PEAK | Test (then fix if needed): within an hour, let the import peak above the 4000 W setpoint, up to the 5000 W safety limit (MultiPlus AC input current limit), while capacity left over from earlier in the same hour covers it; fall back to 4000 W once that leftover is used up | open | Owner request 2 Dec. The hour's energy must not exceed 4000 Wh (4 kWh, the hourly budget); short peaks may exceed 4000 W up to 4999 W. Example: the first 15 min used 1 kWh and the next 15 min 1 kWh; a load of 4900 W in the third quarter is not cut to 4000 W while the remaining budget allows it. Once the projected hour sum would reach 4000 Wh, hold 4000 W (or less). Start with a unit test and a Test GX scenario of node 01 (tier budget, `finalGridSetpoint`); check whether today's tier-budget logic already does this before changing control. Grid control: the change gets its own PR with full scenarios. |
 | RPI-VENUS-4GB | Venus OS test Pi 4 (not the live GX): pre-partitioned image for a 4 GB microSD, plus setup scripts (MQTT Superuser / SSH, root key on `/data`, Wi-Fi) | in progress: branch `rpi-venus-4gb-image` | Stock first boot fails on a 4 GB card (`zzz-resize-sdcard` 33 % < Large rootfs, no `/data`). Handover: [docs/rpi-venus-pi4.md](docs/rpi-venus-pi4.md); scripts `tools/rpi-venus/`. Pi set up and working 5 Dec. |
 
+### F6-SNAPSHOTS storage inventory
+
+Paths below are relative to `/data/home/nodered` unless absolute. Local Docker/Test GX measurements are unavailable on this PC; these are writer-derived bounds, not live measurements.
+
+| Path | Writer | Growth / retention |
+|---|---|---|
+| `grid-control-config/{files-dashboard-state,high-voltage-settings,controller-constants,heat-pump-automations,compressor-resource,payback,anenji-pv-gate}.json` | 04, 05/06, 25, 40, 45, 48, 69 | One replacement per save, no accumulating copies; 69 stages one temporary file |
+| `grid-control-config/bms-watchdog-good.txt`, `grid-control-logs/temperatures/catalog.json`, `/tmp/hp-alert-mail.json` | 30, 58, 47 | One replacement per update |
+| `post-deploy-health.json` | Post-deploy monitor | Replaced bounded deploy/sample history |
+| `.node-red/context/<scope>/*.json` | Node-RED localfilesystem, when configured | Rewrites scope files; synthetic Test GX uses memory (0 disk bytes by configuration). Live keys and custom store locations not verified. Automation log `events` is capped at 2,000 recent entries by default (`AUTOMATION_LOG_CACHE_EVENTS=0` disables the cap); source day files are unchanged. |
+| `grid-control-backups/*.tar.gz`, `.offload-parts/`, `.month-offload/` | 26/28 and offload helpers | One compressed payload per create/upload, plus offload staging. Full archive pruning remains blocked: uploading parts is not proof of successful remote reassembly. Month confirmation applies to log files only. |
+| `grid-control-logs/perf/perf-YYYY-MM-DD.jsonl` | 66 Health | At most 144 appends per UTC day in continuous operation; 2,000,000 bytes per day, 14 dates |
+
 ## 4. Review follow-ups (deferred Low / Nit)
 
 | From | Item |
