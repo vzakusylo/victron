@@ -1,5 +1,5 @@
 {
-  "i": 112,
+  "i": 113,
   "changes": [
     {
       "i": 1,
@@ -672,6 +672,12 @@
       "date": "2026-12-05",
       "pr": null,
       "what": "Add grid 1-second recording selection and coverage"
+    },
+    {
+      "i": 113,
+      "date": "2026-12-05",
+      "pr": null,
+      "what": "Hourly grid import budget and Grid dashboard"
     }
   ]
 }

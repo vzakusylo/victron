@@ -1,0 +1,127 @@
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { test } = require('node:test');
+const { loadNode } = require('./harness');
+
+const lib = name => readFileSync(join(__dirname, '..', 'lib', 'grid', `${name}.js`), 'utf8');
+const { household } = require('./fixtures/loads/generate');
+const { C, planGridHour, gridBudgetCurrentLimit, checkGridHour } = new Function(
+    `${lib('constants')}\n${lib('helpers')}\n${lib('hour-budget')}\nreturn { C: getConstants(), planGridHour, gridBudgetCurrentLimit, checkGridHour };`
+)();
+const input = {
+    second: 0, allowanceWh: 4950, usedWh: 0, measuredW: 200, writtenW: 4950,
+    loadW: 800, inverterMaxW: 3300, saturated: false, volts: 230
+};
+
+test('quiet minutes grow the available import setpoint without exceeding the input cap', () => {
+    const first = planGridHour(null, input, C);
+    assert.equal(first.plannedW, 4950);
+    const later = planGridHour(first, { ...input, second: 1800, usedWh: 100 }, C);
+    assert.equal(later.plannedW, 7360);
+    assert.equal(gridBudgetCurrentLimit(later, later.targetW, input.volts, C), 32);
+});
+
+test('sustained meter miss corrects the target, but saturation disables correction', () => {
+    let plan;
+    const step = { ...input, measuredW: 5600 };
+    for (let second = 0; second < 5; second++) {
+        plan = planGridHour(plan, { ...step, second }, C);
+        assert.equal(plan.flags.includes('MISS'), second >= 3);
+    }
+    assert.ok(plan.targetW < plan.plannedW);
+    plan = planGridHour(plan, { ...step, second: 5, saturated: true }, C);
+    assert.ok(plan.flags.includes('SAT'));
+    assert.equal(plan.targetW, plan.plannedW);
+});
+
+test('projection flags risk before consuming the allowance, and stale samples use the floor', () => {
+    const projected = planGridHour(null, { ...input, measuredW: 5300 }, C);
+    assert.ok(projected.flags.includes('RISK'));
+    assert.equal(gridBudgetCurrentLimit(projected, projected.targetW, input.volts, C), 22.6);
+    const stale = planGridHour(projected, { ...input, second: 1, measuredW: null }, C);
+    assert.ok(stale.flags.includes('STALE'));
+    assert.equal(stale.targetW, C.MIN_GRID_SETPOINT);
+    assert.equal(gridBudgetCurrentLimit(stale, stale.targetW, input.volts, C), 1);
+});
+
+function simulate(trace, { allowanceWh = 4950, warm = true, dcl = 85, lag = 5, restart = -1 } = {}) {
+    let plan, usedWh = 0, satSeconds = 0, discharge = 0, writtenW = allowanceWh, writeAt = 0;
+    const inverterMaxW = Math.min(dcl * 54, warm ? 3300 : 4000);
+    for (const [second, loadW] of trace.entries()) {
+        if (second === restart) plan = undefined;
+        discharge += (Math.max(0, Math.min(inverterMaxW, loadW - writtenW)) - discharge) / lag;
+        const measuredW = Math.max(0, loadW - discharge);
+        usedWh += measuredW / 3600;
+        plan = planGridHour(plan, { ...input, second, allowanceWh, usedWh, measuredW, writtenW,
+            loadW, inverterMaxW, saturated: discharge >= inverterMaxW - 10 }, C);
+        if (plan.flags.includes('SAT')) satSeconds++;
+        if (Math.abs(plan.targetW - writtenW) >= 50 || second - writeAt >= 10) {
+            writtenW = plan.targetW;
+            writeAt = second;
+        }
+    }
+    return { ...checkGridHour({ usedWh, allowanceWh, satSeconds }, true), usedWh, satSeconds };
+}
+
+const scenarios = [
+    ['dinner peak', [['hob', 300], ['hob', 530], ['oven', 0], ['kettle', 600], ['dishwasher', 720], ['heatPump', 0]]],
+    ['morning peak', [['kettle', 0], ['microwave', 20], ['hair', 90], ['boiler', 0], ['heatPump', 0]]],
+    ['laundry', [['washer', 0], ['dryer', 0], ['heatPump', 0]]],
+    ['car and house', [['ev', 0], ['hob', 2400, { duration: 900 }], ['oven', 2400, { duration: 900 }],
+        ['boiler', 900, { duration: 1800 }], ['heatPump', 0]], { allowanceWh: 4950 / 0.70 }],
+    ['late spike', [['kettle', 3300], ['oven', 3300]]],
+    ['early spike', [['boiler', 180, { watts: 8600, duration: 300 }], ['heatPump', 480]]],
+    ['summer solar', [['kettle', 120], ['hob', 0]], { allowanceWh: 1950, solar: 800 }],
+    ['restart mid-hour', [['ev', 0], ['oven', 1100], ['heatPump', 0]], { restart: 1800 }],
+    ['ESS lag', [['oven', 0], ['hob', 900], ['kettle', 1400], ['heatPump', 0]], { lag: 10, warm: false }]
+];
+for (const [name, events, options] of scenarios) {
+    test(`${name} stays within the hour allowance`, () => {
+        const result = simulate(household(events, options), options);
+        assert.equal(result.status, 'PASS', `${result.usedWh} Wh`);
+    });
+}
+
+test('winter saturation can pass; an impossible summer hour fails with the hardware reason', () => {
+    const trace = household([['boiler', 0, { watts: 8100, duration: 1800 }]]);
+    const winter = simulate(trace);
+    assert.ok(winter.satSeconds > 0);
+    assert.equal(winter.status, 'PASS');
+    const summer = simulate(trace, { allowanceWh: 1950, dcl: 60 });
+    assert.equal(summer.status, 'FAIL');
+    assert.equal(summer.reason, 'battery/inverter limit');
+});
+
+test('recorded Oslo night hour passes using actual measured import, not the planned target', () => {
+    const csv = readFileSync(join(__dirname, '..', 'docs', 'grid-hour-budget-data', '2026-12-04-23+1.csv'), 'utf8');
+    const rows = csv.trim().split(/\r?\n/).slice(1);
+    let plan, usedWh = 0;
+    const allowanceWh = 4950 / 0.70;
+    for (const line of rows) {
+        const [second, measuredW, loadW, , , writtenW] = line.split(',').map(value => value ? Number(value) : null);
+        usedWh += Math.max(0, measuredW) / 3600;
+        plan = planGridHour(plan, { ...input, second, allowanceWh, usedWh, measuredW, loadW, writtenW }, C);
+    }
+    assert.equal(plan.usedWh, usedWh);
+    assert.equal(checkGridHour({ usedWh, allowanceWh }, rows.length >= 3420).status, 'PASS');
+});
+
+test('controller resumes the checkpoint and sends exactly one failure notification at rollover', () => {
+    const hour = Date.parse('2026-07-16T10:00:00Z');
+    const saved = { hour, allowanceWh: 1950, factor: 1, second: 1799, usedWh: 2050,
+        samples: 1800, maxW: 5400, missSeconds: 15, satSeconds: 90, staleSeconds: 0,
+        topLoads: [8500, 8300, 8100] };
+    const fs = { readFileSync: () => JSON.stringify({ progress: saved }),
+        promises: { mkdir: async () => {}, writeFile: async () => {}, appendFile: async () => {},
+            rename: async () => {}, readdir: async () => [] } };
+    const controller = loadNode('01 Battery + Grid Controller.js', undefined, undefined, { gridLiveFs: fs });
+    const send = (topic, payload, second) => controller.run({ topic, payload }, { now: hour + second * 1000 });
+    send('grid-power', 3600, 1800);
+    send('grid-live-second', null, 1800);
+    assert.equal(controller.context.get('gridBudgetPlan').usedWh, 2051);
+    const first = send('grid-live-second', null, 3600).result;
+    assert.match(first[3].payload, /battery\/inverter limit.*8500 W, 8300 W, 8100 W/);
+    assert.equal(send('grid-live-second', null, 3601).result[3], null);
+    assert.equal(controller.context.get('gridBudgetLastHour').status, 'FAIL');
+});

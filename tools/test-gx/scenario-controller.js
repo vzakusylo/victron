@@ -35,7 +35,7 @@ try {
             setTimeout(work, 0);
         }
     } else if (msg.payload.action === 'reset') {
-        flow.set('controllerConstantsOverrides', {});
+        flow.set('controllerConstantsOverrides', { HOUR_BUDGET_ENABLED: Number(msg.payload.hourBudget) });
         flow.set('solarForecastToday', undefined);
         flow.set('solarForecastAdjusted', undefined);
     } else if (msg.payload.action === 'remember') {
@@ -150,7 +150,7 @@ async function preserveController(request, wait, scenario, options = {}) {
             flows: [...original.flows.map(node => node.id === http.id ? { ...node, url: stubUrl } : node), ...nodes]
         }, DEPLOY_HEADERS);
         await wait(6000);
-        await request('POST', route, { action: 'reset' });
+        await request('POST', route, { action: 'reset', hourBudget: scenario.controller.hourBudget === true });
         const inject = (kind, topic, payload, type = 'json') => request('POST', `/inject/${prefix}-${kind}`, {
             __user_inject_props__: [
                 { p: 'payload', v: JSON.stringify(payload), vt: type }, { p: 'topic', v: topic, vt: 'str' }

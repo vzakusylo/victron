@@ -120,6 +120,7 @@ test('one-second writer keeps only breached hours using the active seasonal tier
         unlink: async path => files.delete(name(path))
     } };
     const control = loadNode('01 Battery + Grid Controller.js', undefined, undefined, { gridLiveFs });
+    control.flow.set('controllerConstantsOverrides', { HOUR_BUDGET_ENABLED: 0 });
     const summer = Date.parse('2026-07-16T10:00:00Z');
     const send = (topic, payload, at) => control.run({ topic, payload }, { now: at });
     const second = at => send('grid-live-second', null, at);
@@ -239,8 +240,8 @@ test('dashboard renders detailed hours, preserves coarse spikes, and marks over-
     update(model);
     assert.match(scope.live.lines[0].path, /^M\S+ M\S+ L\S+$/);
     assert.match(scope.live.spikes[0].path, /h\.1$/);
-    assert.equal(scope.live.high, 8000);
-    assert.equal(scope.live.bands.split(' ').length, 2);
+    assert.equal(scope.live.wattTicks.at(-1).watts, 8000);
+    assert.match(scope.live.shaved, /^M[^M]+Z$/);
     assert.match(scope.live.overTier, /^M[\d.]+,14v6$/);
     update(undefined);
     assert.equal(scope.liveModel, model);
