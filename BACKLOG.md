@@ -44,6 +44,22 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 
 ## 3. Production backlog
 
+### Plan 2026-12-05 (owner: "implement performance, grid control, Test GX speed-up")
+One PR at a time, in this order; each opens as a draft, Claude reviews before merge.
+1. **GRID-HOUR-BUDGET** — in progress, branch `grid-hour-budget` (Herdr worker). Hour-budget controller per
+   [docs/grid-hour-budget.md](docs/grid-hour-budget.md), new Grid dashboard tab (1 s recording moved there),
+   Grid live graph fixes (no fill/lines across gaps, time and W axes), per-second planner within the GX budget
+   (O(1) per tick, buffered 1 s writes, < 0.5 ms extra per node 01 tick). Capability inputs: BMS DCL and
+   AllowToDischarge, SOC, MultiPlus output and HighTemperature / Overload alarms; missing → no discharge assumed.
+2. **F6-SNAPSHOTS** — in progress, branch `f6-snapshots` (commits d#286 storage report, d#287 performance snapshots
+   every 10 min to `grid-control-logs/perf/`, readable over SSH).
+3. **MEMORY-ROOT-CAUSE** — a 24 h read-only sampler runs on the GX since 5 Dec ~16:30 Oslo (detached run
+   `0d6dee3219aa4c878181805d290f99b3`; fetch with `tools/gx/perf-baseline.js --fetch <id>`). Node-RED RSS 186 MB
+   one hour after restart (384–400 MB on 3–4 Dec). After F6 deploys, read the per-node snapshots and brief the fix.
+4. **8p / T1 Test GX speed-up** — in progress, branch `t1-testgx-speed`. CI already 14–18 min (target < 20 met);
+   remaining: Docker layer cache, skip unchanged image builds, shard rebalance by time, hard timeouts on local
+   Docker calls (workers hung for hours on them).
+
 - **GRID-D283-HEALTH** — #243. Deploy run 47418547935 applied d#283. The owner confirmed the SA1 meter logged a disconnected GET every 30 seconds; the two original owned errors rotated out and remain unidentified. The fix gates GETs on the connection output, backs off the Tuya node's native reconnect timer, and shows the outage time on the dashboard and health report. Future health reports and deploy summaries list redacted per-node diagnostics with counts and first/last timestamps. Live verification and `force-charge-tier-spike.yml` remain pending; no classification change.
 
 - **GRID-IMPORT-POLICY** — owner decision after GRID-LIVE-RECORD captures a comparable event: whether to trade charge recovery for a stricter import target or reduce the VE.Bus current limit. Review measured load, discharge headroom, and ESS/DVCC tracking first.
