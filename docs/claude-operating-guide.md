@@ -98,6 +98,8 @@ or "Queued after #N (overlap: …)". The rule applies to docs PRs too: a PR whos
 
 ## 3. Owner's rules (standing)
 
+- Pin external GitHub Actions and reusable workflows to full 40-character commit SHAs with exact release-version comments; leave local `./` references unchanged.
+
 1. **English everywhere**: chat, code, comments, docs, commits, PRs, reviews.
 2. **Every answer that gives next steps names the branch**: last line `Branch: <name> (…)`.
 3. **Tasks live only in `BACKLOG.md`** (tasks, plans, test plans, e2e cases, open PRs, deploy state, progress). Add a

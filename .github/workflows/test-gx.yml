@@ -35,7 +35,7 @@ jobs:
       UBUNTU_MIRROR: http://azure.archive.ubuntu.com/ubuntu
       VENUS_DOCKER_REV: 7bd3b4fb3de24218d992d5039ee2d5a515d958b7
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -53,7 +53,7 @@ jobs:
           else
             node tools/test-gx/select-scenarios.js
           fi
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: steps.changes.outputs.relevant == 'true'
         with:
           node-version: 22
@@ -178,11 +178,11 @@ jobs:
       - name: Load cached synthetic Node-RED image
         if: steps.nodered-cache.outputs.cache-hit == 'true'
         run: docker load --input "$RUNNER_TEMP/test-gx-nodered.tar.zst"
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
         if: steps.changes.outputs.relevant == 'true' && steps.nodered-cache.outputs.cache-hit != 'true'
       - name: Build synthetic Node-RED image
         if: steps.changes.outputs.relevant == 'true' && steps.nodered-cache.outputs.cache-hit != 'true'
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: tools/test-gx
           build-contexts: backup=tools/test-gx/fixture-synthetic
@@ -256,11 +256,11 @@ jobs:
           else
             echo "No changed scenario inputs for $SHARD; skipping this shard." >> "$GITHUB_STEP_SUMMARY"
           fi
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.selection.outputs.files != ''
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: steps.selection.outputs.files != ''
         with:
           node-version: 22
@@ -402,7 +402,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Report tested versions
