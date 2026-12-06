@@ -178,7 +178,7 @@ test('cadence coalesces sensor bursts, but a CT step over 1 kW runs immediately'
     assert.deepEqual(run(1), run(100));
 });
 
-test('independent control and recording cadence and eight periodic Victron inputs feed the controller', () => {
+test('cache-only Victron samples bypass the controller but the cadence and immediate CT response remain', () => {
     const flows = require('../flows.json');
     const id = 'e4766632305fb432';
     const upstream = flows.filter(node => node.wires?.flat().includes(id));
@@ -186,7 +186,11 @@ test('independent control and recording cadence and eight periodic Victron input
     assert.deepEqual(injects.filter(node => node.repeat || node.crontab).map(node => [node.topic, node.repeat]), [
         ['grid-control-tick', '2'], ['grid-live-second', '1']
     ]);
-    const inputs = upstream.filter(node => node.type.startsWith('victron-input-'));
+    const cacheId = 'grid-telemetry-cache-01';
+    const direct = upstream.filter(node => node.type.startsWith('victron-input-'));
+    assert.deepEqual(direct.map(node => node.name).sort(), ['AC Loads power', 'GRID CT import power']);
+    const cached = flows.filter(node => node.wires?.flat().includes(cacheId));
+    const inputs = [...direct, ...cached];
     assert.deepEqual(inputs.map(node => node.name).sort(), [
         '', 'AC Loads power', 'Battery SmartShunt consumed Ah', 'DC System Power', 'GRID CT import power',
         'Grid L1 voltage', 'Grid live battery current', 'PV Charger Power'
@@ -201,6 +205,7 @@ test('independent control and recording cadence and eight periodic Victron input
         'pv-charger-input-01': ['pvChargerPowerW', 450, 450]
     };
     const { control } = loadGrid();
+    const cache = loadNode('75 Grid telemetry cache.js', undefined, control.flow);
     const now = new Date('2026-11-12T23:00:00+01:00');
     const emittedTopic = node => node.name || `${node.serviceObj.name} - ${node.pathObj.name}`;
     const currentInput = inputs.find(node => node.name === 'Grid live battery current');
@@ -211,13 +216,27 @@ test('independent control and recording cadence and eight periodic Victron input
     assert.equal(voltageInput.service, flows.find(node => node.id === '66951950bfa6d862').service);
     for (const node of inputs.filter(node => node !== currentInput && node !== voltageInput)) {
         const [key, payload, expected] = readings[node.id];
-        control.run({ topic: emittedTopic(node), payload }, { now });
-        assert.equal(control.context.get(key), expected, `${node.id} (${emittedTopic(node)})`);
+        if (cached.includes(node)) {
+            assert.equal(cache.run({ topic: emittedTopic(node), payload }, { now }).result, null);
+            assert.deepEqual(control.flow.get('gridSensorCache')[key], { value: expected, at: +now });
+            assert.equal(control.context.get(key), undefined);
+        } else {
+            control.run({ topic: emittedTopic(node), payload }, { now });
+            assert.equal(control.context.get(key), expected);
+        }
     }
     const voltage = inputs.find(node => node.id === '07c74490cafdc55a');
-    control.run({ topic: emittedTopic({ ...voltage, serviceObj: { name: 'Renamed SmartShunt' } }), payload: 54 }, { now });
-    assert.equal(control.context.get('batteryVoltage'), 54);
-    assert.ok(control.run({ topic: 'grid-control-tick' }, { now }).result[7].tick.decision);
+    const voltageTopic = emittedTopic({ ...voltage, serviceObj: { name: 'Renamed SmartShunt' } });
+    cache.run({ topic: voltageTopic, payload: 54 }, { now });
+    cache.run({ topic: voltageTopic, payload: 54 }, { now: +now + 1 });
+    cache.run({ topic: voltageTopic, payload: 'invalid' }, { now: +now + 2 });
+    assert.deepEqual(control.flow.get('gridSensorCache').batteryVoltage, { value: 54, at: +now + 1 });
+    cache.run({ topic: emittedTopic(currentInput), payload: '-3' }, { now });
+    cache.run({ topic: emittedTopic(voltageInput), payload: 245 }, { now });
+    assert.equal(control.flow.get('gridLiveCurrent').value, 3);
+    assert.equal(control.flow.get('gridLineVoltage')[0].voltage, 245);
+    const decision = control.run({ topic: 'grid-control-tick' }, { now: +now + 5 }).result[7].tick.decision;
+    assert.equal(decision.lineVoltage.volts, 245);
     const ct = inputs.find(node => node.id === '751d13b6d943e5e5');
     const { result } = control.run({ topic: emittedTopic(ct), payload: 2001 }, { now });
     assert.equal(result[7].topic, 'grid-power');

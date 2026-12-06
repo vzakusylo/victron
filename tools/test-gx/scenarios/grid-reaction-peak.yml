@@ -1,0 +1,15 @@
+- name: grid live records battery support after a load step
+  faketime: '@2026-11-16 13:00:00 x2'
+  controller: {"protection":{"exportGuardEnabled":false}}
+  observe: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint"}]
+  initial: {"inputs":{"batt_v":53,"consumed_ah":-40,"grid_w":3500,"load_w":3500,"batt_a":0,"pv_w":0}}
+  steps:
+    - when: 0s
+      settle: 75s
+      expect:
+        grid: [{"path":"gridLiveView.latestPeakShaving","equals":false},{"path":"gridLiveView.bandCount","equals":0}]
+    - when: 80s
+      inputs: {"grid_w":4300,"load_w":6500,"batt_a":-42}
+      settle: 75s
+      expect:
+        grid: [{"path":"gridLiveView.latestPeakShaving","equals":true},{"path":"gridLiveView.bandCount","greaterThan":0}]

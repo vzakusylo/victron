@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { spawnSync, execFileSync } = require('node:child_process');
+const { spawnSync, execFileSync, execFile } = require('node:child_process');
 const { ROOT } = require('./harness');
 const { judge, format, defrostIntervalMin } = require('../tools/gx/window.js');
 const { publicSummary, repositoryChanges, formatReport } = require('../tools/gx/deploy-report.js');
@@ -155,7 +155,7 @@ test('public deploy report excludes live code, labels, identifiers and arbitrary
     assert.throws(() => publicSummary(null, { commit, mode: 'apply', outcome: 'success', version: 'unknown' }), /version label/);
 });
 
-test('deploy runner uses a fresh plan for automatic WAIT retries and keeps manual behavior', async (t) => {
+test('deploy runner uses a fresh plan for automatic WAIT retries and keeps manual behavior', { concurrency: 3 }, async (t) => {
     const pwsh = spawnSync('pwsh', ['-NoProfile', '-Command', '1'], { encoding: 'utf8' });
     if (pwsh.error || pwsh.status !== 0) { t.skip('pwsh is not available here'); return; }
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gx-runner-add-'));
@@ -172,10 +172,10 @@ test('deploy runner uses a fresh plan for automatic WAIT retries and keeps manua
         base, rev: 'test-revision', label: versionTab(flows).label, fingerprints: fingerprints(flows)
     })).toString('base64');
     fs.writeFileSync(snapshotFile, before);
-    const invoke = (mode) => {
+    const invoke = async (mode) => {
         const run = path.join(dir, mode);
         const summary = path.join(dir, `${mode}.md`);
-        const result = spawnSync('pwsh', ['-NoProfile', '-Command', `
+        const args = ['-NoProfile', '-Command', `
         $realGit = (Get-Command git -CommandType Application).Source | Select-Object -First 1
         $realNode = (Get-Command node -CommandType Application).Source | Select-Object -First 1
         $ErrorActionPreference = 'Stop'
@@ -251,17 +251,21 @@ test('deploy runner uses a fresh plan for automatic WAIT retries and keeps manua
         $mode = $env:GX_TEST_MODE
         & $env:GX_TEST_RUNNER -GxHost 'root@fake-host' -SshKey 'unused' -Commit HEAD -UseWorkTreeScripts -RunDirectory $env:GX_TEST_RUN -Apply:($mode -ne 'dry') -AutoRetry:($mode -notin 'dry', 'manual', 'applied')
         exit $LASTEXITCODE
-        `], { cwd: ROOT, encoding: 'utf8', env: { ...process.env, GX_TEST_SNAPSHOT: snapshotFile,
+        `];
+        const options = { cwd: ROOT, encoding: 'utf8', env: { ...process.env, GX_TEST_SNAPSHOT: snapshotFile,
             GX_TEST_RUNNER: path.join(ROOT, 'scripts', 'gx-deploy.ps1'), GX_TEST_RUN: run,
-            GX_TEST_MODE: mode, GX_TEST_SHA: base, GITHUB_STEP_SUMMARY: summary } });
-        assert.ifError(result.error);
+            GX_TEST_MODE: mode, GX_TEST_SHA: base, GITHUB_STEP_SUMMARY: summary } };
+        const result = await new Promise((resolve, reject) => execFile('pwsh', args, options, (error, stdout, stderr) => {
+            if (error && typeof error.code !== 'number') reject(error);
+            else resolve({ status: error?.code ?? 0, stdout, stderr });
+        }));
         const trace = [...result.stdout.matchAll(/^probe: (.+)$/gm)].map(([, step]) => step);
         return { ...result, trace, run, summary };
     };
     const probe = ['snapshot', 'compare', 'window'];
     const retry = ['sleep 15', 'gate --retry'];
-    await t.test('manual dry run uploads the plan and all helpers without applying', () => {
-        const { run, status, stdout, stderr, trace } = invoke('dry');
+    const checks = [t.test('manual dry run uploads the plan and all helpers without applying', async () => {
+        const { run, status, stdout, stderr, trace } = await invoke('dry');
         assert.equal(status, 0, stdout + stderr);
         assert.deepEqual(trace, probe);
         for (const file of [helper, 'tools/gx/admin-api.js']) {
@@ -269,7 +273,7 @@ test('deploy runner uses a fresh plan for automatic WAIT retries and keeps manua
         }
         assert.equal(JSON.parse(fs.readFileSync(path.join(run, 'plan.json'))).base.sha, base);
         assert.match(stdout, /DRY RUN - nothing changed/);
-    });
+    })];
     for (const [mode, code, expected] of [
         ['applied', 0, [...probe, 'apply']],
         ['opens', 0, [...probe, ...retry, ...probe, 'gate --retry', 'apply']],
@@ -280,8 +284,8 @@ test('deploy runner uses a fresh plan for automatic WAIT retries and keeps manua
         ['failure-output', 1, probe],
         ['manual', 1, probe],
     ]) {
-        await t.test(mode, () => {
-            const { status, trace, stdout, stderr, summary, run } = invoke(mode);
+        checks.push(t.test(mode, async () => {
+            const { status, trace, stdout, stderr, summary, run } = await invoke(mode);
             assert.equal(status, code, stdout + stderr);
             assert.deepEqual(trace, expected);
             if (mode === 'expires') {
@@ -291,8 +295,9 @@ test('deploy runner uses a fresh plan for automatic WAIT retries and keeps manua
             if (mode === 'applied') assert.equal(fs.readFileSync(marker, 'utf8').trim(), '1795500000000');
             else assert.equal(fs.existsSync(marker), false);
             if (code !== 0) assert.doesNotMatch(stdout, /DRY RUN - nothing changed/);
-        });
+        }));
     }
+    await Promise.all(checks);
 });
 
 test('deployment changelog and workflow command use recorded Git commits and report missing baselines', (t) => {

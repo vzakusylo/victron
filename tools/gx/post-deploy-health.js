@@ -455,11 +455,12 @@ async function main(env) {
     const tab = flows.find(node => node.type === 'tab' && /d#\d+/.test(node.label || ''));
     const owned = sourceLabels(flows);
     const startedAt = Number(env.APPLY_STARTED);
-    if (!Number.isSafeInteger(startedAt) || startedAt <= 0 || !/^\d+-\d+$/.test(env.HEALTH_RUN_ID || '')) {
+    if (!Number.isSafeInteger(startedAt) || startedAt <= 0 || !/^\d+-\d+$/.test(env.HEALTH_RUN_ID || '') ||
+        !/^[0-9a-f]{40}$/.test(env.DEPLOY_SHA || '')) {
         throw new Error('Missing deploy identity or timestamp');
     }
     const windowStartedAt = Date.now();
-    const deploy = { id: env.HEALTH_RUN_ID, version: /d#\d+/.exec(tab.label)[0], startedAt, windowStartedAt,
+    const deploy = { id: env.HEALTH_RUN_ID, commit: env.DEPLOY_SHA, version: /d#\d+/.exec(tab.label)[0], startedAt, windowStartedAt,
         endsAt: windowStartedAt + config.durationMin * HEALTH_MIN };
     const code = fs.readFileSync(__filename, 'utf8') + '\n' + fs.readFileSync(path.join(__dirname, 'admin-api.js'), 'utf8');
     const takeSample = final => sshSample(env.GX_SSH_HOST, path.join(env.HOME, '.ssh', 'key'),

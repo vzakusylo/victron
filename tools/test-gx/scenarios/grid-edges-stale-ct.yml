@@ -1,0 +1,20 @@
+- name: midnight does not make a stale export CT reading safe
+  expected_fail: "G2 safe mode: midnight resets the budget but does not stop export charging from a cached negative CT reading"
+  expected_fail_step: 3
+  faketime: '@2026-11-16 23:57:30 x2'
+  controller: {"protection":{"exportGuardEnabled":true}}
+  observe: [{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent"}]
+  initial: {"inputs":{"batt_v":54,"consumed_ah":-40,"grid_w":1000,"load_w":1500,"pv_w":2000}}
+  steps:
+    - when: 0s
+      settle: 45s
+      expect: {"outputs":[{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":0}]}
+    - when: 50s
+      inputs: {"grid_w":-200}
+      settle: 55s
+      expect: {"outputs":[{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":25}]}
+    - when: 115s
+      stale: {"system./Ac/Grid/L1/Power":180}
+      inputs: {"load_w":1700,"pv_w":1700}
+      settle: 105s
+      expect: {"outputs":[{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":0}]}
