@@ -46,8 +46,10 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 
 - PIN-REVIEW-ACTION (after #260): Open a follow-up PR pinning only `.github/workflows/claude-code-review.yml`. The owner merges it as admin because Claude requires the workflow to match the default branch and cannot review its own workflow change.
 
-- **VIRTUAL-DEVICES** (owner priority 2, 2026-12-06) — In progress on `virtual-devices`: publish GX room, outdoor and boiler temperatures. Wait for the CPU follow-up and the 22:00 UTC hour-budget observation for the combined PR.
+- **VIRTUAL-DEVICES** (owner priority 2, 2026-12-06) — In progress on `virtual-devices`: publish GX room, outdoor and boiler temperatures.
 - **VENUS-GRAFANA** (owner, 2026-12-06) — In progress on `virtual-devices`: publish GX telemetry to the owner-managed InfluxDB and provision a read-only Grafana dashboard in the combined PR.
+- **HOUR-BUDGET-LIVE-CHECK** — in progress, branch `hour-budget-check`. [Read-only live observations](docs/perf/hour-budget-live-2026-12-06.md); include in the shared `virtual-devices` PR.
+
 
 ### Plan 2026-12-05 (owner: "implement performance, grid control, Test GX speed-up")
 One PR at a time, in this order; each opens as a draft, Claude reviews before merge.
@@ -321,7 +323,7 @@ No production fix justified; recommend seven uninterrupted days to investigate h
 | 3 · GRID-USAGE-MONITOR | Observe hourly imports, distinct daily peaks, allowance overruns and time above setpoint. Retain 62 days and distinguish repeated DST hours. |
 | 4 · STUA-COLD | Add opt-in cold target and grid-risk switch-on guard, with a Test GX matrix scenario. |
 | 5 · Herdr worker gate | Defer auto-merge while the matching worker is working or blocked, or its status cannot be established. |
-| 6 · GX-CPU-100 | Preserve control cadence and cut redundant controller, heat-pump, health and analytics work. Warn only for sustained CPU load. Live follow-up pending. |
+| 6 · GX-CPU-100 | In progress (`gx-cpu-followup`, d#293): [live measurements and proposed fix](docs/perf/gx-cpu-after-d293.md). Node 01 still runs at 6.55 calls/s and 5.72% of one core in measured function time; split cache-only telemetry ingestion from controller ticks after verifying freshness and peak preservation. |
 | 7 · DVCC-INTEGER-FEEDBACK | Write and verify whole amps without weakening true mismatch alarms; update three CHG-1 scenarios. |
 
 - F9-HOUR-BUDGET-PEAK removed by owner 6 Dec; grid controller keeps its current tariff-derived allowances and caps.
