@@ -305,7 +305,7 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
-- **DEPLOY-HEALTH-FAIL** — #272, `d#296 · i#131`: report SA1 Wi-Fi timeouts and their adjacent reconnect errors, and the exact room Tuya key error, as WARN without weakening the remaining health checks.
+- **DEPLOY-HEALTH-FAIL** — #272, `d#297 · i#131`: report SA1 Wi-Fi timeouts and their adjacent reconnect errors, and the exact room Tuya key error, as WARN without weakening the remaining health checks. The Rooms page also hides offline Smart Life entries without a temperature, while keeping sensors with readings (such as Temp hp) and leaving the Devices catalogue and temperature history unchanged.
 
   `node-errors` was the only FAIL in all 13 samples of each archived run. Both room sockets
   (`rooms-tuya-01`, `stua-tuya-01`) logged `Key is missing or incorrect` once per run. TuyAPI throws it at

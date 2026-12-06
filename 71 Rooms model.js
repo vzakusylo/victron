@@ -15,9 +15,11 @@ if (msg.topic === 'model' && Array.isArray(p?.temperatureSensors)) {
     const previous = new Map(rooms.map(room => [room.key, room]));
     const devices = new Map((p.devices || []).map(d => [d.id, d]));
     const sensors = new Map(p.temperatureSensors.map(sensor => [sensor.key, sensor]));
-    rooms = Array.from(sensors.values(), s => {
+    rooms = [];
+    for (const s of sensors.values()) {
         const id = s.key.slice(0, s.key.lastIndexOf(':'));
         const device = id === 'air-monitor' ? p.devices?.find(d => d.group === 'air') : devices.get(id);
+        if (device?.group === 'smartlife-off' && !Number.isFinite(s.value)) continue;
         const name = device?.name || s.name.replace(/ \/ [^/]+$/, '');
         const humidity = device?.values?.find(v => v.k === 'Humidity')?.v;
         const t = Number.isFinite(s.t) && s.t > 0 && s.t <= now ? s.t : 0;
@@ -25,9 +27,9 @@ if (msg.topic === 'model' && Array.isArray(p?.temperatureSensors)) {
         if (t >= now - windowMs && Number.isFinite(s.value) && (!samples.length || t > samples.at(-1).t)) {
             samples.push({ t, value: s.value });
         }
-        return { key: s.key, name, label: s.name, id, t, value: s.value,
-            humidity: /^\d+(?:\.\d+)?\s*%$/.test(humidity) ? humidity : null, samples };
-    });
+        rooms.push({ key: s.key, name, label: s.name, id, t, value: s.value,
+            humidity: /^\d+(?:\.\d+)?\s*%$/.test(humidity) ? humidity : null, samples });
+    }
     const rank = room => {
         const index = order.findIndex(entry => entry === room.id.toLowerCase() || entry === room.name.toLowerCase());
         return index === -1 ? order.length : index;
