@@ -261,7 +261,8 @@ jobs:
       matrix:
         # Slow files stay parallel; the short fixtures below share the existing per-scenario reset/cleanup.
         files: [grid-reaction.yml, grid-reaction-peak.yml, grid-reaction-tracking.yml, grid-hour-budget.yml, grid-hour-budget-late.yml, grid-hour-budget-compat.yml,
-                heat-pump-er03.yml, heat-pump-er03-guards.yml, grid-edges.yml, grid-edges-spring.yml, grid-edges-autumn.yml, grid-edges-stale-ct.yml,
+                heat-pump-er03.yml, heat-pump-er03-guards.yml, heat-pump-er03-valve-guards.yml,
+                grid-edges.yml, grid-edges-spring.yml, grid-edges-autumn.yml, grid-edges-stale-ct.yml,
                 charging-force.yml, charging-force-limiter.yml, charging-force-voltage.yml, charging-guards.yml, charging-guards-forecast.yml,
                 dhw-schedule.yml, charging-support.yml, charging-support-export.yml, heating-review.yml, heat-pump-deploy.yml, heating-curve-follow.yml,
                 grid-stale-inputs.yml, charging.yml, dhw-defrost.yml, anenji-inverter.yml, charging-forecast.yml, heating-warmup.yml, force-charge-tier-spike.yml,
