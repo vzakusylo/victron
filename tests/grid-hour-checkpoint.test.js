@@ -9,19 +9,22 @@ const turn = () => new Promise(resolve => setImmediate(resolve));
 
 function storage() {
     const files = new Map();
+    const usage = new Map();
+    const filesFor = path => path.includes('/grid-usage/') ? usage : files;
     const readFileSync = path => {
-        if (!files.has(path)) throw Object.assign(new Error('not found'), { code: 'ENOENT' });
-        return files.get(path);
+        if (!filesFor(path).has(path)) throw Object.assign(new Error('not found'), { code: 'ENOENT' });
+        return filesFor(path).get(path);
     };
     const gridHourFs = {
         readFileSync,
         statSync: path => ({ size: Buffer.byteLength(readFileSync(path)) }),
         promises: {
             mkdir: async () => {},
-            writeFile: async (path, text) => files.set(path, text),
+            readdir: async () => [],
+            writeFile: async (path, text) => filesFor(path).set(path, text),
             rename: async (temporary, path) => {
-                files.set(path, readFileSync(temporary));
-                files.delete(temporary);
+                filesFor(path).set(path, readFileSync(temporary));
+                filesFor(temporary).delete(temporary);
             }
         }
     };

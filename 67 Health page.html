@@ -1,5 +1,12 @@
 <section class="victron-health">
     <h2>Post-deploy health</h2>
+    <p ng-if="msg.payload.gridUsage">
+        Grid usage: {{msg.payload.gridUsage.importKWh | number:2}} kWh today;
+        {{msg.payload.gridUsage.month}} top tariff hours:
+        <span ng-repeat="hour in msg.payload.gridUsage.topHours track by hour.start">{{hour.billedKWh | number:2}} kWh{{$last ? '' : ', '}}</span>;
+        {{msg.payload.gridUsage.overAllowanceHours}} hours over allowance (max {{msg.payload.gridUsage.maxOverWh | number:0}} Wh);
+        {{msg.payload.gridUsage.minutesAboveSetpoint | number:1}} minutes above setpoint.
+    </p>
     <div ng-if="perf">
         <h3>Node load (since {{perf.since | date:'medium'}})</h3>
         <button type="button" ng-click="send({topic: 'perf-reset'})">Reset node load and memory history</button>

@@ -76,16 +76,17 @@ const perf = {
     sizes: state.sizes || []
 };
 logPerfSnapshot(fs, __perfProcess, '/data/home/nodered/grid-control-logs/perf', now, perf, text => node.warn(text));
+const gridUsage = flow.get('gridUsageSummary');
 
 // Never forward file errors, raw context or log lines to the browser.
 if (msg.error) {
     const missing = String(msg.error.message || '').includes('ENOENT');
-    return { payload: { perf, storage, message: missing ? 'No deployments have been monitored yet.' : 'Health history could not be read.' } };
+    return { payload: { perf, storage, gridUsage, message: missing ? 'No deployments have been monitored yet.' : 'Health history could not be read.' } };
 }
 try {
     const cached = context.get('deployHealthHistory');
     if (cached && cached.source === msg.payload) {
-        return { payload: { perf, storage, deploys: cached.deploys } };
+        return { payload: { perf, storage, gridUsage, deploys: cached.deploys } };
     }
     const { deploys } = JSON.parse(msg.payload);
     if (!Array.isArray(deploys) || !deploys.length) throw new Error('Empty or invalid history');
@@ -100,8 +101,8 @@ try {
     } else if (cached) {
         context.set('deployHealthHistory', undefined);
     }
-    return { payload: { perf, storage, deploys: summary } };
+    return { payload: { perf, storage, gridUsage, deploys: summary } };
 } catch (error) {
     node.warn('Invalid post-deploy health history: ' + error.name);
-    return { payload: { perf, storage, message: 'Health history is invalid.' } };
+    return { payload: { perf, storage, gridUsage, message: 'Health history is invalid.' } };
 }
