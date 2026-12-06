@@ -2,10 +2,11 @@ function installVirtualDevices(flows, z) {
     if (flows.some(n => n.id === 'virtual-temperatures')) return 0;
     const rooms = flows.find(n => n.id === 'rooms-model');
     if (!rooms) throw new Error('Virtual temperatures require the Rooms model');
+    // The palette embeds these IDs in D-Bus settings paths, which cannot contain hyphens.
     const devices = [
-        ['virtual-air-temperature', 'Air monitor temperature', 3],
-        ['virtual-outdoor-temperature', 'Outdoor temperature', 4],
-        ['virtual-boiler-temperature', 'Boiler temperature', 2]
+        ['virtual_air_temperature', 'Air monitor temperature', 3],
+        ['virtual_outdoor_temperature', 'Outdoor temperature', 4],
+        ['virtual_boiler_temperature', 'Boiler temperature', 2]
     ];
     rooms.wires[0].push('virtual-temperatures');
     flows.push({

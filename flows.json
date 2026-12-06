@@ -7519,13 +7519,13 @@
     "y": 4880,
     "wires": [
       [
-        "virtual-air-temperature"
+        "virtual_air_temperature"
       ],
       [
-        "virtual-outdoor-temperature"
+        "virtual_outdoor_temperature"
       ],
       [
-        "virtual-boiler-temperature"
+        "virtual_boiler_temperature"
       ]
     ],
     "libs": [
@@ -7536,7 +7536,7 @@
     ]
   },
   {
-    "id": "virtual-air-temperature",
+    "id": "virtual_air_temperature",
     "type": "victron-virtual",
     "z": "995ac4ed6222a706",
     "name": "Air monitor temperature",
@@ -7551,7 +7551,7 @@
     ]
   },
   {
-    "id": "virtual-outdoor-temperature",
+    "id": "virtual_outdoor_temperature",
     "type": "victron-virtual",
     "z": "995ac4ed6222a706",
     "name": "Outdoor temperature",
@@ -7566,7 +7566,7 @@
     ]
   },
   {
-    "id": "virtual-boiler-temperature",
+    "id": "virtual_boiler_temperature",
     "type": "victron-virtual",
     "z": "995ac4ed6222a706",
     "name": "Boiler temperature",
