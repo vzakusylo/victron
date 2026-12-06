@@ -151,8 +151,7 @@ for (const scenario of loadScenarios().filter(item => item.controller && !item.c
                 'charging day high load reduces scheduled current proportionally': 24.5,
                 'charging HV grid support also scales the current': 2.5
             }[scenario.name];
-            const scalingStep = scenario.name === 'charging HV grid support also scales the current' ? 0 : 1;
-            if (fractionalCurrent !== undefined && index === scalingStep) {
+            if (fractionalCurrent !== undefined && index === 1) {
                 assert.equal(values['/Settings/SystemSetup/MaxChargeCurrent'], fractionalCurrent);
                 // The replay skips D-Bus feedback; give the real writer a fresh send after inputs settle.
                 controller.context.set('gridWriteFeedback', []);
