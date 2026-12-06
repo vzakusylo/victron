@@ -9,6 +9,10 @@ cd /data/home/nodered/.node-red
 if [ -n "${TEST_GX_FAKETIME:-}" ]; then
     export LD_PRELOAD="/usr/local/lib/faketime/libfaketimeMT.so.1${LD_PRELOAD:+:$LD_PRELOAD}"
     export FAKETIME="$TEST_GX_FAKETIME"
-    export FAKETIME_DONT_FAKE_MONOTONIC=1
+    if [ "${TEST_GX_FAKE_MONOTONIC:-0}" = 1 ]; then
+        unset FAKETIME_DONT_FAKE_MONOTONIC
+    else
+        export FAKETIME_DONT_FAKE_MONOTONIC=1
+    fi
 fi
 exec node-red --userDir /data/home/nodered/.node-red

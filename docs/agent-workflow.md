@@ -153,6 +153,10 @@ Branch: <where to work>, <where to commit>, <when to open the PR>, <next branch>
    and owner comments. Give each fix its own commit, reply on the thread with the commit, and resolve it.
    If a comment is wrong, reply with the reason and ask Claude; never silently resolve it.
    Keep auto-merge paused while any review thread remains unresolved.
+   The Herdr loop enables it only for a ready PR with all checks green, none pending, and no unresolved review
+   threads. It matches the PR's head branch to `w-<branch>` and waits until that worker is idle or done, or
+   Herdr confirms no matching worker exists. A working or blocked worker defers auto-merge; the loop reports
+   the reason once and checks again on subsequent polls.
 5. Production `flows.json` and `NN *.js` are not changed in Test GX work. A bug found by a scenario is marked `expected_fail`; its fix gets its own PR.
 6. Real backups, substitution maps and keys stay outside the repository and the Docker image.
 7. Live-GX access, deleting remote branches and removing Docker data volumes need an explicit owner request. Never push directly to `master`. Local Test GX calls (`/set`, `/fail`, `/reset`) within the assigned task do not require a separate request.

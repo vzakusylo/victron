@@ -151,6 +151,7 @@ test('controller resumes the checkpoint and sends exactly one failure notificati
     send('grid-power', 3600, 1800);
     send('grid-live-second', null, 1800);
     assert.equal(controller.context.get('gridBudgetPlan').usedWh, 2051);
+    assert.equal(controller.flow.get('gridFlexibleLoadAtRisk'), true);
     const first = send('grid-live-second', null, 3600).result;
     assert.match(first[3].payload, /battery\/inverter limit.*8500 W, 8300 W, 8100 W/);
     assert.equal(send('grid-live-second', null, 3601).result[3], null);

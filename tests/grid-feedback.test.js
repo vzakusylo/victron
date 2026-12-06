@@ -83,6 +83,46 @@ test('node 01 paces real ESS output and does not send a new decision while readi
     assert.equal(tick(26000)[1].payload, pending[7].tick.decision.finalGridSetpoint);
 });
 
+for (const { read, fault } of [{ read: 3, fault: false }, { read: 2, fault: true }]) {
+    test(`node 01 writes 3 A for a 3.6 A DVCC decision; ${read} A ${fault ? 'alarms after retry' : 'verifies'}`, async () => {
+        const values = {
+            '/Settings/SystemSetup/MaxChargeCurrent': read,
+            '/DeviceInstance': 276
+        };
+        const dbus = { systemBus: () => ({
+            connection: Object.assign(new EventEmitter(), { stream: { end() {} } }),
+            listNames: done => done(null, ['com.victronenergy.vebus.test']),
+            invoke: ({ path }, done) => done(null, ['v', [values[path]]])
+        }) };
+        const control = loadNode('01 Battery + Grid Controller.js', undefined, undefined, { dbus });
+        const start = new Date(2026, 10, 16, 8).getTime();
+        control.flow.set('highVoltageSettings', { enabled: true, start: 55.2, release: 55, full: 55.4,
+            gridSupportW: 280, gridSupportMode: 'hv-only' });
+        for (const [topic, payload] of [['battery-voltage', 55.4], ['battery-consumed-ah', -40],
+            ['grid-power', 1000], ['ac-load-power', 1000]]) {
+            control.run({ topic, payload }, { now: start });
+        }
+        const tick = ms => control.run({ topic: 'grid-control-tick' }, { now: start + ms }).result;
+        const first = tick(0);
+        assert.equal(first[7].tick.decision.finalChargeCurrent, 3.6, 'keep the decision at fractional precision');
+        assert.equal(first[0].payload, 3, 'write whole amps without rounding up');
+        values['/Settings/CGwacs/AcPowerSetPoint'] = first[1].payload;
+        values['/Ac/In/1/CurrentLimit'] = first[2].payload;
+        tick(4000);
+        await new Promise(resolve => setImmediate(resolve));
+        const status = tick(4001);
+        assert.equal(status[3], null);
+        if (!fault) {
+            assert.equal(control.context.get('gridWriteFeedback')[0].phase, 'verified');
+            return;
+        }
+        assert.equal(tick(10100)[0].payload, 3, 'retry the same whole-amp command');
+        tick(14100);
+        await new Promise(resolve => setImmediate(resolve));
+        assert.match(tick(14101)[3].payload, /DVCC: expected 3; read 2/);
+    });
+}
+
 test('an ignored write is retried once, without bypassing the output gate', () => {
     const step = channel();
     step(0);

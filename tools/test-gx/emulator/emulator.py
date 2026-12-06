@@ -16,6 +16,7 @@
 #   POST /reset                       defaults, no faults, no writes
 #   POST /mqtt {"topic": "qingping/<fake mac>/up", "payload": {...}}  QoS 1 to the internal test broker
 import json
+import math
 import os
 import sys
 import threading
@@ -269,7 +270,9 @@ def publish(name):
         update('/Info/MaxDischargeCurrent', s['bms_max_discharge_a'])
 
 
-last = [time.time()]
+last = [time.monotonic()]
+clock_rate = 1
+tick_source = None
 
 
 grid_sample_sign = 1
@@ -277,8 +280,8 @@ grid_sample_sign = 1
 
 def tick():
     global grid_sample_sign
-    now = time.time()
-    dt, last[0] = now - last[0], now
+    now = time.monotonic()
+    dt, last[0] = (now - last[0]) * clock_rate, now
     try:
         with lock:
             physics(dt)
@@ -297,6 +300,16 @@ def tick():
     except Exception as error:
         print('tick failed:', repr(error), flush=True)
     return True
+
+
+def set_clock_rate(rate):
+    global clock_rate, tick_source
+    if tick_source is not None:
+        GLib.source_remove(tick_source)
+    clock_rate = rate
+    last[0] = time.monotonic()
+    tick_source = GLib.timeout_add(max(1, round(1000 / rate)), tick)
+    return False
 
 
 MAX_CHARGE = '/Settings/SystemSetup/MaxChargeCurrent'
@@ -418,6 +431,12 @@ class Api(BaseHTTPRequestHandler):
         length = int(self.headers.get('Content-Length') or 0)
         try:
             body = json.loads(self.rfile.read(length) or b'{}')
+            if self.path == '/clock':
+                rate = body.get('rate') if isinstance(body, dict) else None
+                if type(rate) not in (int, float) or not math.isfinite(rate) or not 1 <= rate <= 60:
+                    raise ValueError('clock rate must be between 1 and 60')
+                GLib.idle_add(set_clock_rate, rate)
+                return self._send(200, dict(ok=True))
             if self.path in ('/set', '/stale', '/fail') and (not isinstance(body, dict) or not isinstance(body.get('path'), str)):
                 raise ValueError('path must be a string')
             if self.path == '/reset':
@@ -461,7 +480,7 @@ class Api(BaseHTTPRequestHandler):
                         name = service_of(name)
                         if dot and (not prop.startswith('/') or prop not in services[name]):
                             raise KeyError('unknown property ' + body['path'])
-                        stale_until[body['path']] = time.time() + float(body['seconds'])
+                        stale_until[body['path']] = time.time() + float(body['seconds']) / clock_rate
                 elif self.path == '/fail':
                     mode = body.get('mode', 'invalid')
                     if body['path'] == 'vebus.' + VE_INPUT_LIMIT and mode in ('ignore-write', 'ok'):
@@ -580,7 +599,7 @@ def main():
         print('could not set MaxChargeCurrent:', error, flush=True)
     for name in SERVICES:
         build(name)
-    GLib.timeout_add(1000, tick)
+    set_clock_rate(1)
 
     if startup_write_pending:
         GLib.timeout_add(10000, ready_by_timeout)   # fallback when the signal never comes

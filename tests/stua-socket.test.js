@@ -12,9 +12,12 @@ function setup() {
         { key: 'id:Temperature', name: 'stue / Temperature', value, online: true, t: start + (at - age) * minute }
     ] }, at);
     const report = (on, at) => run('stua-data', { data: { dps: { 1: on } } }, at);
+    const outdoor = (value, at, age = 0, state = 'CONNECTED') => node.flow.set('heatPump', {
+        hp: { state, dps: { 103: value }, dpObservedAt: { 103: start + (at - age) * minute } }
+    });
     run('stua-status', { state: 'CONNECTED' }, 0);
     report(false, 0);
-    return { run, action, sample, report };
+    return { run, action, sample, report, outdoor, flow: node.flow };
 }
 const set = on => ({ payload: { operation: 'SET', dps: 1, set: on } });
 
@@ -52,4 +55,75 @@ test('Stua manual override survives repeated samples, releases on a new crossing
     assert.equal(action('up', 33)[0].payload.target, 21.5);
     assert.equal(action('down', 33)[0].payload.target, 21);
     assert.equal(action('disable', 33)[0].payload.enabled, false);
+});
+
+test('cold mode is opt-in, uses strict entry and 1 °C exit hysteresis, and drops stale or missing outdoor values', () => {
+    const { action, sample, outdoor } = setup();
+    action('enable', 1);
+    outdoor(-12, 1);
+    assert.equal(sample(21, 2)[0].payload.effectiveTarget, 21);
+    outdoor(-10, 2);
+    action('cold-enable', 2);
+    const target = at => sample(21, at)[0].payload.effectiveTarget;
+    outdoor(-10, 3);
+    assert.equal(target(3), 21);
+    outdoor('-10.1', 4);
+    assert.equal(target(4), 22);
+    outdoor(-9.1, 5);
+    assert.equal(target(5), 22);
+    outdoor(-9, 6);
+    assert.equal(target(6), 21);
+    outdoor(-12, 7);
+    assert.equal(target(7), 22);
+    outdoor(-12, 8, 16);
+    assert.equal(target(8), 21);
+    outdoor(-12, 9, 0, 'DISCONNECTED');
+    assert.equal(target(9), 21);
+    outdoor(undefined, 10);
+    assert.equal(target(10), 21);
+    outdoor(-12, 11);
+    assert.deepEqual(sample(21, 11)[1], set(true));
+});
+
+test('cold settings persist independently of the normal target and can be disabled', () => {
+    const { action, sample, outdoor } = setup();
+    action('cold-enable', 1);
+    action('cold-below-down', 1);
+    action('cold-target-up', 1);
+    outdoor(-12, 2);
+    const { coldEnabled, coldBelow, coldTarget, effectiveTarget, target } = sample(21, 2)[0].payload;
+    assert.deepEqual({ coldEnabled, coldBelow, coldTarget, effectiveTarget, target },
+        { coldEnabled: true, coldBelow: -11, coldTarget: 22.5, effectiveTarget: 22.5, target: 21 });
+    assert.equal(action('cold-disable', 3)[0].payload.effectiveTarget, 21);
+});
+
+test('the first model update after cold opt-in can start the socket before the next explicit sample', () => {
+    const { action, sample, outdoor, report } = setup();
+    action('enable', 1);
+    assert.equal(sample(21, 12)[1], null);
+    outdoor(-12, 13);
+    assert.equal(action('cold-enable', 13)[1], null);
+    assert.deepEqual(sample(21, 13)[1], set(true));
+    report(true, 13);
+    assert.equal(sample(21, 14)[1], null);
+    assert.equal(sample(23, 15)[1], null);
+    assert.deepEqual(sample(23, 26)[1], set(false));
+});
+
+test('grid risk blocks automatic and manual starts but never ends an on cycle before dwell', () => {
+    const { action, sample, outdoor, report, flow } = setup();
+    action('enable', 1);
+    action('cold-enable', 1);
+    outdoor(-12, 10);
+    flow.set('gridFlexibleLoadAtRisk', true);
+    assert.equal(sample(21, 10)[1], null);
+    assert.equal(action('on', 10)[1], null);
+    flow.set('gridFlexibleLoadAtRisk', false);
+    assert.deepEqual(sample(21, 11)[1], set(true));
+    assert.equal(sample(23, 11)[1], null, 'the start has not been confirmed');
+    report(true, 11);
+    flow.set('gridFlexibleLoadAtRisk', true);
+    assert.equal(sample(23, 20)[1], null);
+    assert.equal(action('off', 20)[1], null);
+    assert.deepEqual(sample(23, 21)[1], set(false));
 });

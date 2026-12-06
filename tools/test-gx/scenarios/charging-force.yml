@@ -85,7 +85,6 @@
       expect: {"if_changed":false,"writes":[]}
 
 - name: charging HV full voltage scales scheduled current
-  expected_fail: CHG-1
   faketime: '@2026-11-16 08:00:00'
   controller: {"protection":{}}
   observe: [{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent"}]
@@ -93,7 +92,7 @@
   steps:
     - when: 0s
       settle: 20s
-      expect: {"if_changed":true,"writes":[{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":5.1}]}
+      expect: {"outputs":[{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":5}]}
 
 - name: charging HV start threshold is exclusive
   faketime: '@2026-11-16 08:00:00'
