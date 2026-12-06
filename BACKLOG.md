@@ -44,11 +44,6 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 
 ## 3. Production backlog
 
-- **LOAD-PROFILES-LEARN** — in progress, branch `load-profiles-learn`: learn fixture shapes from read-only GX
-  recordings. Owner-labelled oven, hob, microwave, kettle and coffee maker; cadence-aware audit matched 9/14
-  annotated edges. Eight fixtures remain synthetic ([results](docs/load-profiles.md)). Queued after deploy-force
-  and f6-snapshots.
-
 ### Plan 2026-12-05 (owner: "implement performance, grid control, Test GX speed-up")
 One PR at a time, in this order; each opens as a draft, Claude reviews before merge.
 1. **GRID-HOUR-BUDGET** — in progress, branch `grid-hour-budget` (Herdr worker). Hour-budget controller per
@@ -277,6 +272,10 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+- **LOAD-PROFILES-LEARN** — #252, `d#288` / `i#120`: owner-labelled oven, hob, microwave, kettle and coffee maker
+  fixtures. The cadence-aware audit matched 9/14 annotated edges; eight fixtures remain synthetic
+  ([results](docs/load-profiles.md)).
 
 - **DEPLOY-FORCE** — merged in #248 (`d#287`, `i#116`). The manual `unit-and-review` gate can skip Test GX verification without bypassing owner approval, drift checks, or deploy safety checks.
 - **DEPLOY-FORCE-REVIEW-RERUN** — implemented in #249 (`d#287`, `i#117`), awaiting review. Follow-up to the #248 review: accept successful Claude rerun checks attached to the exact merged PR head.
