@@ -760,8 +760,8 @@
     {
       "i": 127,
       "date": "2026-12-06",
-      "pr": null,
-      "what": "Publish GX virtual temperatures"
+      "pr": 265,
+      "what": "Bump docker/build-push-action to 7.4.0 (also records #261-#264)"
     }
   ]
 }
