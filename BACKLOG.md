@@ -44,6 +44,8 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 
 ## 3. Production backlog
 
+- **HOUR-BUDGET-LIVE-CHECK** — in progress, branch `hour-budget-check`. [Read-only live observations](docs/perf/hour-budget-live-2026-12-06.md); include in the shared `virtual-devices` PR.
+
 
 ### Plan 2026-12-05 (owner: "implement performance, grid control, Test GX speed-up")
 One PR at a time, in this order; each opens as a draft, Claude reviews before merge.
