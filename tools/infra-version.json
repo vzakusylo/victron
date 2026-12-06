@@ -1,5 +1,5 @@
 {
-  "i": 129,
+  "i": 130,
   "changes": [
     {
       "i": 1,
@@ -774,6 +774,12 @@
       "date": "2026-12-06",
       "pr": null,
       "what": "Grafana env script and Influx input fixes"
+    },
+    {
+      "i": 130,
+      "date": "2026-12-06",
+      "pr": null,
+      "what": "Detect Venus palette mismatch and fix air temperature freshness"
     }
   ]
 }

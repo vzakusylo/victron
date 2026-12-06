@@ -345,7 +345,8 @@ function airDevices(now) {
         return {
             group: 'air', id: 'air-' + mac, name: mac === AIR.mac ? AIR.name : 'Qingping ' + mac, product: AIR.product, power: 'mains',
             ip: mac === AIR.mac ? AIR.ip : '', ver: '', link: 'MQTT push to the GX (Wi-Fi)', state: online ? 'CONNECTED' : 'OFFLINE',
-            lastData: t, ageS: t ? Math.round((now - t) / 1000) : null, online, values,
+            lastData: t, temperatureObservedAt: r.temperatureObservedAt,
+            ageS: t ? Math.round((now - t) / 1000) : null, online, values,
             battery: null, note
         };
     });
@@ -491,7 +492,8 @@ if (msg.topic === 'read') {
         for (const v of temperatures) {
             model.temperatureSensors.push({ key: (d.group === 'air' ? 'air-monitor' : d.id) + ':' + v.k, name: d.name + ' / ' + v.k,
                 value: v.v === null ? null : Number(String(v.v).replace(/\s*°C$/, '')),
-                t: d.lastData || 0, online: !!d.online, source: d.link || d.group });
+                t: (d.group === 'air' ? d.temperatureObservedAt : d.lastData) || 0,
+                online: !!d.online, source: d.link || d.group });
         }
     }
     const pirIds = Object.keys(p.meta).filter((id) => Object.values(p.meta[id].dps || {}).some((dp) => dp.code === 'pir_state'));
