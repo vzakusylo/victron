@@ -2,7 +2,6 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { palette } = require('./fixture-versions.json');
 
 const VICTRON = '@victronenergy/node-red-contrib-victron';
 const MINIMUM_VIRTUAL_INPUT = '1.6.65';
@@ -19,12 +18,13 @@ function virtualInputCompatibility(flows, version) {
 
 if (require.main === module) {
     const flows = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'flows.json'), 'utf8'));
-    const issue = virtualInputCompatibility(flows, palette[VICTRON]);
+    const version = process.argv[2] ?? require('./fixture-versions.json').palette[VICTRON];
+    const issue = virtualInputCompatibility(flows, version);
     if (issue) {
         console.error(`DIFF live GX: ${issue}`);
         process.exitCode = 1;
     } else {
-        console.log(`OK live GX palette ${palette[VICTRON]}`);
+        console.log(`OK live GX palette ${version}`);
     }
 }
 
