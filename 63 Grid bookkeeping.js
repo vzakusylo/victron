@@ -5,6 +5,7 @@
 // #include lib/grid/constants.js
 // #include lib/grid/helpers.js
 // #include lib/grid/hour-checkpoint.js
+// #include lib/grid/usage-monitor.js
 
 const TARIFF_HISTORY_TOPIC = "tariff-history";
 const TARIFF_HISTORY_RETRY_MS = 60000;
@@ -24,6 +25,25 @@ const { nowTs, C, waiting, decision, legacy, sendGridCurrentLimit, highVoltageSe
     hasDcPowerReading, storedPvChargerPowerW, solarGenerationW, accountingPower } = msg.tick;
 const now = new Date(nowTs);
 const hour = now.getHours();
+if (typeof gridHourFs !== "undefined" && typeof __perfProcess !== "undefined" && msg.topic === "grid-control-tick") {
+    try {
+        const monitors = __perfProcess.gridUsageMonitors ??= new Map();
+        let monitor = monitors.get(node.id);
+        if (typeof monitor?.sample !== "function") {
+            monitor = createGridUsageMonitor(gridHourFs, `${GRID_HOUR_DIR}/grid-usage`, text => node.warn(text));
+            monitors.set(node.id, monitor);
+        }
+        const age = nowTs - msg.tick.gridMeterAt;
+        const factor = getBillingFactor(hour, C);
+        const season = buildSeasonProfile(getTariffSeason(now, C).winter, C);
+        const allowance = (season.tierLimitW - C.TARIFF_TIER_MARGIN_W) / factor;
+        const update = monitor.sample(nowTs, age >= 0 && age <= 10000 ? gridPowerSignedW : NaN,
+            decision?.finalGridSetpoint, allowance, factor);
+        if (update) flow.set("gridUsageSummary", update.view);
+    } catch (error) {
+        node.warn(`Grid usage monitor failed: ${error.message}`);
+    }
+}
 restoreGridHour(now);
 for (const [key, value] of Object.entries(legacy || {})) {
     if (context.get(key) === undefined) context.set(key, value);

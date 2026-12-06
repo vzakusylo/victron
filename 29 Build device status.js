@@ -96,7 +96,8 @@ const nowTs = Date.now();
 
 if (msg.topic === 'device-status-exec') {
     state.busySince = 0;
-    state.view = buildView(parseOutput(msg.payload));
+    state.cpuWarnings ??= [];
+    state.view = buildView(parseOutput(msg.payload), state.cpuWarnings);
     // Written by "BMS watchdog" every 30 s.
     state.view.bmsWatchdog = flow.get('bmsWatchdogState') || null;
     state.error = '';

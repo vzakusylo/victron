@@ -273,7 +273,7 @@ Paths below are relative to `/data/home/nodered` unless absolute. Local Docker/T
 | 2 | Charging scenarios | Done (#55); follow-ups in section 4 |
 | 9 | Dashboard UI checks (Playwright) | Done (#56); follow-ups in section 4 |
 | 8p / T1 | Speed up Test GX; target < 15 min | In progress: #253 (`d#289 · i#121`). Green cold run: 23:53 wall (target not met). Hourly-budget scenario execution fell from 29:17 to 7:11 and 1:38 in parallel; job totals were 8:10 and 2:39. Exact image caching, grouped short files, PR-only input selection, and bounded local Docker calls are in place; warm-cache timing pending. |
-| TGX-FAKE-MONOTONIC | Fake timers and emulator time for grid scenarios so `xN` accelerates integration and write pacing consistently | Open; separate from `t1-testgx-speed`. |
+| GX-CPU-100 / PERF-HOTSPOT-1 | Reduce GX CPU load without changing control timing; investigate the CPU warning | Done on `perf-grid-stua-cold`; combined PR and version pending. Owner's 5.2 h profile: node 01 126,475 calls, 998 s (6.8/s, 7.9 ms/call); heat pump 1,865 calls, 100 s; grid bookkeeping 9,391 calls, 67 s; analytics 3,131 calls, 46 s; deploy health 622 calls, 34 s. Node-RED used 37–58% of total CPU across three samples; load 4.75 / 2.75 / 2.50 on two cores, 78 MB free. Node 01 receives a 2 s control inject, a 1 s recorder inject, and Victron battery, grid, load, DC, PV, current and voltage reports; repeated samples retain freshness but skip redundant value/peak writes. The CPU warning now requires three high readings in its latest five, including the latest. Synthetic median ms/call against `bdd116a` (`node tools/perf/bench-gx-cpu.js bdd116a`): node 01 repeated CT 0.0135 → 0.0132; heat-pump tick with 32 shower samples 1.0297 → 0.3628; unchanged deploy health history 0.1300 → 0.0028; no-viewer analytics 0.0225 → 0.0014. No post-deploy measurement. |
 | P1/P2 | Test GX scenarios for the heating step-up and the curve monitor | In progress: #89 |
 | 3 | Boiler logic scenarios (DHW schedule, shower prep, forced-cycle stops, missing data, Tuya offline) | Done: #114 |
 | 5 | Edges: midnight, DST, month change, tariff tier change, sensor failures | Pending |
@@ -302,6 +302,18 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+### Combined performance, grid and Stua changes (#258, d#292 · i#124)
+
+| Part | Completed work |
+| --- | --- |
+| 1 · TGX-FAKE-MONOTONIC | PR CI `47651284838` failed with HTTP fetch and admin preservation timeouts, not hour-budget assertions. Fall back to the master-proven rates (dinner x2, all other cases x1) while keeping Node-RED monotonic time real for these shards. Master CI `47638194581`: 19m 05s wall; main 8m 07s, compat 6m 43s, late 3m 00s. Confirmation pending. |
+| 2 · PERF-HOTSPOT-1 | Skip redundant grid input work without delaying CT spike response; cache deploy-health parsing. |
+| 3 · GRID-USAGE-MONITOR | Observe hourly imports, distinct daily peaks, allowance overruns and time above setpoint. Retain 62 days and distinguish repeated DST hours. |
+| 4 · STUA-COLD | Add opt-in cold target and grid-risk switch-on guard, with a Test GX matrix scenario. |
+| 5 · Herdr worker gate | Defer auto-merge while the matching worker is working or blocked, or its status cannot be established. |
+| 6 · GX-CPU-100 | Preserve control cadence and cut redundant controller, heat-pump, health and analytics work. Warn only for sustained CPU load. Live follow-up pending. |
+| 7 · DVCC-INTEGER-FEEDBACK | Write and verify whole amps without weakening true mismatch alarms; update three CHG-1 scenarios. |
 
 - F9-HOUR-BUDGET-PEAK removed by owner 6 Dec; grid controller keeps its current tariff-derived allowances and caps.
 

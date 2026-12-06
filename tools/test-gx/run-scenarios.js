@@ -218,7 +218,7 @@ function validateScenario(scenario, source = 'scenario') {
         Object.keys(scenario.controller).some(key => !['protection', 'forecastWatts', 'hourBudget', 'checkpointUsedWh'].includes(key)) ||
         scenario.controller.checkpointUsedWh !== undefined && (scenario.controller.hourBudget !== true ||
             !Number.isFinite(scenario.controller.checkpointUsedWh) || scenario.controller.checkpointUsedWh < 0 ||
-            !/^@\d{4}-\d\d-\d\d \d\d:[0-5]\d:[0-5]\d$/.test(scenario.faketime)) ||
+            !/^@\d{4}-\d\d-\d\d \d\d:[0-5]\d:[0-5]\d(?: x60)?$/.test(scenario.faketime)) ||
         scenario.controller.hourBudget !== undefined && typeof scenario.controller.hourBudget !== 'boolean' ||
         scenario.controller.forecastWatts !== undefined && (!Number.isFinite(scenario.controller.forecastWatts) ||
             scenario.controller.forecastWatts < 0 || scenario.controller.forecastWatts > 20000))) {
@@ -323,7 +323,7 @@ function validateScenario(scenario, source = 'scenario') {
         if (step.rooms !== undefined && (!step.rooms || !Number.isInteger(step.rooms.switch) ||
             step.rooms.switch < 1 || step.rooms.switch > 4 || typeof step.rooms.on !== 'boolean' ||
             Object.keys(step.rooms).length !== 2)) throw new Error(`${source} step ${index + 1}: invalid Rooms action`);
-        if (step.stua !== undefined && step.stua !== 'enable' && !Number.isFinite(step.stua)) {
+        if (step.stua !== undefined && !['enable', 'cold-enable'].includes(step.stua) && !Number.isFinite(step.stua)) {
             throw new Error(`${source} step ${index + 1}: invalid Stua action or temperature`);
         }
         for (const key of ['view', 'bms', 'grid', 'anenji', 'rooms']) if (step.expect[key] !== undefined && (!Array.isArray(step.expect[key]) ||
@@ -542,7 +542,8 @@ function runCompose(command, options = {}) {
         timeout: 60_000,
         env: { ...process.env,
             ...(options.faketime === undefined ? {} : { TEST_GX_FAKETIME: options.faketime }),
-            TEST_GX_HOUR_BUDGET: options.hourBudget === undefined ? '' : String(Number(options.hourBudget)) },
+            TEST_GX_HOUR_BUDGET: options.hourBudget === undefined ? '' : String(Number(options.hourBudget)),
+            TEST_GX_FAKE_MONOTONIC: options.fakeMonotonic ? '1' : '0' },
     });
 }
 
@@ -568,7 +569,7 @@ const makeProgress = ${hourBudgetFixtureProgress.toString()};
 const progress = makeProgress(new Date(process.argv[1]), Number(process.argv[2]));
 fs.mkdirSync(dir, { recursive: true });
 fs.writeFileSync(dir + '/progress.json', JSON.stringify({ progress }));
-`, scenario.faketime.slice(1).replace(' ', 'T'), String(scenario.controller.checkpointUsedWh)]);
+`, scenario.faketime.slice(1, 20).replace(' ', 'T'), String(scenario.controller.checkpointUsedWh)]);
 }
 
 function setFaketime(value, options = {}) {
@@ -786,7 +787,8 @@ async function runScenario(scenario, options = {}) {
     const rawAdmin = options.admin || createAdmin(options.adminUrl);
     const rawClock = options.setFaketime || setFaketime;
     // The body is abortable; the cleanup in `finally` uses the raw handles and always runs to completion.
-    const api = abortable(options.api || createApi(options.baseUrl), signal);
+    const rawApi = options.api || createApi(options.baseUrl);
+    const api = abortable(rawApi, signal);
     // preserveSettings, preserveController and loadSettings must finish so restore() always runs; only ready is open-ended.
     const admin = { ...rawAdmin, ready: abortable(rawAdmin, signal).ready };
     const clock = abortable({ clock: rawClock }, signal).clock;
@@ -802,6 +804,10 @@ async function runScenario(scenario, options = {}) {
     let stopped = false;
     let activeStep;
     const anenjiUi = scenario.steps.some(step => step.anenjiUi);
+    const rate = faketimeRate(scenario.faketime);
+    const hourBudget = scenario.controller?.hourBudget === true;
+    const fakeMonotonic = hourBudget && rate === 60;
+    let restoreEmulatorClock = false;
     try {
         if (scenario.controller) {
             if (options.waitReady !== false) await waitReady(api, options.readyTimeoutMs, signal);
@@ -823,7 +829,14 @@ async function runScenario(scenario, options = {}) {
                 await (options.seedHourBudgetCheckpoint || seedHourBudgetCheckpoint)(scenario);
             }
         }
-        await clock(scenario.faketime, { hourBudget: scenario.controller && scenario.controller.hourBudget === true });
+        if (fakeMonotonic) {
+            restoreEmulatorClock = true;
+            await api.post('/clock', { rate });
+        }
+        await clock(scenario.faketime, {
+            hourBudget: scenario.controller && hourBudget,
+            ...(fakeMonotonic ? { fakeMonotonic } : {})
+        });
         stopped = false;
         if (options.waitReady !== false) {
             await waitReady(api, options.readyTimeoutMs, signal);
@@ -841,7 +854,6 @@ async function runScenario(scenario, options = {}) {
             await applyActions(api, scenario.initial || {});
         }
 
-        const rate = faketimeRate(scenario.faketime);
         const start = Date.now();
         let inputs = { ...scenario.initial?.inputs };
         let cursor = scenario.controller ? (await api.getWrites()).length : 0;
@@ -883,7 +895,7 @@ async function runScenario(scenario, options = {}) {
             if (step.controller) await controller.apply(step.controller);
             if (step.heating) await heating.apply(step.heating);
             if (step.rooms) await admin.injectRoomAction('rooms-set', step.rooms, 'rooms-ui-input');
-            if (step.stua === 'enable') await admin.injectRoomAction('stua-action', 'enable', 'stua-ui');
+            if (typeof step.stua === 'string') await admin.injectRoomAction('stua-action', step.stua, 'stua-ui');
             else if (step.stua !== undefined) await admin.injectRoomAction('model', step.stua, 'stua-model');
             const settle = parseDuration(step.settle === undefined ? '12s' : step.settle, 'settle');
             if (settle) await wait(settle / rate);
@@ -954,6 +966,9 @@ async function runScenario(scenario, options = {}) {
         throw error;
     } finally {
         const errors = [];
+        if (restoreEmulatorClock) {
+            try { await rawApi.post('/clock', { rate: 1 }); } catch (error) { errors.push(error); }
+        }
         if (anenjiUi && saved) {
             try { await admin.anenjiUi({ action: 'mode', mode: 'Test' }); } catch (error) { errors.push(error); }
         }

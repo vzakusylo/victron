@@ -48,6 +48,7 @@ services:
       DBUS_SYSTEM_BUS_ADDRESS: tcp:host=venus,port=3000   # python dbus in the exec nodes (Devices page)
       TZ: Europe/Oslo
       TEST_GX_FAKETIME: ${TEST_GX_FAKETIME:-}
+      TEST_GX_FAKE_MONOTONIC: ${TEST_GX_FAKE_MONOTONIC:-0}
       TEST_GX_HOUR_BUDGET: ${TEST_GX_HOUR_BUDGET:-}
     ports:
       - "127.0.0.1:1881:1880"   # Node-RED (1881: avoids clash with a local one)

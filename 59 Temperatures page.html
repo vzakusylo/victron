@@ -30,12 +30,25 @@
   <section ng-if="socket">
     <h4>Stua hun heat-pump socket</h4>
     <p>{{socket.connection}} · {{socket.on === null ? 'Unknown' : (socket.on ? 'On' : 'Off')}}</p>
-    <button ng-click="stua('on')" ng-disabled="!socket.canSwitch">On</button>
+    <button ng-click="stua('on')" ng-disabled="!socket.canSwitch || socket.gridHold">On</button>
     <button ng-click="stua('off')" ng-disabled="!socket.canSwitch">Off</button>
     <label><input type="checkbox" ng-checked="socket.enabled" ng-click="stua(socket.enabled ? 'disable' : 'enable')"> Automatic control</label>
     <button ng-click="stua('down')" aria-label="Lower Stua target">−</button>
     <span>{{socket.target}} °C</span>
     <button ng-click="stua('up')" aria-label="Raise Stua target">+</button>
+    <p><label><input type="checkbox" ng-checked="socket.coldEnabled"
+        ng-click="stua(socket.coldEnabled ? 'cold-disable' : 'cold-enable')"> Cold-weather mode</label>
+        <span ng-if="socket.coldActive"> · Active target {{socket.effectiveTarget}} °C</span></p>
+    <div ng-if="socket.coldEnabled">
+      Cold below
+      <button ng-click="stua('cold-below-down')" aria-label="Lower the cold weather threshold">−</button>
+      <span>{{socket.coldBelow}} °C</span>
+      <button ng-click="stua('cold-below-up')" aria-label="Raise the cold weather threshold">+</button>
+      Cold target
+      <button ng-click="stua('cold-target-down')" aria-label="Lower the cold weather target">−</button>
+      <span>{{socket.coldTarget}} °C</span>
+      <button ng-click="stua('cold-target-up')" aria-label="Raise the cold weather target">+</button>
+    </div>
     <p>{{socket.reason}} {{socket.result}}</p>
   </section>
   <h4>Motion in front of the toilet</h4>

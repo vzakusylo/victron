@@ -251,15 +251,24 @@ const seqs = ctx('seqs', {});   // ruleId -> { idx, total, startedAt, live, toke
 function pad(x) { return String(x).padStart(2, '0'); }
 function dayKey(t) { const d = new Date(t); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
 function ruleById(id) { return RULES.find((r) => r.id === id); }
-function modeOf(id) {
+function modeOf(id, rule) {
     const s = context.get('settings') || settings;
     if (s.modes && MODES.includes(s.modes[id])) return s.modes[id];
     if (id === DHW_ID) return 'off';
     if (id === HEAT_ID) return 'dry';
-    const r = ruleById(id);
+    const r = rule || ruleById(id);
     return (r && r.def) || 'dry';
 }
-function dhwCfgNow() { const s = context.get('settings') || settings; return dhwCfg(s.dhw); }
+let cachedDhw, cachedDhwInput;
+function dhwCfgNow() {
+    const raw = (context.get('settings') || settings).dhw;
+    if (!pending) return dhwCfg(raw);
+    if (!cachedDhw || cachedDhwInput !== raw) {
+        cachedDhwInput = raw;
+        cachedDhw = dhwCfg(raw);
+    }
+    return cachedDhw;
+}
 function ready(role) {
     return freshAutomationDevice(st[role], now);
 }

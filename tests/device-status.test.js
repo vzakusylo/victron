@@ -30,11 +30,20 @@ test('device status parses samples and publishes health before any exec output',
     });
     assert.deepEqual(temps, [{ zone: 'zone0', celsius: 78.5 }]);
     assert.deepEqual(disks.map(({ mount, level }) => [mount, level]), [['/data', 'critical'], ['/run', 'critical']]);
-    assert.deepEqual(warnings.slice(0, 5), [
-        'CPU usage 90%', 'Load (5 min) 4 on 2 CPU', 'Low memory: 10.0 MB available', 'Disk /data 90% full', 'Temperature 78.5 °C'
+    assert.deepEqual(warnings.slice(0, 4), [
+        'Load (5 min) 4 on 2 CPU', 'Low memory: 10.0 MB available', 'Disk /data 90% full', 'Temperature 78.5 °C'
     ]);
     assert.deepEqual(bmsWatchdog, watchdog);
-    assert.deepEqual(gx.flow.get('deviceStatusState'), { busySince: 0, view: view.payload, error: '' });
+    assert.deepEqual(gx.flow.get('deviceStatusState'), { busySince: 0, view: view.payload, error: '', cpuWarnings: [true] });
+});
+
+test('CPU warning requires three high intervals within the latest five', () => {
+    const gx = loadNode('29 Build device status.js');
+    const low = sample.replace('190 0 0 910', '110 0 0 990');
+    const warned = [sample, low, sample, low, sample, low, sample].map((payload, i) =>
+        gx.run({ topic: 'device-status-exec', payload }, { now: NOW + i * 60_000 })
+            .result[0].payload.warnings.includes('CPU usage 90%'));
+    assert.deepEqual(warned, [false, false, false, false, true, false, true]);
 });
 
 test('device-status refresh coalesces concurrent requests and retries after the timeout with its cached view', () => {

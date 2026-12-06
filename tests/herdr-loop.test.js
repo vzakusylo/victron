@@ -21,7 +21,9 @@ function gh {
     $a = $args -join ' '
     if ($a -like 'run list*') { return (ConvertTo-Json -InputObject @($fx.deploys) -Compress) }
     if ($a -like 'run view*') { return $fx.deployLogs."$($args[2])" }
-    if ($a -like 'pr list*') { return ($fx.prs | Select-Object number, isDraft, @{n='headRefName';e={'b'}} | ConvertTo-Json -AsArray -Compress) }
+    if ($a -like 'pr list*') {
+        return ($fx.prs | Select-Object number, isDraft, @{n='headRefName';e={if ($_.headRefName) {$_.headRefName} else {'b'}}} | ConvertTo-Json -AsArray -Compress)
+    }
     if ($a -like 'pr view*') {
         $n = [int]$args[2]; $p = $fx.prs | Where-Object number -eq $n
         $roll = @($p.rollup | ForEach-Object {
@@ -30,7 +32,12 @@ function gh {
             else { @{ conclusion = $_ } } })
         return (@{ statusCheckRollup = $roll } | ConvertTo-Json -Depth 4 -Compress)
     }
-    if ($a -like 'api graphql*') { $q = $args[3]; $n = [int]([regex]::Match($q, 'pullRequest\\(number:(\\d+)').Groups[1].Value); return "$(($fx.prs | Where-Object number -eq $n).threads)" }
+    if ($a -like 'api graphql*') {
+        $q = $args[3]; $n = [int]([regex]::Match($q, 'pullRequest\\(number:(\\d+)').Groups[1].Value)
+        $threads = ($fx.prs | Where-Object number -eq $n).threads
+        if ($args -notcontains '--paginate' -and $threads -is [array]) { $threads = $threads[0] }
+        return (@($threads) | ForEach-Object { "$_" })
+    }
     if ($a -like 'pr merge*') {
         Write-Host "MERGE-CALLED $($args[2])"
         if ($env:LOOP_MERGE_FAILS) { $global:LASTEXITCODE = 1; return 'GraphQL: auto-merge is not allowed' }
@@ -38,7 +45,11 @@ function gh {
     }
     throw "unexpected gh $a"
 }
-function herdr { $global:LASTEXITCODE = 0; (@{ result = @{ agents = @($fx.agents) } } | ConvertTo-Json -Depth 4 -Compress) }
+function herdr {
+    if ($fx.agentListFails) { $global:LASTEXITCODE = 1; return }
+    $global:LASTEXITCODE = 0
+    (@{ result = @{ agents = @($fx.agents) } } | ConvertTo-Json -Depth 4 -Compress)
+}
 function git { $global:LASTEXITCODE = 0; $c = $fx.commits[[Math]::Min($global:poll, $fx.commits.Count - 1)]; 1..$c | ForEach-Object { "c$_ commit" } }
 function Start-Sleep { $global:poll++ }
 $extra = @{}; if ($env:LOOP_NOAUTO) { $extra.NoAutoMerge = $true }; if ($env:LOOP_ONCE) { $extra.Once = $true }
@@ -122,6 +133,7 @@ test('open review threads, drafts, failures and pending checks never enable auto
         [{ number: 304, isDraft: false, rollup: ['SUCCESS', 'FAILURE'], threads: 0 }, /no events/],
         [{ number: 305, isDraft: false, rollup: ['SUCCESS', 'IN_PROGRESS'], threads: 0 }, /no events/],
         [{ number: 306, isDraft: false, rollup: green, threads: -1 }, /no events/],
+        [{ number: 308, isDraft: false, rollup: green, threads: [0, 1] }, /1 open review thread/],
     ];
     for (const [pr, expected] of cases) {
         const { out, dir } = run({ prs: [pr] });
@@ -129,6 +141,41 @@ test('open review threads, drafts, failures and pending checks never enable auto
         assert.match(out, expected, `PR ${pr.number}`);
         rmSync(dir, { recursive: true, force: true });
     }
+});
+
+test('working green PR is deferred once and retried when its worker is done', { skip: !hasPwsh }, t => {
+    const fx = { workers: ['demo'], prs: [{ number: 315, headRefName: 'demo', isDraft: false, rollup: green, threads: 0 }] };
+    const withStatus = agent_status => ({ ...fx, agents: [{ name: 'w-demo', agent_status }] });
+    const first = run(withStatus('working'));
+    t.after(() => rmSync(first.dir, { recursive: true, force: true }));
+    assert.match(first.out, /PR #315 green but worker demo still working: auto-merge NOT enabled/);
+    assert.doesNotMatch(first.out, /MERGE-CALLED/);
+    assert.match(run(withStatus('working'), { state: first.dir }).out, /no events/);
+    assert.match(run(withStatus('done'), { state: first.dir }).out, /MERGE-CALLED 315/);
+});
+
+test('a blocked matching worker holds its PR, but an unrelated worker does not', { skip: !hasPwsh }, t => {
+    const { out, dir } = run({
+        workers: ['demo'],
+        agents: [{ name: 'w-demo', agent_status: 'blocked' }],
+        prs: [
+            { number: 316, headRefName: 'demo', isDraft: false, rollup: green, threads: 0 },
+            { number: 317, headRefName: 'other', isDraft: false, rollup: green, threads: 0 },
+        ]
+    });
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    assert.match(out, /worker demo is not idle or done \(blocked\)/);
+    assert.doesNotMatch(out, /MERGE-CALLED 316/);
+    assert.match(out, /MERGE-CALLED 317/);
+});
+
+test('Herdr listing failure does not count as an absent worker', { skip: !hasPwsh }, t => {
+    const { out, dir } = run({
+        agentListFails: true, prs: [{ number: 318, headRefName: 'demo', isDraft: false, rollup: green, threads: 0 }]
+    });
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    assert.match(out, /worker state unavailable: auto-merge NOT enabled/);
+    assert.doesNotMatch(out, /MERGE-CALLED/);
 });
 
 test('cancelled, timed-out and legacy error states count as failures, never as green', { skip: !hasPwsh }, () => {

@@ -1,5 +1,5 @@
 {
-  "i": 123,
+  "i": 124,
   "changes": [
     {
       "i": 1,
@@ -738,6 +738,12 @@
       "date": "2026-12-06",
       "pr": null,
       "what": "Grid Live gzip"
+    },
+    {
+      "i": 124,
+      "date": "2026-12-06",
+      "pr": null,
+      "what": "Perf, grid usage, Stua cold"
     }
   ]
 }
