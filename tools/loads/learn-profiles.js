@@ -234,18 +234,29 @@ function cluster(events) {
     });
 }
 
-function main(gridDir, heatDir, outDir) {
-    if (!gridDir || !heatDir || !outDir) throw new Error('Usage: node learn-profiles.js <grid-dir> <heatpump-dir> <output-dir>');
-    const localHours = new Map();
-    const grid = fs.readdirSync(gridDir).filter(file => /^\d{4}-\d\d-\d\d-\d\d[+-]\d+\.csv$/.test(file))
+function readGridDirectory(gridDir, localHours) {
+    const names = new Set(fs.readdirSync(gridDir, { withFileTypes: true })
+        .filter(entry => entry.isFile()).map(entry => entry.name));
+    const hours = new Set([...names].map(file => file.replace(/\.gz$/, ''))
+        .filter(file => /^\d{4}-\d\d-\d\d-\d\d[+-]\d+\.csv$/.test(file)));
+    return [...hours]
         .flatMap(file => {
-            const samples = readGrid(fs.readFileSync(path.join(gridDir, file), 'utf8'), file.slice(0, -4));
+            const plain = names.has(file);
+            const bytes = fs.readFileSync(path.join(gridDir, plain ? file : file + '.gz'));
+            const samples = readGrid((plain ? bytes : gunzipSync(bytes, { maxOutputLength: 1024 * 1024 }))
+                .toString('utf8'), file.slice(0, -4));
             const hour = file.slice(0, 13);
             // A repeated Oslo hour has two grid files but only one heat-pump filename.
             localHours.set(hour, localHours.has(hour) ? null : Math.floor(samples[0]?.second / 3600) * 3600);
             return samples;
         })
         .sort((a, b) => a.second - b.second);
+}
+
+function main(gridDir, heatDir, outDir) {
+    if (!gridDir || !heatDir || !outDir) throw new Error('Usage: node learn-profiles.js <grid-dir> <heatpump-dir> <output-dir>');
+    const localHours = new Map();
+    const grid = readGridDirectory(gridDir, localHours);
     const heat = fs.readdirSync(heatDir, { recursive: true }).filter(file => /\.csv(?:\.gz)?$/.test(file))
         .flatMap(file => {
             const bytes = fs.readFileSync(path.join(heatDir, file));
@@ -275,4 +286,4 @@ function main(gridDir, heatDir, outDir) {
 }
 
 if (require.main === module) main(...process.argv.slice(2));
-module.exports = { readGrid, readHeatPump, subtractHeatPump, fillShortGaps, removeBase, detectEvents, cluster, label };
+module.exports = { readGrid, readGridDirectory, readHeatPump, subtractHeatPump, fillShortGaps, removeBase, detectEvents, cluster, label };

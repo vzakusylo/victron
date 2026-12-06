@@ -1,4 +1,4 @@
-// #libs [{"var":"dbus","module":"dbus-native-victron","version":"0.4.13"},{"var":"gridClock","module":"process"},{"var":"gridLiveFs","module":"fs"}]
+// #libs [{"var":"dbus","module":"dbus-native-victron","version":"0.4.13"},{"var":"gridClock","module":"process"},{"var":"gridLiveFs","module":"fs"},{"var":"gridLiveZlib","module":"zlib"}]
 // ==========================
 // BATTERY + GRID CONTROLLER
 // ==========================
@@ -61,6 +61,7 @@
 // #include lib/grid/output-stage.js
 // #include lib/grid/bookkeeping-handoff.js
 // #include lib/grid/live-record.js
+// #include lib/grid/live-storage.js
 // #include lib/grid/live-seconds.js
 // #include lib/grid/line-voltage.js
 // #include lib/grid/hour-budget.js
