@@ -1,5 +1,5 @@
 {
-  "i": 131,
+  "i": 132,
   "changes": [
     {
       "i": 1,
@@ -786,6 +786,12 @@
       "date": "2026-12-06",
       "pr": null,
       "what": "Classify known SA1 and room Tuya deploy health warnings"
+    },
+    {
+      "i": 132,
+      "date": "2026-12-06",
+      "pr": null,
+      "what": "Improve GX controller, deploy diagnostics and Test GX efficiency"
     }
   ]
 }

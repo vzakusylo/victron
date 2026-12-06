@@ -15,7 +15,8 @@ const startedAt = Date.UTC(2026, 10, 25);
 const now = startedAt + 30 * MIN;
 const view = { at: now - 1000, state: 'HEATING', outAvg: -10, outHeld: false, heatCurve: { p23: 30, p24: 4 } };
 const hp = { state: 'CONNECTED', lastData: now - 1000, dps: { 133: '30', 134: 4 } };
-const deploy = { id: '1-1', tab: 'target-tab', version: 'd#243', startedAt, windowStartedAt: startedAt, endsAt: startedAt + 60 * MIN };
+const deploy = { id: '1-1', tab: 'target-tab', commit: 'a'.repeat(40), version: 'd#243',
+    startedAt, windowStartedAt: startedAt, endsAt: startedAt + 60 * MIN };
 const baseline = { at: startedAt - 1000, line: '[info] Started flows' };
 const event = (min, line) => ({ at: startedAt + min * MIN, line });
 const lifecycle = (min, text) => event(min, `[info] ${text}`);
@@ -270,6 +271,10 @@ test('remote samples collect configured GETs and D-Bus values, persist bounded h
     assert.deepEqual(first.curveChanges, [change]);
     assert.equal(first.checks.some(c => c.level === 'FAIL' || c.key !== undefined), false);
     await sampleRemote(config, deploy, owned, true, options);
+    const [completed] = JSON.parse(fs.readFileSync(file, 'utf8')).deploys;
+    assert.equal(completed.commit, deploy.commit);
+    assert.equal(completed.finishedAt, now);
+    assert.equal(completed.samples.at(-1).status, first.status);
     await sampleRemote({ ...config, historyLimit: 2 }, { ...deploy, id: '2-1' }, owned, false, options);
     await sampleRemote({ ...config, historyLimit: 2 }, { ...deploy, id: '3-1' }, owned, false, options);
     const history = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -299,6 +304,8 @@ test('Health page uses the latest saved checks and exposes neither raw file erro
     let source = JSON.stringify({ deploys: [{ ...deploy, finishedAt: now, samples: [
         { at: now - MIN, status: 'FAIL', checks: [] },
         { at: now, status: 'OK', checks: [{ id: 'tick', name: 'Tick', level: 'OK', detail: 'Fresh', key: 'internal' }] }
+    ] }, { ...deploy, id: 'old', commit: undefined, samples: [
+        { at: startedAt, status: 'WARN', checks: [{ id: 'battery', name: 'Battery', level: 'WARN', detail: 'Old result' }] }
     ] }] });
     const node = loadNode('66 Read deploy health.js', undefined, undefined, {
         __perfProcess: {}, fs: {
@@ -313,7 +320,10 @@ test('Health page uses the latest saved checks and exposes neither raw file erro
     const poll = () => node.run({ topic: 'health' }).result.payload;
     const r = poll();
     assert.equal(r.deploys[0].checks[0].level, 'OK');
+    assert.equal(r.deploys[0].commit, deploy.commit);
     assert.equal(r.deploys[0].checks[0].key, undefined);
+    assert.equal(r.deploys[1].commit, undefined);
+    assert.equal(r.deploys[1].checks[0].detail, 'Old result');
     assert.deepEqual(poll().deploys, r.deploys);
     assert.equal(reads, 1);
     source = source.replace('Fresh', 'Aged!');
@@ -325,6 +335,7 @@ test('Health page uses the latest saved checks and exposes neither raw file erro
     code = 'EACCES';
     assert.doesNotMatch(JSON.stringify(poll()), /private path/);
     const widget = flows.find(n => n.id === 'health-page-01');
+    assert.match(widget.format, /ng-repeat="check in deploy\.checks track by check\.id"/);
     assert.deepEqual(widget.wires, [['health-read-01']]);
     assert.equal(widget.fwdInMessages, false);
     assert.deepEqual(flows.find(n => n.id === 'health-poll-01').wires, [['health-read-01']]);

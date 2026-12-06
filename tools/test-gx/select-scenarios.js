@@ -11,6 +11,14 @@ const heatingScenarios = /^(heat-pump-|heating-|dhw-|defrost-)/;
 
 const gridSource = '01 Battery + Grid Controller.js';
 const heatingSource = '40 Heat pump automations.js';
+const roomsSource = '71 Rooms model.js';
+const roomsPage = '72 Rooms page.html';
+const knownNodes = {
+    e4766632305fb432: gridSource,
+    'hpa-fn-01': heatingSource,
+    'rooms-model': roomsSource,
+    'rooms-page': roomsPage
+};
 
 function flowSources(before, after) {
     if (before.length !== after.length) return null;
@@ -21,8 +29,8 @@ function flowSources(before, after) {
         if (old.type === 'tab' && isDeepStrictEqual(
             { ...old, label: old.label.replace(/^d#\d+\b/, 'd#') },
             { ...next, label: next.label?.replace(/^d#\d+\b/, 'd#') })) continue;
-        const source = old.id === 'e4766632305fb432' ? gridSource : old.id === 'hpa-fn-01' ? heatingSource : null;
-        const metadata = ({ func, initialize, finalize, ...node }) => node;
+        const source = Object.hasOwn(knownNodes, old.id) ? knownNodes[old.id] : null;
+        const metadata = ({ func, initialize, finalize, format, ...node }) => node;
         if (!source || !isDeepStrictEqual(metadata(old), metadata(next))) return null;
         sources.push(source);
     }
@@ -41,6 +49,8 @@ function selectScenarios(event, paths, files, flowChanges = null) {
             files.filter(name => gridScenarios.test(name)).forEach(name => selected.add(name));
         } else if (/^(?:40 Heat pump automations(?:\.init)?\.js$|lib\/heat-pump\/)/.test(file)) {
             files.filter(name => heatingScenarios.test(name)).forEach(name => selected.add(name));
+        } else if (file === roomsSource || file === roomsPage) {
+            files.filter(name => /^(?:rooms\.yml|stua-)/.test(name)).forEach(name => selected.add(name));
         } else if (file === 'flows.json' || /\.(?:js|html)$/.test(file) && !file.includes('/') ||
             /^(?:lib\/|tools\/|scripts\/gx-|\.github\/workflows\/test-gx\.yml$)/.test(file)) {
             return files;

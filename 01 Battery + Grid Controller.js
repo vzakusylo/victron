@@ -64,6 +64,7 @@
 // #include lib/grid/live-storage.js
 // #include lib/grid/live-seconds.js
 // #include lib/grid/line-voltage.js
+// #include lib/grid/telemetry-cache.js
 // #include lib/grid/hour-budget.js
 // #include lib/grid/hour-budget-stage.js
 

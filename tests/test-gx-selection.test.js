@@ -27,6 +27,22 @@ test('master pushes, unknown bases, and shared or deleted inputs keep full cover
     }
 });
 
+test('editing one split scenario selects only that file; master still selects every split', () => {
+    const shards = ['grid-reaction.yml', 'grid-reaction-peak.yml', 'grid-reaction-tracking.yml'];
+    const changes = ['tools/test-gx/scenarios/grid-reaction-tracking.yml'];
+    assert.deepEqual(selectScenarios('pull_request', changes, shards), ['grid-reaction-tracking.yml']);
+    assert.deepEqual(selectScenarios('push', changes, shards), shards);
+});
+
+test('Rooms-only source and body changes select the Rooms fixture without narrowing a wire change', () => {
+    const fixtureFiles = ['grid-reaction.yml', 'rooms.yml', 'stua-cold.yml', 'trivial.yml'];
+    const before = [{ id: 'rooms-model', type: 'function', func: 'before', wires: [['rooms-page']] }];
+    const after = [{ ...before[0], func: 'after' }];
+    assert.deepEqual(selectScenarios('pull_request', ['flows.json', '72 Rooms page.html'],
+        fixtureFiles, flowSources(before, after)), ['rooms.yml', 'stua-cold.yml']);
+    assert.equal(flowSources(before, [{ ...after[0], wires: [[]] }]), null);
+});
+
 test('generated flow changes narrow selection only for a known function body and version bump', () => {
     const before = [{ type: 'tab', label: 'd#288 Test' },
         { id: 'e4766632305fb432', type: 'function', func: 'old', wires: [[]] }];
