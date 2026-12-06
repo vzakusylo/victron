@@ -29,6 +29,7 @@ jobs:
       contents: read
     outputs:
       relevant: ${{ steps.changes.outputs.relevant }}
+      selected-files: ${{ steps.changes.outputs.files }}
       image-artifact: ${{ steps.bundle.outputs.name }}
     env:
       UBUNTU_MIRROR: http://azure.archive.ubuntu.com/ubuntu
@@ -45,19 +46,12 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          relevant=true
-          # A successful master push can authorize deployment, even after an earlier failed run.
           if [[ "$EVENT" == "pull_request" && "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] &&
              git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
-            changed="$(git diff --name-only "$BASE_SHA" HEAD -- \
-              flows.json ':(glob)*.js' ':(glob)lib/**' ':(glob)tools/**' ':(glob)scripts/gx-*.ps1' .github/workflows/test-gx.yml)"
-            if [[ -z "$changed" ]]; then
-              relevant=false
-            fi
-          fi
-          echo "relevant=$relevant" >> "$GITHUB_OUTPUT"
-          if [[ "$relevant" == "false" ]]; then
-            echo "No Test GX relevant paths changed; skipping the scenarios." | tee -a "$GITHUB_STEP_SUMMARY"
+            git diff --no-renames --name-only -z "$BASE_SHA" HEAD > "$RUNNER_TEMP/test-gx-changes"
+            node tools/test-gx/select-scenarios.js "$RUNNER_TEMP/test-gx-changes" "$BASE_SHA"
+          else
+            node tools/test-gx/select-scenarios.js
           fi
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         if: steps.changes.outputs.relevant == 'true'
@@ -242,34 +236,47 @@ jobs:
       fail-fast: false
       matrix:
         # Slow files stay parallel; the short fixtures below share the existing per-scenario reset/cleanup.
-        files: [grid-reaction.yml, grid-hour-budget.yml, grid-hour-budget-compat.yml, heat-pump-er03.yml, grid-edges.yml, charging-force.yml, charging-guards.yml, dhw-schedule.yml, charging-support.yml, heating-review.yml, heat-pump-deploy.yml, heating-curve-follow.yml, grid-stale-inputs.yml, charging.yml, dhw-defrost.yml, anenji-inverter.yml, charging-forecast.yml, heating-warmup.yml, force-charge-tier-spike.yml, heating-curve-monitor.yml, stua-socket.yml, dhw-protection.yml, grid-tariff.yml, heating-defrost.yml, grid-feedback.yml, heating-kick.yml, heating-operator-controls.yml, heat-pump-idle.yml, heating-band.yml, 'bms-watchdog.yml,defrost-outdoor.yml,grid-heartbeat.yml,grid-isolation.yml,rooms.yml,trivial.yml']
+        files: [grid-reaction.yml, grid-hour-budget.yml, grid-hour-budget-late.yml, grid-hour-budget-compat.yml, heat-pump-er03.yml, grid-edges.yml, charging-force.yml, charging-guards.yml, dhw-schedule.yml, charging-support.yml, heating-review.yml, heat-pump-deploy.yml, heating-curve-follow.yml, grid-stale-inputs.yml, charging.yml, dhw-defrost.yml, anenji-inverter.yml, charging-forecast.yml, heating-warmup.yml, force-charge-tier-spike.yml, heating-curve-monitor.yml, stua-socket.yml, dhw-protection.yml, grid-tariff.yml, heating-defrost.yml, grid-feedback.yml, heating-kick.yml, heating-operator-controls.yml, heat-pump-idle.yml, heating-band.yml, 'bms-watchdog.yml,defrost-outdoor.yml,grid-heartbeat.yml,grid-isolation.yml,rooms.yml,trivial.yml']
     permissions:
       contents: read
     steps:
-      - name: Report docs-only skip
-        if: needs.build.outputs.relevant == 'false'
-        run: echo "No Test GX relevant paths changed; skipping this file." >> "$GITHUB_STEP_SUMMARY"
+      - name: Select changed files in this shard
+        id: selection
+        env:
+          SELECTED: ${{ needs.build.outputs.selected-files }}
+          SHARD: ${{ matrix.files }}
+        run: |
+          IFS=, read -ra files <<< "$SHARD"
+          selected=()
+          for file in "${files[@]}"; do
+            if [[ ",$SELECTED," == *",$file,"* ]]; then selected+=("$file"); fi
+          done
+          if (( ${#selected[@]} )); then
+            (IFS=,; echo "files=${selected[*]}") >> "$GITHUB_OUTPUT"
+          else
+            echo "No changed scenario inputs for $SHARD; skipping this shard." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        if: needs.build.outputs.relevant == 'true'
+        if: steps.selection.outputs.files != ''
         with:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        if: needs.build.outputs.relevant == 'true'
+        if: steps.selection.outputs.files != ''
         with:
           node-version: 22
       - name: Download shared Test GX images
-        if: needs.build.outputs.relevant == 'true'
+        if: steps.selection.outputs.files != ''
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ${{ needs.build.outputs.image-artifact }}
           path: ${{ runner.temp }}
       - name: Load shared Test GX images
-        if: needs.build.outputs.relevant == 'true'
+        if: steps.selection.outputs.files != ''
         run: |
           docker load --input "$RUNNER_TEMP/test-gx-images.tar.zst"
           docker image inspect mqtt:latest "test-gx-nodered:$TEST_GX_TAG" > /dev/null
       - name: Start Test GX stack
-        if: needs.build.outputs.relevant == 'true'
+        if: steps.selection.outputs.files != ''
         id: stack
         run: |
           ssh-keygen -q -t ed25519 -N '' -C test-gx -f "$RUNNER_TEMP/test-gx-key"
@@ -279,7 +286,7 @@ jobs:
             exit 1
           fi
       - name: Wait for emulator and Node-RED
-        if: needs.build.outputs.relevant == 'true'
+        if: steps.selection.outputs.files != ''
         run: |
           node <<'NODE'
           const urls = ['http://127.0.0.1:8081/state', 'http://127.0.0.1:1881/flows'];
@@ -307,15 +314,15 @@ jobs:
             process.exitCode = 1;
           });
           NODE
-      - name: Run all scenarios
-        if: needs.build.outputs.relevant == 'true'
+      - name: Run selected scenarios
+        if: steps.selection.outputs.files != ''
         env:
-          FILES: ${{ matrix.files }}
+          FILES: ${{ steps.selection.outputs.files }}
         run: node tools/test-gx/run-scenarios.js --file "$FILES" --junit test-gx-artifacts/junit.xml
       - name: Summarize JUnit results
-        if: always() && needs.build.outputs.relevant == 'true'
+        if: always() && steps.selection.outputs.files != ''
         env:
-          FILES: ${{ matrix.files }}
+          FILES: ${{ steps.selection.outputs.files }}
         run: |
           python3 <<'PY'
           import os

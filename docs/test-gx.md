@@ -628,6 +628,11 @@ registry. Use **Re-run all jobs** if the image artifact has expired (seven days)
 Scenario shards run in parallel (`scenarios (<file list>)`, 45-minute limit each), each on its own VM with its
 own stack. Each loads the shared images without rebuilding, generates its own test SSH client key, runs
 `run-scenarios.js --file <file>` (comma list allowed), and summarizes JUnit results with real minutes per scenario.
+PR runs select scenario files by changed inputs: an individual scenario selects itself, recognized grid or heat-pump
+code selects its family, and shared tooling or other flow changes select all files. A generated flow change is scoped
+only when it affects known function bodies and the version label. Master pushes and manual runs always run all files.
+The late-hour grid budget scenario keeps the real one-second cadence and seeds the synthetic stack's checkpoint
+immediately before startup, rather than waiting for the hour to accumulate.
 Expected failures are skipped; an unexpected pass fails the job. The final required `scenarios` check passes
 only when the image job and every shard passed. The `test-gx-logs-<attempt>-<n>` artifacts retain JUnit, Compose and Node-RED logs, and the
 `/writes` dump for 14 days. A new scenario file must be added to the `files` matrix (a unit test checks it).

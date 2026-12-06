@@ -1,0 +1,15 @@
+- name: hourly budget writes its floor and tight current with no spare budget near minute 55
+  faketime: '@2026-07-14 12:54:00'
+  controller: {"hourBudget":true,"checkpointUsedWh":1900,"protection":{"exportGuardEnabled":false}}
+  observe: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint"},{"service":"vebus","path":"/Ac/In/1/CurrentLimit"}]
+  initial: {"inputs":{"batt_v":54,"consumed_ah":0,"grid_w":5600,"grid_sample_dither_w":1,"load_w":5600,"load_sample_dither_w":1}}
+  steps:
+    - when: 0s
+      settle: 35s
+      expect:
+        grid: [{"path":"gridBudgetPlan.allowanceWh","equals":1950},{"path":"gridBudgetPlan.usedWh","greaterThan":1900}]
+    - when: 60s
+      settle: 20s
+      expect:
+        grid: [{"path":"gridBudgetPlan.spareWh","equals":0},{"path":"gridBudgetPlan.floorW","equals":5601},{"path":"gridBudgetPlan.tight","equals":true}]
+        outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","value":5601},{"service":"vebus","path":"/Ac/In/1/CurrentLimit","value":25.6}]

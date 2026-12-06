@@ -281,8 +281,6 @@ test('test-gx workflow: required check always reports; only PRs cancel in-progre
   assert.doesNotMatch(testGx, /^\s+paths:/m);
   assert.match(testGx, /^  scenarios:/m);
   assert.match(testGx, /cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/);
-  assert.match(testGx, /':\(glob\)tools\/\*\*'/);
-  assert.match(testGx, /scripts\/gx-\*\.ps1/);
 });
 
 test('test-gx workflow: shards cover every scenario file exactly once and feed the required check', () => {
@@ -304,10 +302,9 @@ test('test-gx workflow: shards cover every scenario file exactly once and feed t
 
 test('test-gx workflow: only PRs can skip scenarios based on changed paths', () => {
   const detect = testGx.split('name: Detect relevant changes')[1].split('\n      - ')[0];
-  assert.match(detect, /relevant=true\s+(?:#[^\n]*\n\s*)?if \[\[ "\$EVENT" == "pull_request" &&/);
-  assert.match(detect, /if \[\[ "\$EVENT" == "pull_request" &&[\s\S]+?git diff --name-only "\$BASE_SHA" HEAD[\s\S]+?relevant=false\s+fi\s+fi/);
+  assert.match(detect, /if \[\[ "\$EVENT" == "pull_request" &&[\s\S]+?git diff --no-renames --name-only -z "\$BASE_SHA" HEAD[\s\S]+?else\s+node tools\/test-gx\/select-scenarios\.js\s+fi/);
   assert.doesNotMatch(detect, /github\.event\.before/);
-  assert.match(testGx, /name: Run all scenarios\s+if: needs\.build\.outputs\.relevant == 'true'/);
+  assert.match(testGx, /name: Run selected scenarios\s+if: steps\.selection\.outputs\.files != ''/);
 });
 
 test('test-gx workflow: matrix uses the build job artifact without rebuilding images', () => {
