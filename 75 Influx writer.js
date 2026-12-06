@@ -2,7 +2,7 @@ const now = Date.now();
 const type = msg.topic;
 const temperatureMaxAge = { air: 900_000, outdoor: 180_000, boiler: 180_000 };
 const electricalKeys = {
-    'GRID CT import power': 'grid_w',
+    'Influx grid power': 'grid_w',
     'Influx battery SOC': 'battery_soc',
     'Influx battery power': 'battery_w'
 };

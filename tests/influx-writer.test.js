@@ -29,7 +29,7 @@ function populate({ send }) {
         { key: 'outdoor', sensor: 'Outdoor', value: -3, at: now },
         { key: 'boiler', sensor: 'Boiler', value: 46, at: now }
     ]);
-    send('GRID CT import power', -130);
+    send('Influx grid power', -130);
     send('Influx battery SOC', 60);
     send('Influx battery power', -700);
     send('influx-grid-summary', { reportedAt: now, targets: [40, 500, 12], hourBudget: { usedWh: 215, allowanceWh: 1950 } });
@@ -78,7 +78,7 @@ test('drops stale, future and non-finite values but keeps a valid zero', () => {
     gx.send('Influx battery SOC', 61, now - 30001);
     gx.send('Influx battery power', 10);
     gx.send('Influx battery power', null);
-    gx.send('GRID CT import power', 0);
+    gx.send('Influx grid power', 0);
     assert.equal(gx.tick().result.payload, `gx_electrical grid_w=0 ${now / 1000}`);
 });
 
