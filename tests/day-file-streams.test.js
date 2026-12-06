@@ -114,6 +114,35 @@ test('automation log groups streamed events, counts terminated lines and prunes 
     assert.equal(live.result[0].log.items[0].status, 'ok');
 });
 
+test('automation log caps restored and live context without pruning the day file', async t => {
+    const original = Array.from({ length: 5 }, (_, i) => JSON.stringify({ t: now + i, kind: 'info', text: String(i) })).join('\n') + '\n';
+    const name = `${logs}/automations/${day}.jsonl`;
+    const { modules, local } = fixture(t, { [name]: original });
+    const log = load('42 Automation log.js', modules);
+    const opts = { now, env: { AUTOMATION_LOG_CACHE_EVENTS: '3' } };
+    const [page] = await log.run({ topic: 'ui', payload: { action: 'open' } }, opts).result;
+    assert.match(page.log.note, /latest 3 events/);
+    assert.deepEqual(log.context.get('events').map(e => e.text), ['2', '3', '4']);
+    log.run({ topic: 'log', event: { t: now + 5, kind: 'info', text: '5' } }, opts);
+    assert.deepEqual(log.context.get('events').map(e => e.text), ['3', '4', '5']);
+    assert.equal(fs.readFileSync(local(name), 'utf8'), original);
+    await log.run({ topic: 'ui', payload: { action: 'open' } },
+        { now, env: { AUTOMATION_LOG_CACHE_EVENTS: '0' } }).result;
+    assert.equal(log.context.get('events').length, 5);
+});
+
+test('blank automation log cache setting uses the default cap rather than disabling it', () => {
+    const log = load('42 Automation log.js');
+    log.context.set('loaded', day);
+    log.context.set('events', Array.from({ length: 2000 }, (_, i) => ({ t: now, kind: 'info', text: String(i) })));
+    log.run({ topic: 'log', event: { t: now, kind: 'info', text: 'latest' } },
+        { now, env: { AUTOMATION_LOG_CACHE_EVENTS: '' } });
+    const events = log.context.get('events');
+    assert.equal(events.length, 2000);
+    assert.equal(events[0].text, '1');
+    assert.equal(events.at(-1).text, 'latest');
+});
+
 test('live automation log keeps recent day counts without losing selected-day events', () => {
     const log = load('42 Automation log.js');
     log.context.set('loaded', day);

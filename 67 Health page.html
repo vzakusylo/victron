@@ -31,6 +31,17 @@
             </tr></tbody>
         </table>
     </div>
+    <div ng-if="msg.payload.storage">
+        <h3>Storage</h3>
+        <p>Sampled {{msg.payload.storage.at | date:'medium'}}</p>
+        <table>
+            <thead><tr><th>Category</th><th>Files</th><th>Bytes</th></tr></thead>
+            <tbody><tr ng-repeat="row in msg.payload.storage.rows track by row.label">
+                <td>{{row.label}}<span ng-if="row.partial"> (partial)</span></td>
+                <td>{{row.count | number}}</td><td>{{row.bytes | number}}</td>
+            </tr></tbody>
+        </table>
+    </div>
     <p ng-if="!msg.payload">Waiting for the health history…</p>
     <p ng-if="msg.payload.message">{{msg.payload.message}}</p>
     <div ng-if="msg.payload.deploys.length">
