@@ -27,7 +27,8 @@
 //   units: ppm, µg/m³, µg/m³, ppb, °C, %RH. One line a minute = about 60 KB a day, 20 MB a year.
 // State:
 // - flow.airMonitor = { <MAC>: { mac, t: time of the last reading (ms), seen: last message (ms),
-//   type, values: { temperature, humidity, co2, pm25, pm10, tvoc, battery, ... } } }
+//   type, temperatureSampleTime, temperatureObservedAt,
+//   values: { temperature, humidity, co2, pm25, pm10, tvoc, battery, ... } } }
 // - context.logged = { <MAC>: time of the last reading written to a file (ms) }
 // Change notes:
 // 1. Initial version (d#156).
@@ -77,6 +78,11 @@ const newest = readings[readings.length - 1];
 if (newest && newest.t >= dev.t) {
     // a reading does not always hold every value: keep the last one of the others
     dev.values = Object.assign({}, dev.values, newest.values);
+    if (Number.isFinite(newest.values.temperature) && newest.t > (dev.temperatureSampleTime ?? 0)) {
+        dev.temperatureSampleTime = newest.t;
+        // Live reports use the GX clock. History and heartbeat must not refresh a stale sample.
+        dev.temperatureObservedAt = String(p.type) === '12' ? now : newest.t;
+    }
     dev.t = newest.t;
 }
 all[mac] = dev;
