@@ -12,6 +12,36 @@ const now = Date.parse('2026-12-06T12:00:00Z');
 const air = { key: 'air-monitor:Temperature', value: 21.4, t: now };
 const temperature = Temperature => ({ payload: { Temperature } });
 
+test('a live Qingping temperature with a slow device clock reaches the virtual device', () => {
+    const receiver = loadNode('52 Air monitor.js');
+    const devices = loadNode('50 Devices model.js');
+    const rooms = loadNode('71 Rooms model.js');
+    const virtual = loadNode('74 Virtual devices.js');
+    const topic = 'qingping/020000000001/up';
+    const report = (type, timestamp, values, at) => receiver.run({
+        topic, payload: { type, sensorData: [{ timestamp: timestamp / 1000, ...values }] }
+    }, { now: at });
+    const publish = at => {
+        devices.flow.set('airMonitor', receiver.flow.get('airMonitor'));
+        const model = devices.run({ topic: 'read', payload: '@@ROOM_EXCLUSIONS\n[]' }, { now: at }).result[0];
+        const view = rooms.run(model, { now: at }).result[0];
+        return virtual.run(view, { now: at }).result;
+    };
+    const slowClock = now - 3_600_000;
+    report('17', slowClock - 1000, { temperature: 19 }, now - 1000);
+    assert.equal(publish(now - 1000)[0], null, 'historical backlog does not become fresh');
+    report('12', slowClock, { temperature: 21.4 }, now);
+    const output = publish(now);
+    assert.deepEqual(output[0], temperature(21.4));
+    assert.equal(output[3].payload[0].at, now);
+
+    const expired = now + 900_001;
+    report('12', slowClock, { temperature: 21.4 }, expired);
+    report('12', slowClock + 1000, { humidity: 42 }, expired);
+    receiver.run({ topic, payload: { type: '13' } }, { now: expired });
+    assert.equal(publish(expired)[0], null, 'replay, humidity and heartbeat do not refresh temperature');
+});
+
 function fixture() {
     const node = loadNode('74 Virtual devices.js');
     const hp = { state: 'CONNECTED', dps: { '103': '-2.5', '108': 48 },
