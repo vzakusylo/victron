@@ -164,7 +164,7 @@ function inventory() {
   for (const n of flows) {
     for (const k of kinds(n)) {
       const row = { kind: k, id: n.id, name: n.name || '' };
-      if (k.startsWith('victron-')) {
+      if (k === 'victron-input' || k === 'victron-output') {
         row.service = n.service;
         row.path = n.path || (n.pathObj && n.pathObj.path);
       } else if (k === 'mqtt in' || k === 'mqtt out') row.topic = n.topic;
@@ -214,8 +214,10 @@ function problems(rows) {
       !/^solar_assistant\/(inverter_1|battery_1|total)\/\+\/state$/.test(r.topic)) out.push(`mqtt in ${r.id}: topic "${r.topic}" is not covered by emulator POST /mqtt or Tuya models`);
     if (r.kind === 'mqtt out' && !(r.id === 'anenji-output' && r.topic === '') &&
       !/^tuya\/(pump|valve|bypass|meter)\/command$/.test(r.topic)) out.push(`mqtt out ${r.id}: topic "${r.topic}" is not covered by emulator /writes`);
-    if (r.kind.startsWith('victron-') && !r.path) out.push(`${r.kind} ${r.id}: node has no D-Bus path`);
-    if (r.kind.startsWith('victron-') && r.path) check(`${r.kind} ${r.id}`, `${SERVICE_CLASS(r.service)} ${r.path}`);
+    if (r.kind === 'victron-input' || r.kind === 'victron-output') {
+      if (!r.path) out.push(`${r.kind} ${r.id}: node has no D-Bus path`);
+      else check(`${r.kind} ${r.id}`, `${SERVICE_CLASS(r.service)} ${r.path}`);
+    }
     if (r.kind === 'exec:unknown') out.push(`exec ${r.id} (${r.name}) is not classified (command: ${r.command || 'built by a function node'})`);
     if (r.tolerant && !r.tolerant.length) out.push(`exec ${r.id} (${r.name}) is a listed tolerant D-Bus reader but its COMMON/TYPE path tables were not found: the parser is out of date`);
     if (r.kind === 'exec:dbus' && !r.dbus.length && !r.tolerant) out.push(`exec ${r.id} (${r.name}) is marked dbus but no service + path pair was found: the parser or the category is wrong`);
