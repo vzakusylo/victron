@@ -27,16 +27,22 @@ printf 'Authorization: Token %s\n' "$token" | curl -sS -o /dev/null -w '%{http_c
 unset token
 ```
 
-## Start Grafana on the PC
+## Start Grafana on omarchy
 
 Create a separate **read-only** token for the bucket in the InfluxDB UI, not an administrator token. In `tools/grafana`, copy `.env.example` to `.env`; fill in the LAN URL, org, bucket (`gx`) and read token. Keep `.env` local and out of Git.
 
-```powershell
-Copy-Item .env.example .env
+```sh
+cp .env.example .env
 # Fill in .env before starting Grafana.
 docker compose up -d
 ```
 
-Open `http://127.0.0.1:3001` and the **GX telemetry** dashboard. Change the initial Grafana admin password when prompted. Grafana binds to loopback, queries InfluxDB using Flux, and does not access the GX. The budget panel plots the last reported used Wh and allowance for each hour; it stays empty when the planner is disabled. The ESS panel shows the controller's desired value, not a device readback.
+Grafana binds to `127.0.0.1:3001` on omarchy by default. From your PC, open an SSH tunnel:
+
+```sh
+ssh -N -L 127.0.0.1:3001:127.0.0.1:3001 <SSH_USER>@<OMARCHY_SSH_HOST>
+```
+
+Open `http://127.0.0.1:3001` on your PC and select **GX telemetry**. Change the initial Grafana admin password when prompted. To opt out of loopback binding, set `GRAFANA_BIND` in `.env` to a trusted, firewalled interface address. Grafana queries InfluxDB using Flux and does not access the GX. The budget panel plots the last reported used Wh and allowance for each hour; it stays empty when the planner is disabled. The ESS panel shows the controller's desired value, not a device readback.
 
 The unit tests exercise the write request with synthetic values and check the provisioned dashboard against those measurements. An isolated Test GX smoke test wrote and queried synthetic temperature, electrical and hour-budget data in a throwaway InfluxDB 2.9.1 container. Regular scenario runs leave the writer unconfigured. The Rooms scenario separately verifies virtual temperature registration on the simulated GX bus.

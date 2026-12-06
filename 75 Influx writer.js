@@ -52,7 +52,16 @@ if (!/^https?:\/\/(?:[a-z\d.-]+|\[[a-f\d:]+\])(?::\d+)?\/?$/i.test(origin) || /[
     node.status({ fill: 'red', shape: 'ring', text: 'invalid Influx configuration' });
     return null;
 }
-if (context.get('pending') !== undefined || now < (context.get('nextWrite') ?? 0)) return null;
+const pending = context.get('pending');
+if (pending !== undefined) {
+    if (now - pending > 15_000) {
+        context.set('pending', undefined);
+        context.set('nextWrite', now + 60_000);
+        node.status({ fill: 'red', shape: 'dot', text: 'no response' });
+    }
+    return null;
+}
+if (now < (context.get('nextWrite') ?? 0)) return null;
 
 const samples = context.get('samples') || {};
 const timestamp = Math.floor(now / 1000);

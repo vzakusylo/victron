@@ -1,5 +1,5 @@
 {
-  "i": 127,
+  "i": 128,
   "changes": [
     {
       "i": 1,
@@ -762,6 +762,12 @@
       "date": "2026-12-06",
       "pr": 265,
       "what": "Bump docker/build-push-action to 7.4.0 (also records #261-#264)"
+    },
+    {
+      "i": 128,
+      "date": "2026-12-06",
+      "pr": null,
+      "what": "Virtual temperatures, Influx telemetry and GX follow-up validation"
     }
   ]
 }

@@ -101,6 +101,19 @@ test('allows only one outstanding request, rate-limits success and backs off on 
     assert.ok(gx.tick(now + 140_003).result);
 });
 
+test('recovers from a lost reply after the watchdog and ignores a late completion', () => {
+    const gx = fixture();
+    populate(gx);
+    const first = gx.tick().result;
+    assert.equal(gx.tick(now + 15_000).status, null);
+    const lost = gx.tick(now + 15_001);
+    assert.equal(lost.result, null);
+    assert.equal(lost.status.text, 'no response');
+    assert.equal(gx.complete(first, 204, now + 15_002).status, null);
+    assert.equal(gx.tick(now + 75_000).result, null);
+    assert.ok(gx.tick(now + 75_001).result);
+});
+
 test('Grafana compose and provisioned dashboard use only gauges emitted by the writer', () => {
     const dir = path.join(__dirname, '..', 'tools', 'grafana');
     const text = file => fs.readFileSync(path.join(dir, file), 'utf8');
@@ -108,6 +121,7 @@ test('Grafana compose and provisioned dashboard use only gauges emitted by the w
     const datasource = parseYaml(text('provisioning/datasources/gx.yaml')).datasources[0];
     const dashboard = JSON.parse(text('dashboards/gx.json'));
     assert.deepEqual(Object.keys(compose.services), ['grafana']);
+    assert.deepEqual(compose.services.grafana.ports, ['${GRAFANA_BIND:-127.0.0.1}:3001:3000']);
     assert.equal(datasource.jsonData.version, 'Flux');
     assert.equal(datasource.secureJsonData.token, '$INFLUX_READ_TOKEN');
     const gx = fixture();
