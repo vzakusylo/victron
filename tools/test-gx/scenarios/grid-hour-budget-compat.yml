@@ -1,5 +1,5 @@
 - name: grid-edges with budget enabled resets measured import at midnight
-  faketime: '@2026-12-01 23:59:25'
+  faketime: '@2026-12-01 23:59:25 x60'
   controller: {"hourBudget":true}
   observe: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint"}]
   initial: {"inputs":{"batt_v":54,"consumed_ah":0,"grid_w":1200,"grid_sample_dither_w":1,"load_w":1200}}
@@ -10,7 +10,7 @@
         grid: [{"path":"gridBudgetLastHour.allowanceWh","equals":7071.428571428572},{"path":"gridBudgetLastHour.usedWh","greaterThan":0},{"path":"gridBudgetPlan.second","lessThan":60}]
 
 - name: grid-reaction with budget enabled clamps ESS on stale meter input
-  faketime: '@2026-11-16 13:00:00'
+  faketime: '@2026-11-16 13:00:00 x60'
   controller: {"hourBudget":true}
   observe: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint"}]
   initial: {"inputs":{"batt_v":54,"consumed_ah":0,"grid_w":1200,"grid_sample_dither_w":1,"load_w":190,"load_sample_dither_w":1}}
@@ -27,7 +27,7 @@
         outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","value":200}]
 
 - name: grid-tariff with budget enabled changes summer allowance at 06:00
-  faketime: '@2026-07-14 05:58:55'
+  faketime: '@2026-07-14 05:58:55 x60'
   controller: {"hourBudget":true}
   observe: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint"}]
   initial: {"inputs":{"batt_v":53,"consumed_ah":0,"grid_w":1000,"grid_sample_dither_w":1,"load_w":1000}}
@@ -43,7 +43,7 @@
         outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","lessThan":2200}]
 
 - name: charging-force with budget enabled allows charging from spare import
-  faketime: '@2026-11-16 13:00:00'
+  faketime: '@2026-11-16 13:00:00 x60'
   controller: {"hourBudget":true,"protection":{"forceChargeEnabled":true,"forceChargeGridW":1000}}
   observe: [{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent"}]
   initial: {"inputs":{"batt_v":53,"consumed_ah":-105,"grid_w":2000,"grid_sample_dither_w":1,"load_w":1000}}
@@ -55,7 +55,7 @@
         grid: [{"path":"gridBudgetPlan.spareWh","greaterThan":0}]
 
 - name: force-charge-tier-spike with budget enabled cuts charging when projection breaches
-  faketime: '@2026-11-16 13:00:00'
+  faketime: '@2026-11-16 13:00:00 x60'
   controller: {"hourBudget":true,"protection":{"forceChargeEnabled":true,"forceChargeGridW":1000}}
   observe: [{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent"}]
   initial: {"inputs":{"batt_v":53,"consumed_ah":-105,"grid_w":2000,"grid_sample_dither_w":1,"load_w":1000}}
