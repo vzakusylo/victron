@@ -2,7 +2,7 @@
 process.env.TZ = 'Europe/Oslo';
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { loadNode, readSource } = require('./harness');
+const { loadLifecycle, loadNode, readSource } = require('./harness');
 
 const hour = Date.parse('2026-12-04T07:00:00+01:00');
 const turn = () => new Promise(resolve => setImmediate(resolve));
@@ -82,7 +82,7 @@ test('hour checkpoint survives a 07:53 restart with a serialized legacy monitor'
 });
 
 test('a monitor exception is warned about without skipping hourly accounting', () => {
-    const holder = { gridUsageMonitors: new Map([[undefined, {
+    const holder = { gridUsageMonitors: new Map([['63 Grid bookkeeping.js', {
         sample() { throw new Error('monitor unavailable'); }
     }]]) };
     const runtime = freshRuntime(storage(), holder);
@@ -90,6 +90,28 @@ test('a monitor exception is warned about without skipping hourly accounting', (
     const tick = runtime.tick(0);
     assert.ok(tick.warnings.some(text => text.includes('monitor unavailable')));
     assert.equal(runtime.book.context.get('hourBudget').hourKey, '2026-12-04 07');
+});
+
+test('bookkeeping reuses its monitor until On Stop, then creates a new instance', () => {
+    const disk = storage();
+    const holder = {};
+    const before = freshRuntime(disk, holder);
+    before.seed(0);
+    before.tick(0);
+    const key = '63 Grid bookkeeping.js';
+    const original = holder.gridUsageMonitors.get(key);
+    assert.equal(typeof original.sample, 'function');
+    before.tick(2);
+    assert.equal(holder.gridUsageMonitors.get(key), original);
+
+    loadLifecycle('63 Grid bookkeeping.stop.js', before.book.context, { modules: { __perfProcess: holder } })();
+    assert.equal(holder.gridUsageMonitors.has(key), false);
+    const after = freshRuntime(disk, holder);
+    after.seed(4);
+    after.tick(4);
+    const replacement = holder.gridUsageMonitors.get(key);
+    assert.equal(typeof replacement.sample, 'function');
+    assert.notEqual(replacement, original);
 });
 
 test('invalid and older-hour checkpoints cannot contaminate the current hour', async () => {
