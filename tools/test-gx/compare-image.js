@@ -21,6 +21,7 @@ const { diffSnapshots } = require('../gx/compare.js');
 const { classifyStartLog, classifyStateFiles } = require('./compare-rules.js');
 const { applyMap, parseMap } = require('./live-map.js');
 const { validateTransformation, transformLiveSnapshot } = require('./tuya-compare.js');
+const { VICTRON, virtualInputCompatibility } = require('./palette-compatibility');
 
 const args = process.argv.slice(2);
 const opt = (name, fallback) => { const i = args.indexOf(name); return i === -1 ? fallback : args[i + 1]; };
@@ -113,6 +114,8 @@ async function main() {
 
     // 2. versions
     const versions = JSON.parse(fs.readFileSync(versionsFile, 'utf8'));
+    const liveIssue = virtualInputCompatibility(backupFlows, versions.palette[VICTRON]);
+    if (liveIssue) add('DIFF', 'live GX palette capability', liveIssue);
     const settings = await getJson(api + '/settings');
     if (settings.version === versions.nodeRed) add('OK', 'Node-RED', settings.version);
     else add('DIFF', 'Node-RED', 'backup ' + versions.nodeRed + ', image ' + settings.version);
