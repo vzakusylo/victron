@@ -111,9 +111,13 @@ test('household replay uses measured one-second variations with power and durati
     const baseline = household([]);
     const measured = household([['kettle', 7]]);
     const scaled = household([['kettle', 7, { watts: 2 * kettleFixture.watts, duration: 2 }]]);
-    assert.equal(measured[7] - baseline[7], kettleFixture.trace[0]);
-    assert.equal(measured[8] - baseline[8], kettleFixture.trace[1]);
-    assert.equal(scaled[7] - baseline[7], 2 * kettleFixture.trace[0]);
+    const expected = i => kettleFixture.trace[i] * kettleFixture.watts / kettleFixture.measuredWatts;
+    assert.ok(Math.abs(measured[7] - baseline[7] - expected(0)) < 1e-9);
+    assert.ok(Math.abs(measured[8] - baseline[8] - expected(1)) < 1e-9);
+    assert.ok(Math.abs(scaled[7] - baseline[7] - 2 * expected(0)) < 1e-9);
+    assert.ok(kettleFixture.trace.length < kettleFixture.duration);
+    assert.ok(Math.abs(measured[7 + kettleFixture.trace.length] - baseline[7 + kettleFixture.trace.length] -
+        expected(0)) < 1e-9);
     assert.equal(scaled[9], baseline[9]);
     assert.equal(measured[7 + kettleFixture.duration], baseline[7 + kettleFixture.duration]);
 });
@@ -134,7 +138,8 @@ test('microwave max replay uses its labelled isolated segment and coffee uses it
     const coffee = require('./fixtures/loads/coffee.json');
     const baseline = household([]);
     const trace = household([['microwave', 0, { variant: 'max' }], ['coffee', 20]]);
-    assert.equal(trace[0] - baseline[0], microwave.alternate.max.trace[0]);
-    assert.equal(trace[microwave.alternate.max.duration], baseline[microwave.alternate.max.duration]);
-    assert.equal(trace[20] - baseline[20], coffee.trace[0]);
+    const max = microwave.measured.alternate.max;
+    assert.equal(trace[0] - baseline[0], max.trace[0]);
+    assert.equal(trace[max.duration], baseline[max.duration]);
+    assert.ok(Math.abs(trace[20] - baseline[20] - coffee.trace[0] * coffee.watts / coffee.measuredWatts) < 1e-9);
 });

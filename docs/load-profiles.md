@@ -19,8 +19,10 @@ Baseline and separately labelled overlapping loads are subtracted where the capt
 | Kettle | ~1.2 kW | 71 s, with coffee and hob overlap subtracted using adjacent plateaus | ~1.20 kW → off |
 | Coffee maker | ~1.5 kW | 57 s after the labelled handoff, before the kettle; not an independently detected start | ~1.45–1.53 kW |
 
-These are observed windows, not inferred full-duty cycles. A duration override can truncate a measured trace but
-does not fabricate more samples.
+The `measured` field preserves each observed window. Default replay repeats the energized samples at the
+pre-PR scenario wattage and duty cycle (oven 3,600 s, hob 1,800 s, kettle and microwave 180 s, coffee maker
+300 s). These are workload envelopes, not inferred full appliance cycles. Scenario tests guard kitchen energy
+and peak against the pre-PR workload.
 
 **Detector audit:** The one-second paired detector returned **0 complete events** on the native capture: it
 requires contiguous one-second input. A separate cadence-aware edge audit (adjacent samples up to 8 s apart,
