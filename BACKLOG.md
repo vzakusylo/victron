@@ -44,26 +44,6 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 
 ## 3. Production backlog
 
-- **DEPLOY-HEALTH-FAIL** — in progress, branch `deploy-health-fail`: report SA1 Wi-Fi timeout/reconnect errors and the exact room Tuya key error as WARN without weakening the remaining health checks.
-
-  The archived reports below showed `node-errors` as the only FAIL in all 13 samples in each run. Both room
-  sockets (`rooms-tuya-01`, `stua-tuya-01`) threw `Key is missing or incorrect` once per run. The palette calls
-  TuyAPI at construction, where the error rejects a missing or wrong-length key before networking. The owner
-  chose to keep it visible as WARN for these two nodes, not investigate the room keys in this PR. No private
-  files or live GX were inspected.
-
-  | Run | Version | FAIL check | Owned errors beyond the two room sockets |
-  |---|---|---|---|
-  | 47560748923 | d#286 | `node-errors` | None |
-  | 47597513478 | d#288 | `node-errors` | None |
-  | 47601661205 | d#289 | `node-errors` | `hpa-logfile-01` and `dv-aq-file-01` writer TypeErrors, fixed in #254; still FAIL if seen |
-  | 47627859533 | d#290 | `node-errors` | None |
-  | 47633187236 | d#290 | `node-errors` | None |
-  | 47639899475 | d#291 | `node-errors` | None |
-  | 47644796150 | d#291 | `node-errors` | None |
-  | 47660318897 | d#293 | `node-errors` | None |
-  | 47678075585 | d#293 | `node-errors` | Two SA1 timeout bursts; the exact timeout and its adjacent empty reconnect/connect wrappers now WARN |
-
 - PIN-REVIEW-ACTION (after #260): Open a follow-up PR pinning only `.github/workflows/claude-code-review.yml`. The owner merges it as admin because Claude requires the workflow to match the default branch and cannot review its own workflow change.
 
 
@@ -324,6 +304,26 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+- **DEPLOY-HEALTH-FAIL** — #272, `d#296 · i#131`: report SA1 Wi-Fi timeouts and their adjacent reconnect errors, and the exact room Tuya key error, as WARN without weakening the remaining health checks.
+
+  `node-errors` was the only FAIL in all 13 samples of each archived run. Both room sockets
+  (`rooms-tuya-01`, `stua-tuya-01`) logged `Key is missing or incorrect` once per run. TuyAPI throws it at
+  construction for a missing or wrong-length key, before networking. Per owner decision, keep it visible as
+  WARN for these two nodes even when repeated; no room-key investigation or change in this PR. No private
+  files or live GX were inspected.
+
+  | Run | Version | Owned errors beyond the two room sockets | Replay |
+  |---|---|---|---|
+  | 47560748923 | d#286 | None | WARN |
+  | 47597513478 | d#288 | None | WARN |
+  | 47601661205 | d#289 | `hpa-logfile-01` and `dv-aq-file-01` writer TypeErrors, fixed in #254 | FAIL |
+  | 47627859533 | d#290 | None | WARN |
+  | 47633187236 | d#290 | None | WARN |
+  | 47639899475 | d#291 | None | WARN |
+  | 47644796150 | d#291 | None | WARN |
+  | 47660318897 | d#293 | None | WARN |
+  | 47678075585 | d#293 | Two SA1 timeout bursts | WARN |
 
 - **GRAFANA-PALETTE-FOLLOWUP** — #271, `d#296 · i#130`: fixed air temperature freshness, added `gx-palette-inventory.ps1` for read-only version reporting, and flagged incompatible live palettes without tying tests to the recorded version. Firmware upgrade and live verification remain owner-run.
 - **GRAFANA-FOLLOWUP** — #270, `d#295 · i#129`: owner-run Grafana env helper, Venus system battery telemetry, rate-limited Influx inputs, and WaterHeater boiler temperature.
