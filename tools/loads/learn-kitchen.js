@@ -69,8 +69,20 @@ function main(input, output) {
             second >= clock('32:02') && second < clock('32:10') ? 3753 : 2553, 1200),
         coffee: window('30:10', '31:07', 2494, 1500)
     };
+    const cycles = {
+        oven: { watts: 2700, duration: 3600, heat: 720, on: 40, off: 80 },
+        hob: { watts: 1800, duration: 1800, on: 30, off: 30 },
+        kettle: { watts: 2150, duration: 180 },
+        microwave: { watts: 1350, duration: 180, on: 10, off: 10 },
+        coffee: { watts: 1500, duration: 300 }
+    };
     fs.mkdirSync(output, { recursive: true });
-    for (const [name, fixture] of Object.entries(fixtures)) {
+    for (const [name, measured] of Object.entries(fixtures)) {
+        // The replay envelope controls duty; repeat only the observed energized shape inside it.
+        const trace = measured.trace.filter(w => w >= 0.75 * measured.watts);
+        if (!trace.length) throw new Error(`No energized samples for ${name}`);
+        const measuredWatts = trace.reduce((sum, w) => sum + w, 0) / trace.length;
+        const fixture = { source: measured.source, ...cycles[name], measuredWatts, trace, measured };
         fs.writeFileSync(path.join(output, `${name}.json`), `${JSON.stringify(fixture, null, 2)}\n`);
     }
     const labels = [
