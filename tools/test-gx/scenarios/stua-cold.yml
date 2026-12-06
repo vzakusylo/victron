@@ -1,0 +1,40 @@
+name: Stua opts into a cold-weather target and respects its socket dwell
+faketime: '@2026-12-03 12:01:00 x10'
+initial:
+  inputs:
+    tuya.pump.dps.103: -12
+steps:
+  - when: 1m
+    stua: enable
+    expect:
+      writes: []
+  - when: 12m
+    stua: 21
+    expect:
+      writes: []
+  - when: 13m
+    stua: cold-enable
+    expect:
+      writes: []
+  - when: 14m
+    stua: 21
+    expect:
+      writes:
+        - device: stua
+          operation: SET
+          dps: '1'
+          value: true
+          applied: true
+  - when: 15m
+    stua: 23
+    expect:
+      writes: []
+  - when: 26m
+    stua: 23
+    expect:
+      writes:
+        - device: stua
+          operation: SET
+          dps: '1'
+          value: false
+          applied: true

@@ -323,7 +323,7 @@ function validateScenario(scenario, source = 'scenario') {
         if (step.rooms !== undefined && (!step.rooms || !Number.isInteger(step.rooms.switch) ||
             step.rooms.switch < 1 || step.rooms.switch > 4 || typeof step.rooms.on !== 'boolean' ||
             Object.keys(step.rooms).length !== 2)) throw new Error(`${source} step ${index + 1}: invalid Rooms action`);
-        if (step.stua !== undefined && step.stua !== 'enable' && !Number.isFinite(step.stua)) {
+        if (step.stua !== undefined && !['enable', 'cold-enable'].includes(step.stua) && !Number.isFinite(step.stua)) {
             throw new Error(`${source} step ${index + 1}: invalid Stua action or temperature`);
         }
         for (const key of ['view', 'bms', 'grid', 'anenji', 'rooms']) if (step.expect[key] !== undefined && (!Array.isArray(step.expect[key]) ||
@@ -895,7 +895,7 @@ async function runScenario(scenario, options = {}) {
             if (step.controller) await controller.apply(step.controller);
             if (step.heating) await heating.apply(step.heating);
             if (step.rooms) await admin.injectRoomAction('rooms-set', step.rooms, 'rooms-ui-input');
-            if (step.stua === 'enable') await admin.injectRoomAction('stua-action', 'enable', 'stua-ui');
+            if (typeof step.stua === 'string') await admin.injectRoomAction('stua-action', step.stua, 'stua-ui');
             else if (step.stua !== undefined) await admin.injectRoomAction('model', step.stua, 'stua-model');
             const settle = parseDuration(step.settle === undefined ? '12s' : step.settle, 'settle');
             if (settle) await wait(settle / rate);

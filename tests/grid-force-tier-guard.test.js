@@ -17,17 +17,19 @@ function controller(at = '2026-12-04T18:57:00+01:00') {
     send('battery-consumed-ah', -105);
     send('grid-power', 4600);
     send('ac-load-power', 3600);
-    return { send, tick, context: node.context };
+    return { send, tick, context: node.context, flow: node.flow };
 }
 
 test('a whole-house CT step curtails force charge before the DVCC gate opens', () => {
-    const { send, tick, context } = controller();
+    const { send, tick, context, flow } = controller();
     const initial = tick(0);
+    assert.equal(flow.get('gridFlexibleLoadAtRisk'), false);
     assert.ok(initial[0].payload > 0);
     assert.equal(initial[7].tick.decision.windowName, 'FORCE-CHARGE');
     const outputs = send('grid-power', 6700, 1).result;
     const decision = outputs[7].tick.decision;
     assert.ok(decision.limitFlags.includes('FC-TIER-HOLD'));
+    assert.equal(flow.get('gridFlexibleLoadAtRisk'), true);
     assert.equal(decision.finalChargeCurrent, 0);
     assert.ok(decision.finalGridSetpoint <= 5000);
     assert.equal(outputs[0], null);
@@ -39,7 +41,7 @@ test('a whole-house CT step curtails force charge before the DVCC gate opens', (
 });
 
 test('load alone trips the hold at the seasonal tier; recovery requires fresh headroom', () => {
-    const { send, tick } = controller('2026-07-04T18:57:00+02:00');
+    const { send, tick, flow } = controller('2026-07-04T18:57:00+02:00');
     send('grid-power', 1800);
     send('ac-load-power', 900);
     assert.ok(tick(0)[7].tick.decision.finalChargeCurrent > 0);
@@ -59,7 +61,10 @@ test('load alone trips the hold at the seasonal tier; recovery requires fresh he
         send('ac-load-power', 200, time);
         const decision = tick(time)[7].tick.decision;
         if (time < 35) assert.equal(decision.finalChargeCurrent, 0);
-        else assert.ok(decision.finalChargeCurrent > 0);
+        else {
+            assert.ok(decision.finalChargeCurrent > 0);
+            assert.equal(flow.get('gridFlexibleLoadAtRisk'), false);
+        }
     }
     const retrip = send('grid-power', 2100, 36).result[7].tick.decision;
     assert.equal(retrip.finalChargeCurrent, 0, 'a new spike still trips immediately');

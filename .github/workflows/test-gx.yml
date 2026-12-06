@@ -236,7 +236,7 @@ jobs:
       fail-fast: false
       matrix:
         # Slow files stay parallel; the short fixtures below share the existing per-scenario reset/cleanup.
-        files: [grid-reaction.yml, grid-hour-budget.yml, grid-hour-budget-late.yml, grid-hour-budget-compat.yml, heat-pump-er03.yml, grid-edges.yml, charging-force.yml, charging-guards.yml, dhw-schedule.yml, charging-support.yml, heating-review.yml, heat-pump-deploy.yml, heating-curve-follow.yml, grid-stale-inputs.yml, charging.yml, dhw-defrost.yml, anenji-inverter.yml, charging-forecast.yml, heating-warmup.yml, force-charge-tier-spike.yml, heating-curve-monitor.yml, stua-socket.yml, dhw-protection.yml, grid-tariff.yml, heating-defrost.yml, grid-feedback.yml, heating-kick.yml, heating-operator-controls.yml, heat-pump-idle.yml, heating-band.yml, 'bms-watchdog.yml,defrost-outdoor.yml,grid-heartbeat.yml,grid-isolation.yml,rooms.yml,trivial.yml']
+        files: [grid-reaction.yml, grid-hour-budget.yml, grid-hour-budget-late.yml, grid-hour-budget-compat.yml, heat-pump-er03.yml, grid-edges.yml, charging-force.yml, charging-guards.yml, dhw-schedule.yml, charging-support.yml, heating-review.yml, heat-pump-deploy.yml, heating-curve-follow.yml, grid-stale-inputs.yml, charging.yml, dhw-defrost.yml, anenji-inverter.yml, charging-forecast.yml, heating-warmup.yml, force-charge-tier-spike.yml, heating-curve-monitor.yml, stua-socket.yml, stua-cold.yml, dhw-protection.yml, grid-tariff.yml, heating-defrost.yml, grid-feedback.yml, heating-kick.yml, heating-operator-controls.yml, heat-pump-idle.yml, heating-band.yml, 'bms-watchdog.yml,defrost-outdoor.yml,grid-heartbeat.yml,grid-isolation.yml,rooms.yml,trivial.yml']
     permissions:
       contents: read
     steps:
