@@ -274,8 +274,8 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
-- **DAY-WRITER-ONSTOP** — `d#290` / `i#122`: restore the automation and air-quality writers after #253 and report failed deploy health once per run. On deploy run `47601661205`, the two Tuya key errors repeated once each at startup; run `47597513478` already showed both on `d#288`, and neither node's configuration changed in #253. No Tuya change.
-- **F6-HEATPUMP** — `d#290` / `i#122`: 2,880 synthetic node 36 samples with 40 DPs (one changes) yielded 79,480 B/day plain, 15,824 B/day with existing hourly gzip and 1,599 B/day with hypothetical daily gzip. Daily packing would save another 14,225 B/day (~5.2 MB/year for this fixture) but remove per-hour access (up to 3,350 B inflated per hour now vs. 79,480 B for a whole day) and require changes to readers and archive tooling. Keep the hourly format; no live GX measurement.
+- **DAY-WRITER-ONSTOP** — #254, `d#290` / `i#122`: restore the automation and air-quality writers after #253 and report failed deploy health once per run. On deploy run `47601661205`, the two Tuya key errors repeated once each at startup; run `47597513478` already showed both on `d#288`, and neither node's configuration changed in #253. No Tuya change.
+- **F6-HEATPUMP** — #254, `d#290` / `i#122`: 2,880 synthetic node 36 samples with 40 DPs (one changes) yielded 79,480 B/day plain, 15,824 B/day with existing hourly gzip and 1,599 B/day with hypothetical daily gzip. Daily packing would save another 14,225 B/day (~5.2 MB/year for this fixture) but remove per-hour access (up to 3,350 B inflated per hour now vs. 79,480 B for a whole day) and require changes to readers and archive tooling. Keep the hourly format; no live GX measurement.
 
 - **LOAD-PROFILES-LEARN** — #252, `d#288` / `i#120`: owner-labelled oven, hob, microwave, kettle and coffee maker
   fixtures. The cadence-aware audit matched 9/14 annotated edges; eight fixtures remain synthetic
