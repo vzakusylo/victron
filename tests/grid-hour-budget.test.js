@@ -77,7 +77,30 @@ const scenarios = [
     ['restart mid-hour', [['ev', 0], ['oven', 1100], ['heatPump', 0]], { restart: 1800 }],
     ['ESS lag', [['oven', 0], ['hob', 900], ['kettle', 1400], ['heatPump', 0]], { lag: 10, warm: false }]
 ];
+const kitchenProfiles = new Set(['oven', 'hob', 'kettle', 'microwave', 'coffee']);
+const kitchenBaseline = {
+    'dinner peak': [2268, 8473],
+    'morning peak': [141, 3500],
+    laundry: [0, 0],
+    'car and house': [825, 4530],
+    'late spike': [333, 4849],
+    'early spike': [0, 0],
+    'summer solar': [558, 3950],
+    'summer night': [0, 0],
+    'restart mid-hour': [990, 2700],
+    'ESS lag': [1818, 6680]
+};
 for (const [name, events, options] of scenarios) {
+    test(`${name} preserves pre-PR kitchen energy and peak`, () => {
+        const base = household([]);
+        const load = household(events.filter(([appliance]) => kitchenProfiles.has(appliance)))
+            .map((watts, i) => watts - base[i]);
+        const [expectedWh, expectedPeakW] = kitchenBaseline[name];
+        const wh = load.reduce((sum, watts) => sum + watts, 0) / 3600;
+        const peakW = Math.max(...load);
+        assert.ok(Math.abs(wh - expectedWh) <= expectedWh * 0.2, `${name}: ${wh} Wh vs ${expectedWh} Wh`);
+        assert.ok(Math.abs(peakW - expectedPeakW) <= expectedPeakW * 0.2, `${name}: ${peakW} W vs ${expectedPeakW} W`);
+    });
     test(`${name} stays within the hour allowance`, () => {
         const result = simulate(household(events, options), options);
         assert.ok(result.usedWh <= (options?.allowanceWh ?? 4950), `${result.usedWh} Wh`);
