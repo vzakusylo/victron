@@ -305,6 +305,26 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
+- **DEPLOY-HEALTH-FAIL** — #272, `d#296 · i#131`: report SA1 Wi-Fi timeouts and their adjacent reconnect errors, and the exact room Tuya key error, as WARN without weakening the remaining health checks.
+
+  `node-errors` was the only FAIL in all 13 samples of each archived run. Both room sockets
+  (`rooms-tuya-01`, `stua-tuya-01`) logged `Key is missing or incorrect` once per run. TuyAPI throws it at
+  construction for a missing or wrong-length key, before networking. Per owner decision, keep it visible as
+  WARN for these two nodes even when repeated; no room-key investigation or change in this PR. No private
+  files or live GX were inspected.
+
+  | Run | Version | Owned errors beyond the two room sockets | Replay |
+  |---|---|---|---|
+  | 47560748923 | d#286 | None | WARN |
+  | 47597513478 | d#288 | None | WARN |
+  | 47601661205 | d#289 | `hpa-logfile-01` and `dv-aq-file-01` writer TypeErrors, fixed in #254 | FAIL |
+  | 47627859533 | d#290 | None | WARN |
+  | 47633187236 | d#290 | None | WARN |
+  | 47639899475 | d#291 | None | WARN |
+  | 47644796150 | d#291 | None | WARN |
+  | 47660318897 | d#293 | None | WARN |
+  | 47678075585 | d#293 | Two SA1 timeout bursts | WARN |
+
 - **GRAFANA-PALETTE-FOLLOWUP** — #271, `d#296 · i#130`: fixed air temperature freshness, added `gx-palette-inventory.ps1` for read-only version reporting, and flagged incompatible live palettes without tying tests to the recorded version. Firmware upgrade and live verification remain owner-run.
 - **GRAFANA-FOLLOWUP** — #270, `d#295 · i#129`: owner-run Grafana env helper, Venus system battery telemetry, rate-limited Influx inputs, and WaterHeater boiler temperature.
 - **VIRTUAL-DEVICES** — #268, `d#294 · i#128`: publish air-monitor room, outdoor and boiler temperatures on the GX.

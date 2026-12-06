@@ -114,6 +114,44 @@ test('only new owned-node errors count and meter connectivity errors are WARN', 
     assert.equal(check('node-errors', [logStats(config, rows.slice(2), startedAt, now)]).level, 'FAIL');
 });
 
+test('SA1 timeout and its adjacent reconnect errors warn, but ambiguous or unrelated Tuya errors fail', () => {
+    const meter = '[tuya-smart-device:SA1 power meter (heat pump)]';
+    const pump = '[tuya-smart-device:Heating pump]';
+    const reconnect = 'Error from tuyaDevice. shouldTryReconnect = true, error  = {}';
+    const timeout = 'Error: connection timed out';
+    const connect = 'connectDevice(): An error had occurred with tuya API on connect method : {}';
+    const entry = (ms, text, source = meter) => ({ at: startedAt + MIN + ms, line: `[error] ${source} ${text}` });
+    const sample = (...rows) => check('node-errors', [logStats(config, [baseline, ...rows], startedAt, now)]);
+    const failure = (result, count) => {
+        assert.equal(result.level, 'FAIL');
+        assert.equal(result.diagnostics.filter(row => row.kind === 'owned-error').reduce((sum, row) => sum + row.count, 0), count);
+    };
+    const burst = [entry(62, reconnect), entry(75, timeout), entry(81, connect)];
+    const outage = sample(...burst, ...burst.map(row => ({ ...row, at: row.at + 16 * MIN })));
+    assert.equal(outage.level, 'WARN');
+    assert.equal(outage.detail, '0 owned error(s), 6 classified warning(s)');
+    failure(sample(entry(62, reconnect), entry(81, connect)), 2);
+    failure(sample(entry(62, reconnect), entry(1063, timeout)), 1);
+    failure(sample(entry(62, reconnect), entry(75, timeout, pump)), 2);
+    failure(sample(...burst, entry(82, 'Error: invalid session key')), 1);
+});
+
+test('the known room Tuya key error warns, even when repeated, but is not global', () => {
+    const keyError = 'TypeError: Key is missing or incorrect.';
+    const sample = (...rows) => check('node-errors', [logStats(config, [baseline, ...rows], startedAt, now)]);
+    for (const name of ['4-433', 'Stua hun']) {
+        const prefix = `[error] [tuya-smart-device:${name}] `;
+        const first = event(0.11, prefix + keyError);
+        assert.equal(sample(first).level, 'WARN');
+        const repeated = sample(first, event(12, prefix + keyError));
+        assert.equal(repeated.level, 'WARN');
+        assert.equal(repeated.detail, '0 owned error(s), 2 classified warning(s)');
+        assert.equal(repeated.diagnostics[0].message, keyError);
+        assert.equal(sample(first, event(12, prefix + 'TypeError: unexpected error')).level, 'FAIL');
+    }
+    assert.equal(sample(event(1, `[error] [tuya-smart-device:Heating pump] ${keyError}`)).level, 'FAIL');
+});
+
 test('owned diagnostics group repeated messages and redact sensitive values before truncation', () => {
     const prefix = '[error] [function:Heat pump automations] ';
     const ip = [192, 168, 101, 33].join('.');
