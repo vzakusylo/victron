@@ -307,6 +307,18 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
+### Combined performance, grid and Stua changes (d#292 · i#124)
+
+| Part | Completed work |
+| --- | --- |
+| 1 · TGX-FAKE-MONOTONIC | Hour-budget scenarios run at x60 with coordinated clocks. Master CI run `47638194581`: 19m 05s wall; main 8m 07s, compat 6m 43s, late 3m 00s. PR CI timing pending. |
+| 2 · PERF-HOTSPOT-1 | Skip redundant grid input work without delaying CT spike response; cache deploy-health parsing. |
+| 3 · GRID-USAGE-MONITOR | Observe hourly imports, distinct daily peaks, allowance overruns and time above setpoint. Retain 62 days and distinguish repeated DST hours. |
+| 4 · STUA-COLD | Add opt-in cold target and grid-risk switch-on guard, with a Test GX matrix scenario. |
+| 5 · Herdr worker gate | Defer auto-merge while the matching worker is working or blocked, or its status cannot be established. |
+| 6 · GX-CPU-100 | Preserve control cadence and cut redundant controller, heat-pump, health and analytics work. Warn only for sustained CPU load. Live follow-up pending. |
+| 7 · DVCC-INTEGER-FEEDBACK | Write and verify whole amps without weakening true mismatch alarms; update three CHG-1 scenarios. |
+
 - F9-HOUR-BUDGET-PEAK removed by owner 6 Dec; grid controller keeps its current tariff-derived allowances and caps.
 
 - **F6-GRID-LIVE-GZIP** — #256, `d#291` / `i#123`: gzip closed Oslo days and hourly traces off the control tick, retaining per-hour access and mixed-format restore/replay. Level-one gzip on synthetic fixtures: 633,750 → 62,737 B per 2,880-row day (90% smaller), and 168,188 → 33,154 B per 3,600-row hour (80% smaller). Files preview and full backup already handle both formats. Live sizes were not measured.
