@@ -44,14 +44,6 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 
 ## 3. Production backlog
 
-- **PERF-CI-EFFICIENCY** — in progress, branch `perf-ci-efficiency` (d#297 / i#132); follow-up to #272.
-  Rooms hides offline Smart Life entries without a temperature; Claude's Herdr loop owns auto-merge.
-  T2 reuses identical-tree passes, T3 moves slow scenarios into separate shards without changing their timing,
-  T4 covers changed-path selection, and T5 reduces repeated Git reads and overlaps independent runner tests.
-  NR1-CALL-RATE routes six cache-only inputs around node 01 while keeping CT and AC load on their existing path.
-  GX-STALL-LOG adds bounded lag measurements; PERF-MEMORY-2 documents the owner-run 24-hour capture.
-  F1-DEPLOY-HEALTH records the commit and opens the selected run's checks on the Health page.
-
 - PIN-REVIEW-ACTION (after #260): Open a follow-up PR pinning only `.github/workflows/claude-code-review.yml`. The owner merges it as admin because Claude requires the workflow to match the default branch and cannot review its own workflow change.
 
 
@@ -203,7 +195,7 @@ after on the GX (NR1 table). Grid control (energy controller) is the top priorit
 | DHW-STOP-DIAGNOSTICS | Identify what triggered a forced DHW safety stop | open | The [d#210 incident](docs/backlog-pending.md#2026-11-22-dhw-forced-cycle-safety-stop-at-1616-gx-d210) stopped at 49 °C after loss of valid readings or device availability; the alert did not distinguish the two. Record the first bad tick's run ID, phase, unavailable devices and their state or age, invalid reading names, and defrost/recovery flags. Keep the stop policy; cover disconnect/reconnect, stale data, invalid fields, and valid fan-zero defrost. |
 | DHW-RESTORE-STATUS | Show safety stop separately from confirmed heating restoration | open | HEATING currently describes the controller mode, not confirmed valve, curve, or DP 2 restoration. Show the stop reason and pending, confirmed, or failed restore separately; reuse HP-M1 confirmation and HP-M2 ownership where applicable. Cover a stop below target, delayed or failed restore, reconnect, and preservation of the defrost bypass. |
 | ARCHIVE-TIMEOUT-COMPAT | Verify the timeout interface if dated archive packing still fails after F4 | superseded | B3-ARCHIVE-TIMEOUT-APPLET confirmed that the GX BusyBox has no `timeout` applet. |
-| F1-DEPLOY-HEALTH | Store each post-deploy health result and show it from Deployment history | in progress: `perf-ci-efficiency` | Extend existing bounded history with the Git commit and expose each entry's saved checks. |
+| F1-DEPLOY-HEALTH | Store each post-deploy health result and show it from Deployment history | implemented in #273 | Extend existing bounded history with the Git commit and expose each entry's saved checks. |
 | F2-LOAD-TELEMETRY | Record CPU / memory load over time, with enough detail to see which flow or node causes the load | done | Part 1 done in PERF-MEMORY-2. Part 2 done in PERF-NODE-LOAD (#239, d#280). |
 | B5-DHW-STUCK-STATE | Bug: DHW state shows HEATING for hours while DHW is blocked (Er03 abort) with no run | open | Live 3 Dec: state HEATING since 08:47, run null, live false, startAt 0, why = "blocked: last cycle aborted at 21:18 (Er03)". Misleads the page and restart checks. Related: DHW-RESTORE-STATUS. Fix in its own PR with a harness test. |
 | F3-ROOM-TEMPS | Rooms temperature control page: all room temperatures in one place, plus room heating control | Done in #241, d#282 | Manual **Voksen sover** heater controls (Tuya local v3.5, device "4-433", four switches); provision the private mapping and verify DPS before deployment. |
@@ -307,13 +299,21 @@ expected gain:
 
 Target: whole Test GX < 20 min.
 
-- **TESTGX-REUSE-TREE** — in progress: `perf-ci-efficiency`. Reuse a recent full Test GX pass only for an identical master tree.
 
 Rule for logic branches: inventory every decision per function node first; done = every decision has a scenario;
 production code unchanged; a found bug is marked `expected_fail` and fixed in its own PR. Every Test GX branch adds its
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+- **PERF-CI-EFFICIENCY** — #273, `d#297 · i#132`, follow-up to #272. Rooms hides offline Smart Life entries
+  without a temperature; Claude's Herdr loop owns auto-merge.
+  **T2** reuses identical-tree passes, **T3** moves slow scenarios into separate shards without changing their
+  timing, **T4** covers changed-path selection, and **T5** reduces repeated Git reads and overlaps independent
+  runner tests. **NR1-CALL-RATE** routes six cache-only inputs around node 01 while keeping CT and AC load on
+  their existing path; the live call-rate measurement is pending. **GX-STALL-LOG** adds bounded lag measurements,
+  **PERF-MEMORY-2** documents the owner-run 24-hour capture, and **F1-DEPLOY-HEALTH** records the applied commit
+  and opens the selected run's saved checks on the Health page.
 
 - **DEPLOY-HEALTH-FAIL** — #272, `d#296 · i#131`: report SA1 Wi-Fi timeouts and their adjacent reconnect errors, and the exact room Tuya key error, as WARN without weakening the remaining health checks.
 

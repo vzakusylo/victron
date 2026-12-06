@@ -73,6 +73,16 @@ function fake(value) {
         value === 'smtp.test.invalid';
 }
 
+let approvedSources;
+function committedSources() {
+    if (approvedSources) return approvedSources;
+    const files = ['flows.json', 'tools/test-gx/transform-tuya.js', ...TOOLS.map(name => 'tools/' + name),
+        ...Object.values(FIXTURE_TOOLS).map(name => 'tools/test-gx/fixture/' + name)].sort();
+    approvedSources = files.map(file => [file, execFileSync('git', ['show', `HEAD:${file}`],
+        { cwd: ROOT, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, windowsHide: true })]);
+    return approvedSources;
+}
+
 function provenance(value, sources, cache) {
     if (fake(value)) return [];
     if (!cache.has(value)) {
@@ -205,8 +215,9 @@ test('sensitive-string scanner detects hosts, node IDs and credentials, includin
         assert.ok(found.has(value), 'Scanner missed a required category');
     }
     const newSecret = 'never-' + require('node:crypto').randomBytes(16).toString('hex');
-    assert.equal(provenance(newSecret, new Map()), null);
-    assert.equal(provenance('unapproved-production-password', new Map()), null);
+    const sources = committedSources(), cache = new Map();
+    assert.equal(provenance(newSecret, sources, cache), null);
+    assert.equal(provenance('unapproved-production-password', sources, cache), null);
     assert.ok(fake('test-only-not-a-secret'));
 });
 
@@ -240,10 +251,7 @@ test('fixture startup payback defaults satisfy the unchanged statistics parser',
 
 test('fixture network identities, node IDs and credentials are fake or present in non-fixture HEAD', t => {
     const cache = new Map(), hits = new Set();
-    const files = ['flows.json', 'tools/test-gx/transform-tuya.js', ...TOOLS.map(name => 'tools/' + name),
-        ...Object.values(FIXTURE_TOOLS).map(name => 'tools/test-gx/fixture/' + name)].sort();
-    const sources = files.map(file => [file, execFileSync('git', ['show', `HEAD:${file}`],
-        { cwd: ROOT, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, windowsHide: true })]);
+    const sources = committedSources();
     let inspected = 0;
     for (const [file, content] of readTree(FIXTURE)) {
         for (const value of candidates(content.toString('utf8'), file)) {
