@@ -7,6 +7,7 @@
   It exits with the events when:
     - a worker has new commits, or is blocked on a question / prompt;
     - a PR's checks finish, or a new failure appears;
+    - a completed master deploy failed post-deploy health (read-only, once per run ID);
     - a ready PR is fully green with no unresolved review thread: auto-merge is enabled (owner rule, 5 Dec 2026);
     - a ready PR is green but has unresolved threads (reported once per check count / thread count).
   Events already reported are kept in <StateDir>/herdr-loop.seen so a restart does not repeat them.
@@ -71,10 +72,43 @@ function Get-OpenThreadCount([int]$Number) {
     [int]$count
 }
 
+function Get-DeployHealthEvents {
+    $listedRuns = gh run list --repo $Repo --workflow deploy-gx-code.yml --branch master --limit 10 --json databaseId,headSha,status,conclusion 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $listedRuns) { return }
+    foreach ($run in ($listedRuns | Out-String | ConvertFrom-Json)) {
+        if ($run.status -ne 'completed' -or $run.conclusion -eq 'success') { continue }
+        $key = "deploy$($run.databaseId)"
+        if ($seen.ContainsKey($key) -or $inspectedDeploys.Contains($key)) { continue }
+        $lines = gh run view $run.databaseId --repo $Repo --log 2>$null
+        if ($LASTEXITCODE -ne 0 -or -not $lines) { continue }
+        [void]$inspectedDeploys.Add($key)
+        if (-not ($lines -match '\bHEALTH_OUTCOME:\s*failure\s*$')) { continue }
+        $outcome = $run.conclusion
+        $count = 0
+        $details = @()
+        foreach ($line in $lines) {
+            if ($line -match '\bDEPLOY_OUTCOME:\s*(\w+)\s*$') { $outcome = $Matches[1] }
+            if ($line -match '\|\s*owned-error\s*\|\s*([^|]+?)\s*\|\s*([^|]*?)\s*\|\s*([^|]*?)\s*\|[^|]*\|[^|]*\|\s*(\d+)\s*\|\s*$') {
+                $count += [long]$Matches[4]
+                if ($details.Count -lt 3) {
+                    $label = if ($Matches[2]) { $Matches[2] } else { $Matches[1] }
+                    $details += [System.Net.WebUtility]::HtmlDecode("$label $($Matches[3])") -replace '[\x00-\x1F\x7F]', ' '
+                }
+            }
+        }
+        $sha = "$($run.headSha)" -replace '^(.{7}).*$', '$1'
+        $summary = if ($details) { $details -join '; ' } else { 'no owned-error rows in log' }
+        if (Test-NewEvent $key) {
+            "DEPLOY $sha health FAILED: $count new error(s): $summary (deploy outcome: $outcome)"
+        }
+    }
+}
+
 $prev = @{}
+$inspectedDeploys = [System.Collections.Generic.HashSet[string]]::new()
 $end = (Get-Date).AddHours($MaxHours)
 while ($true) {
-    $events = @()
+    $events = @(Get-DeployHealthEvents)
     $agents = @()
     $listed = herdr agent list 2>$null
     if ($LASTEXITCODE -eq 0 -and $listed) { $agents = @(($listed | Out-String | ConvertFrom-Json).result.agents) }

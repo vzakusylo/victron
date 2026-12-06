@@ -36,6 +36,11 @@ branch and worktree, so Claude talks to it directly:
 | Check | first `read <branch>` after the brief: if it shows "Do you want to run this command?", the worker lacks `--allow-all`: `close` and `new` again |
 | Task | write `.copilot-brief-<branch>.md` in the worktree, then `send <branch> "Read .copilot-brief-<branch>.md and do all of it."` |
 | Watch | After `send`, run [`watch-worker.ps1`](../tools/herdr/watch-worker.ps1) with `-Branch <branch>` in a background shell to check every five minutes and wake Claude on merge. |
+
+[`herdr-loop.ps1`](../tools/herdr/herdr-loop.ps1) also watches recent master `Deploy GX code` runs.
+A failed post-deploy health step wakes the orchestrator with the deploy outcome, total owned-error count
+and up to three node diagnostics. It reads GitHub Actions logs without rerunning or cancelling runs and
+records `deploy<runId>` in `herdr-loop.seen` so a restart does not repeat the alert.
 | Corrections / progress | `send <branch> "<correction or: progress?>"` (waits for idle / blocked and prints the answer) |
 | Look | `read <branch> -Lines 150` (does not interrupt), `wait <branch>` |
 | Finish | after the PR merges: `close <branch>` (refuses with uncommitted changes) |

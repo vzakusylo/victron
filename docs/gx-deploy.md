@@ -382,6 +382,13 @@ the controller's configured total curve rise, even if the override was acknowled
 
 The read-only **Health** dashboard shows the latest sample, time remaining, and the last ten deploys from
 `/data/home/nodered/post-deploy-health.json`. The run publishes a table and a timestamped sample artifact.
+
+**Post-deploy errors:** An applied deploy can show `DEPLOY_OUTCOME: success` while `HEALTH_OUTCOME: failure`.
+In the run summary or the **Prepare public deployment summary** log, read the `owned-error` rows for the
+redacted message, node ID/name, first and last UTC timestamps, and occurrence count. Use the node ID and
+compare earlier runs and the deployed commit diff before attributing a startup error to the deploy.
+`classified-warning` rows are diagnostic, not owned errors; a failed health check can also have no
+owned-error rows, so inspect the health samples and other checks in that case.
 Log counts cover the deploy and its monitoring window, so an owned error remains visible in the final verdict;
 live checks can recover during the hour. `WAIT` means a grace or confirmation timer is still active, and `WARN`
 does not fail the job. A final `FAIL` (including an unavailable final sample) fails the monitor step; it does not

@@ -81,6 +81,29 @@ test('selected day reads the legacy fallback and only its rows from the monthly 
     ]);
 });
 
+test('heat pump hourly delta files round-trip and bound the data inflated for an hour', t => {
+    const recorder = load('36 Record heat pump data.js');
+    const start = new Date(2026, 10, 25).getTime();
+    const hours = new Map();
+    for (let sample = 0; sample < 2880; sample++) {
+        const time = start + sample * 30_000;
+        const dps = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [101 + i, i]));
+        dps[117] = sample % 30;
+        recorder.flow.set('heatPump', { hp: { state: 'CONNECTED', lastData: time, dps } });
+        const [row] = recorder.run({}, { now: time }).result;
+        hours.set(row.filename, (hours.get(row.filename) ?? '') + row.payload);
+    }
+    assert.equal(hours.size, 24);
+    const plain = [...hours.values()];
+    const hourly = plain.map(hour => zlib.gzipSync(hour));
+    const day = plain.join('');
+    const daily = zlib.gzipSync(day);
+    assert.deepEqual(hourly.map(bytes => zlib.gunzipSync(bytes).toString()), plain);
+    assert.equal(zlib.gunzipSync(daily).toString(), day);
+    assert.ok(hourly.reduce((sum, bytes) => sum + bytes.length, 0) < Buffer.byteLength(day) / 2);
+    t.diagnostic(`synthetic day: ${Buffer.byteLength(day)} B plain, ${hourly.reduce((sum, bytes) => sum + bytes.length, 0)} B hourly gzip, ${daily.length} B daily gzip; largest hour inflates ${Math.max(...plain.map(hour => Buffer.byteLength(hour)))} B`);
+});
+
 test('heat pump streams mixed gzip/plain hour files and skips cached days for summary', async t => {
     const section = (dayKey, hour, rows) => `#hp1 ${dayKey} ${hour} cols=101,102,103,108,115,116\n${rows.join('\n')}\n`;
     const first = section(day, '08', ['0,C,C,26,30,6,47,40,500', '30,C,C,26,31,6,47,42,500']);
