@@ -208,7 +208,6 @@ after on the GX (NR1 table). Grid control (energy controller) is the top priorit
 | F6-EVENTS | Buffer and compress automation and sensor events | Done (#253, d#289) | GX Nov 29–Dec 5 (Dec 5 partial): automation JSONL 18,361–78,237 bytes/day, 351,610 → 30,654 bytes (91%); sensor JSONL 13,950–24,144 bytes/day, 124,387 → 12,800 bytes (90%). Synthetic compressed automations: 29,210 → 1,846 bytes/day; sensor events: 18,881 → 649. Batch automation and local sensor appends every 20 seconds; cloud batches after pagination. Preserve PIR transitions and other changed data; keep the cloud backfill window plain. Separate notification and curve files unchanged. |
 | F6-SNAPSHOTS | Evaluate snapshots, context and archive retention | Done (#250, d#288 at merge) | Health samples allowlisted snapshot, default file-context and completed backup sizes every ten minutes. It also exports performance JSONL under `grid-control-logs/perf/` on that cadence when enabled: 14 UTC dates, 2,000,000 bytes/day, no context key names or values. Snapshots overwrite; synthetic memory context adds 0 disk bytes by configuration; backups grow by one compressed payload per create/upload. Full offload does not confirm remote verification back to the GX; do not prune on upload success. Live sizes not measured. |
 | F8-INFRA-BADGE | Show the infrastructure version in the dashboard's top-right version badge | Done in #241, d#282 | Stamp `i#<n>` from the deployment commit's ledger; omit when unknown. Review pending; do not enable auto-merge. |
-| F9-HOUR-BUDGET-PEAK | Test (then fix if needed): within an hour, let the import peak above the 4000 W setpoint, up to the 5000 W safety limit (MultiPlus AC input current limit), while capacity left over from earlier in the same hour covers it; fall back to 4000 W once that leftover is used up | open | Owner request 2 Dec. The hour's energy must not exceed 4000 Wh (4 kWh, the hourly budget); short peaks may exceed 4000 W up to 4999 W. Example: the first 15 min used 1 kWh and the next 15 min 1 kWh; a load of 4900 W in the third quarter is not cut to 4000 W while the remaining budget allows it. Once the projected hour sum would reach 4000 Wh, hold 4000 W (or less). Start with a unit test and a Test GX scenario of node 01 (tier budget, `finalGridSetpoint`); check whether today's tier-budget logic already does this before changing control. Grid control: the change gets its own PR with full scenarios. |
 | RPI-VENUS-4GB | Venus OS test Pi 4 (not the live GX): pre-partitioned image for a 4 GB microSD, plus setup scripts (MQTT Superuser / SSH, root key on `/data`, Wi-Fi) | in progress: branch `rpi-venus-4gb-image` | Stock first boot fails on a 4 GB card (`zzz-resize-sdcard` 33 % < Large rootfs, no `/data`). Handover: [docs/rpi-venus-pi4.md](docs/rpi-venus-pi4.md); scripts `tools/rpi-venus/`. Pi set up and working 5 Dec. |
 
 ### F6-ENERGY storage inventory
@@ -247,6 +246,15 @@ Paths below are relative to `/data/home/nodered` unless absolute. Local Docker/T
 | `.node-red/context/<scope>/*.json` | Node-RED localfilesystem, when configured | Rewrites scope files; synthetic Test GX uses memory (0 disk bytes by configuration). Live keys and custom store locations not verified. Automation log `events` is capped at 2,000 recent entries by default (`AUTOMATION_LOG_CACHE_EVENTS=0` disables the cap); source day files are unchanged. |
 | `grid-control-backups/*.tar.gz`, `.offload-parts/`, `.month-offload/` | 26/28 and offload helpers | One compressed payload per create/upload, plus offload staging. Full archive pruning remains blocked: uploading parts is not proof of successful remote reassembly. Month confirmation applies to log files only. |
 | `grid-control-logs/perf/perf-YYYY-MM-DD.jsonl` | 66 Health | At most 144 appends per UTC day in continuous operation; 2,000,000 bytes per day, 14 dates |
+
+### Needs owner decision (skipped by the Herdr loop, follow up later)
+
+- **F3-VOKSEN-RULE** — Use outdoor or room temperature, what should happen in the -10 to -9 °C gap, what hysteresis should apply, and what is Switch 4 for?
+- **P-A1** — Should the GX owner-approval page proceed to threat modeling, and which actions should it cover first?
+- **P-H1** — Should Herdr start through a hidden scheduled task, and when can logoff or reboot validation be done?
+- **GRID-IMPORT-POLICY** — After a comparable event is recorded, should the controller trade charge recovery for a stricter import target or reduce the VE.Bus current limit?
+- **H16 (4), DP 121** — Keep the current restart settings, lower DP 121, or raise the curve point to shorten the post-defrost wait?
+- **`HOUR_BUDGET_ENABLED`** — After reviewing the hour logs, switch on hourly control or keep the fixed controller in log mode?
 
 ## 4. Review follow-ups (deferred Low / Nit)
 
@@ -294,6 +302,8 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+- F9-HOUR-BUDGET-PEAK removed by owner 6 Dec; grid controller keeps its current tariff-derived allowances and caps.
 
 - **F6-GRID-LIVE-GZIP** — #256, `d#291` / `i#123`: gzip closed Oslo days and hourly traces off the control tick, retaining per-hour access and mixed-format restore/replay. Level-one gzip on synthetic fixtures: 633,750 → 62,737 B per 2,880-row day (90% smaller), and 168,188 → 33,154 B per 3,600-row hour (80% smaller). Files preview and full backup already handle both formats. Live sizes were not measured.
 
