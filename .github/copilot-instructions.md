@@ -20,6 +20,7 @@ Findings of an investigation go into the task's row or a sub-section of `BACKLOG
 Claude (in a separate chat) plans and reviews; you implement. The owner relays messages. Full model: `docs/agent-workflow.md`.
 
 - Work only on the branch named in the instructions. Never push to `master`; everything goes through a PR, including docs and these rules.
+- Pin external GitHub Actions and reusable workflows to full 40-character commit SHAs with exact release-version comments; leave local `./` references unchanged.
 - **One open PR at a time.** Create each branch from a fresh `master` and keep it to its own files.
   - Don't open your PR while another PR is open: build and test locally, then wait until Claude releases it.
   - The next task waits in its branch (local commits only, no PR); after the active PR merges it is rebased on the latest origin/master and only then opened.

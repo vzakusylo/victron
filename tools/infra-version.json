@@ -1,5 +1,5 @@
 {
-  "i": 125,
+  "i": 126,
   "changes": [
     {
       "i": 1,
@@ -750,6 +750,12 @@
       "date": "2026-12-06",
       "pr": null,
       "what": "Analyze GX memory trends"
+    },
+    {
+      "i": 126,
+      "date": "2026-12-06",
+      "pr": null,
+      "what": "Pin GitHub Actions to commit SHAs"
     }
   ]
 }
