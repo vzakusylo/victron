@@ -5,6 +5,29 @@ const test = require('node:test');
 const { loadNode } = require('./harness');
 const { parseYaml } = require('../tools/test-gx/run-scenarios');
 
+test('Influx reads Venus system telemetry through independent dropping rate limiters', () => {
+    const flows = require('../flows.json');
+    const find = id => flows.find(node => node.id === id);
+    for (const [id, path] of [
+        ['influx-grid-power', '/Ac/Grid/L1/Power'],
+        ['influx-battery-soc', '/Dc/Battery/Soc'],
+        ['influx-battery-power', '/Dc/Battery/Power']
+    ]) {
+        const input = find(id);
+        assert.equal(input.type, 'victron-input-system');
+        assert.equal(input.service, 'com.victronenergy.system/0');
+        assert.equal(input.path, path);
+        assert.equal(input.pathObj.path, path);
+        assert.equal(input.onlyChanges, false);
+        assert.deepEqual(input.wires, [[`${id}-rate`]]);
+        const limiter = find(`${id}-rate`);
+        assert.equal(limiter.type, 'delay');
+        assert.deepEqual([limiter.pauseType, limiter.rate, limiter.nbRateUnits, limiter.rateUnits, limiter.drop],
+            ['rate', '1', '1', 'second', true]);
+        assert.deepEqual(limiter.wires, [['influx-writer']]);
+    }
+});
+
 const now = Date.parse('2026-12-06T12:00:00Z');
 const env = {
     VICTRON_INFLUX_URL: 'http://influx.example.invalid:8086/',

@@ -2,6 +2,12 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { loadNode } = require('./harness');
 
+test('the virtual boiler uses Victron WaterHeater temperature type', () => {
+    const boiler = require('../flows.json').find(node => node.id === 'virtual_boiler_temperature');
+    assert.equal(boiler.device, 'temperature');
+    assert.equal(boiler.temperature_type, 5);
+});
+
 const now = Date.parse('2026-12-06T12:00:00Z');
 const air = { key: 'air-monitor:Temperature', value: 21.4, t: now };
 const temperature = Temperature => ({ payload: { Temperature } });
