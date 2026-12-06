@@ -8,7 +8,8 @@
     - a worker has new commits, or is blocked on a question / prompt;
     - a PR's checks finish, or a new failure appears;
     - a completed master deploy failed post-deploy health (read-only, once per run ID);
-    - a ready PR is fully green with no unresolved review thread: auto-merge is enabled (owner rule, 5 Dec 2026);
+    - a ready PR is fully green with no unresolved review thread, and its worker is idle/done or absent: auto-merge is enabled;
+    - a green PR has an active worker: auto-merge is deferred and the reason is reported once;
     - a ready PR is green but has unresolved threads (reported once per check count / thread count).
   Events already reported are kept in <StateDir>/herdr-loop.seen so a restart does not repeat them.
   -Once runs a single poll (used by tests and for a quick status).
@@ -55,7 +56,7 @@ function Get-CheckSummary($Rollup) {
 }
 
 function Get-WorkerState([string]$Branch, $Agents) {
-    $agent = $Agents | Where-Object { $_.name -eq "w-$Branch" } | Select-Object -First 1
+    $agent = $Agents | Where-Object { $_.name -ceq "w-$Branch" } | Select-Object -First 1
     $status = if ($agent) { $agent.agent_status } else { 'missing' }
     $path = Join-Path $script:WorktreeRoot $Branch
     $commits = 0
@@ -65,11 +66,11 @@ function Get-WorkerState([string]$Branch, $Agents) {
 
 function Get-OpenThreadCount([int]$Number) {
     $owner, $name = $script:Repo -split '/', 2
-    $query = '{repository(owner:"' + $owner + '",name:"' + $name + '"){pullRequest(number:' + $Number +
-        '){reviewThreads(first:100){nodes{isResolved}}}}}'
-    $count = gh api graphql -f "query=$query" --jq '[.data.repository.pullRequest.reviewThreads.nodes[]|select(.isResolved|not)]|length' 2>$null
-    if ($LASTEXITCODE -ne 0 -or "$count" -notmatch '^\d+$') { return -1 }
-    [int]$count
+    $query = 'query($endCursor:String){repository(owner:"' + $owner + '",name:"' + $name + '"){pullRequest(number:' + $Number +
+        '){reviewThreads(first:100,after:$endCursor){nodes{isResolved} pageInfo{hasNextPage endCursor}}}}}'
+    $counts = @(gh api graphql -f "query=$query" --paginate --jq '[.data.repository.pullRequest.reviewThreads.nodes[]|select(.isResolved|not)]|length' 2>$null)
+    if ($LASTEXITCODE -ne 0 -or !$counts.Count -or ($counts -notmatch '^\d+$').Count) { return -1 }
+    ($counts | Measure-Object -Sum).Sum
 }
 
 function Get-DeployHealthEvents {
@@ -111,7 +112,18 @@ while ($true) {
     $events = @(Get-DeployHealthEvents)
     $agents = @()
     $listed = herdr agent list 2>$null
-    if ($LASTEXITCODE -eq 0 -and $listed) { $agents = @(($listed | Out-String | ConvertFrom-Json).result.agents) }
+    $agentsKnown = $false
+    if ($LASTEXITCODE -eq 0 -and $listed) {
+        try {
+            $agentList = ($listed | Out-String | ConvertFrom-Json -ErrorAction Stop).result.agents
+            if ($agentList -is [array]) {
+                $agents = $agentList
+                $agentsKnown = $true
+            }
+        } catch {
+            Write-Warning "Could not read Herdr worker state: $($_.Exception.Message)"
+        }
+    }
 
     foreach ($branch in $Workers) {
         $w = Get-WorkerState $branch $agents
@@ -142,7 +154,22 @@ while ($true) {
             $open = Get-OpenThreadCount $p.number
             if ($open -eq 0) {
                 if (-not $seen.ContainsKey("auto$($p.number)")) {
-                    if ($NoAutoMerge) {
+                    $branch = $p.headRefName
+                    $active = @($agents | Where-Object { $_.name -ceq "w-$branch" -and $_.agent_status -notin 'idle', 'done' })
+                    if (-not $agentsKnown -or -not $branch) {
+                        if (Test-NewEvent "autostate$($p.number)") {
+                            $events += "PR #$($p.number) green but worker state unavailable: auto-merge NOT enabled"
+                        }
+                    } elseif ($active.Count) {
+                        $status = $active[0].agent_status
+                        if (Test-NewEvent "autoworker$($p.number)-$branch-$status") {
+                            if ($status -eq 'working') {
+                                $events += "PR #$($p.number) green but worker $branch still working: auto-merge NOT enabled"
+                            } else {
+                                $events += "PR #$($p.number) green but worker $branch is not idle or done ($status): auto-merge NOT enabled"
+                            }
+                        }
+                    } elseif ($NoAutoMerge) {
                         [void](Test-NewEvent "auto$($p.number)")
                         $events += "PR #$($p.number) green, 0 open threads: auto-merge would be enabled (-NoAutoMerge)"
                     } else {
