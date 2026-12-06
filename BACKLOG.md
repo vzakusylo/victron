@@ -46,9 +46,6 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 
 - PIN-REVIEW-ACTION (after #260): Open a follow-up PR pinning only `.github/workflows/claude-code-review.yml`. The owner merges it as admin because Claude requires the workflow to match the default branch and cannot review its own workflow change.
 
-- **VIRTUAL-DEVICES** (owner priority 2, 2026-12-06) — In progress on `virtual-devices`: publish GX room, outdoor and boiler temperatures.
-- **VENUS-GRAFANA** (owner, 2026-12-06) — In progress on `virtual-devices`: publish GX telemetry to the owner-managed InfluxDB and provision a read-only Grafana dashboard in the combined PR.
-- **HOUR-BUDGET-LIVE-CHECK** — in progress, branch `hour-budget-check`. [Read-only live observations](docs/perf/hour-budget-live-2026-12-06.md); include in the shared `virtual-devices` PR.
 
 
 ### Plan 2026-12-05 (owner: "implement performance, grid control, Test GX speed-up")
@@ -307,6 +304,10 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+- **VIRTUAL-DEVICES** — #268, `d#294 · i#128`: publish air-monitor room, outdoor and boiler temperatures on the GX.
+- **VENUS-GRAFANA** — #268, `d#294 · i#128`: opt-in InfluxDB writer and provisioned read-only Grafana dashboard.
+- **HOUR-BUDGET-LIVE-CHECK** — #268, `d#294 · i#128`: [read-only observations](docs/perf/hour-budget-live-2026-12-06.md); the owner ended monitoring before the 22:00 UTC check.
 
 - PIN-ACTIONS-SHA (#260, d#293 · i#126; owner priority 1, 2026-12-06): Pinned external workflow actions to release commits except the unchanged Claude review workflow, and added weekly Dependabot updates and a regression test.
 
