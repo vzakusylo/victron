@@ -28,7 +28,7 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 
 ## 1. Open pull requests
 
-DEPENDABOT-MAJORS — in progress on `dependabot-majors`: supersede #265 and record one infrastructure bump
+DEPENDABOT-MAJORS — in progress on `dependabot-majors` / #267 (`d#293`, `i#127`): supersede #265 and record one infrastructure bump
 for #261–#265. The owner merged #261–#264 into master without individual infrastructure bumps.
 All affected jobs use GitHub-hosted Ubuntu runners with Node 24 action support. The Test GX image bundle uses
 the compatible upload-artifact v4 ZIP format and is downloaded by name; download-artifact v8 keeps that layout
