@@ -82,8 +82,8 @@ combines them with a base load (300-500 W) and the heat pump (0.8-2 kW, compress
 | EV, 1-phase 10 A | steady 2300 W for 3-6 h, soft start 10 s; evenings/nights |
 | Electric boiler 2 kW | thermostat: 2000 W on 20-60 min, off 1-3 h; also short 5 min reheats |
 | Ceramic hob | About 1200 W per burner; at mid setting the regulators cycle independently (three burners: 0–3600 W). The isolated burner showed roughly 8 s on pulses. |
-| Oven | Top and bottom elements switched in stages (~0.9 + 1.1 kW); about 2 kW together, with thermostat cycling. |
-| Kettle | About 1200 W for 71 s (~24 Wh) in the labelled run. |
+| Oven | Top and bottom elements switched in stages (~0.9 + 1.1 kW); about 2 kW together, with thermostat cycling. Retain the 2500–3000 W stress range. |
+| Kettle | About 1200 W for 71 s (~24 Wh) in the labelled run; retain the 2000–2200 W stress range. |
 | Microwave | Max setting ~2300 W; a separate run started near 2000 W and settled near 1500 W. |
 | Coffee maker | About 1500 W while heating; the owner-labelled handoff from the microwave had no distinct aggregate power step. |
 | Dishwasher | 2000 W water heating 10-20 min, twice per cycle; 100-200 W in between |
