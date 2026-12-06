@@ -1,4 +1,5 @@
 {
+  "source": "synthetic",
   "watts": 2000,
   "duration": 3600,
   "heat": 720,

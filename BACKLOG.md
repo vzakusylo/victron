@@ -273,6 +273,10 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
+- **LOAD-PROFILES-LEARN** — #252, `d#288` / `i#120`: owner-labelled oven, hob, microwave, kettle and coffee maker
+  fixtures. The cadence-aware audit matched 9/14 annotated edges; eight fixtures remain synthetic
+  ([results](docs/load-profiles.md)).
+
 - **DEPLOY-FORCE** — merged in #248 (`d#287`, `i#116`). The manual `unit-and-review` gate can skip Test GX verification without bypassing owner approval, drift checks, or deploy safety checks.
 - **DEPLOY-FORCE-REVIEW-RERUN** — implemented in #249 (`d#287`, `i#117`), awaiting review. Follow-up to the #248 review: accept successful Claude rerun checks attached to the exact merged PR head.
 
