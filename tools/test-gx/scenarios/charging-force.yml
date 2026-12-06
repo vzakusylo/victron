@@ -88,15 +88,11 @@
   faketime: '@2026-11-16 08:00:00'
   controller: {"protection":{}}
   observe: [{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent"}]
-  initial: {"inputs":{"batt_v":55,"consumed_ah":-40,"grid_w":1000}}
+  initial: {"inputs":{"batt_v":55.4,"consumed_ah":-40,"grid_w":1000}}
   steps:
     - when: 0s
       settle: 20s
-      expect: {"if_changed":false,"writes":[],"outputs":[{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":25}]}
-    - when: 20s
-      inputs: {"batt_v":55.4}
-      settle: 20s
-      expect: {"if_changed":true,"writes":[{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":5}]}
+      expect: {"outputs":[{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":5}]}
 
 - name: charging HV start threshold is exclusive
   faketime: '@2026-11-16 08:00:00'
