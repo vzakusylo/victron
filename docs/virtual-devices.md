@@ -12,6 +12,6 @@ The room channel is explicitly selected by its stable Rooms model key. Other roo
 
 Only fresh finite temperatures are sent, at most once per 10 seconds per device. When readings stop, the publisher stops updating the device; it does not replace the previous value with zero or remove the device.
 
-On a GX linked to VRM, check **Device list** on GX and **Advanced** in VRM after telemetry has had time to upload. Test GX uses palette 1.6.65 and has no VRM uplink. Its scenario runner reads emulator-owned outputs, not temperature services registered by Node-RED, so its existing Rooms scenario does not verify GX registration or VRM visibility.
+On a GX linked to VRM, check **Device list** on GX and **Advanced** in VRM after telemetry has had time to upload. Test GX uses palette 1.6.65. The Rooms scenario checks registration and temperature values on the simulator's D-Bus; the simulator has no VRM uplink.
 
 Heat pump power is not published: the live palette has neither a virtual heat-pump device nor a generic virtual energy meter. It requires an owner-managed palette upgrade to at least 1.6.65.
