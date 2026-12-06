@@ -12,9 +12,13 @@
   faketime: '@2026-11-16 08:00:00'
   controller: {"protection":{}}
   observe: [{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent"}]
-  initial: {"inputs":{"batt_v":53,"consumed_ah":-40,"grid_w":1000,"load_w":4500}}
+  initial: {"inputs":{"batt_v":53,"consumed_ah":-40,"grid_w":1000,"load_w":1000}}
   steps:
     - when: 0s
+      settle: 20s
+      expect: {"if_changed":false,"writes":[],"outputs":[{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":25}]}
+    - when: 20s
+      inputs: {"load_w":4500}
       settle: 20s
       expect: {"if_changed":true,"writes":[{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":24}]}
 
@@ -70,7 +74,7 @@
   steps:
     - when: 0s
       settle: 20s
-      expect: {"if_changed":true,"writes":[{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":2}]}
+      expect: {"if_changed":false,"writes":[],"outputs":[{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":2}]}
     - when: 20s
       inputs: {"batt_v":55.1}
       settle: 20s

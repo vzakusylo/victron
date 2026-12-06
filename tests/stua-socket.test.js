@@ -97,6 +97,19 @@ test('cold settings persist independently of the normal target and can be disabl
     assert.equal(action('cold-disable', 3)[0].payload.effectiveTarget, 21);
 });
 
+test('the first model update after cold opt-in can start the socket before the next explicit sample', () => {
+    const { action, sample, outdoor, report } = setup();
+    action('enable', 1);
+    assert.equal(sample(21, 12)[1], null);
+    outdoor(-12, 13);
+    assert.equal(action('cold-enable', 13)[1], null);
+    assert.deepEqual(sample(21, 13)[1], set(true));
+    report(true, 13);
+    assert.equal(sample(21, 14)[1], null);
+    assert.equal(sample(23, 15)[1], null);
+    assert.deepEqual(sample(23, 26)[1], set(false));
+});
+
 test('grid risk blocks automatic and manual starts but never ends an on cycle before dwell', () => {
     const { action, sample, outdoor, report, flow } = setup();
     action('enable', 1);
