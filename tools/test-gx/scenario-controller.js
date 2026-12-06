@@ -164,7 +164,8 @@ async function preserveController(request, wait, scenario, options = {}) {
                 return node;
             }), ...nodes]
         }, DEPLOY_HEADERS);
-        await wait(6000);
+        const rate = scenario.controller.hourBudget === true && scenario.faketime?.endsWith(' x60') ? 60 : 1;
+        await wait(6000 / rate);
         await request('POST', route, { action: 'reset', hourBudget: scenario.controller.hourBudget === true });
         const inject = (kind, topic, payload, type = 'json') => request('POST', `/inject/${prefix}-${kind}`, {
             __user_inject_props__: [
@@ -183,7 +184,7 @@ async function preserveController(request, wait, scenario, options = {}) {
                 }
                 if (action.refreshForecast) {
                     await request('POST', `/inject/${refresh.id}`, {});
-                    await wait(1500);
+                    await wait(1500 / rate);
                     await request('POST', route, { action: 'remember',
                         requirePositive: (scenario.controller.forecastWatts || 0) > 0 });
                 }

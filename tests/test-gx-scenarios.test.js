@@ -879,3 +879,35 @@ for (const input of inputPaths) for (const variant of ['missing', 'stale', 'NaN'
             assert.deepEqual(commands, expected, `${variant} ${input.role} DPS ${input.dp} should use the safe behavior`);
     });
 }
+test('x60 hour-budget scenarios restore the emulator clock when Node-RED startup fails', async () => {
+    const calls = [];
+    const faketime = '@2026-07-14 12:54:00 x60';
+    const outputs = [
+        ['settings', '/Settings/SystemSetup/MaxChargeCurrent', -1],
+        ['settings', '/Settings/CGwacs/AcPowerSetPoint', 0],
+        ['vebus', '/Ac/In/1/CurrentLimit', 25]
+    ].map(([service, path, value]) => ({ service, path, value }));
+    await assert.rejects(runScenario({
+        name: 'accelerated hour budget', faketime,
+        controller: { hourBudget: true, checkpointUsedWh: 1900 },
+        observe: [{ service: 'settings', path: '/Settings/CGwacs/AcPowerSetPoint' }],
+        steps: [{ when: '0s', settle: '0s', expect: { writes: [] } }]
+    }, {
+        waitReady: false,
+        stopNodeRed: async () => {},
+        seedHourBudgetCheckpoint: async () => {},
+        admin: { verifyDeployed: async () => {} },
+        api: { post: async (...args) => calls.push(args), getState: async () => ({ outputs }) },
+        setFaketime: async (value, flags) => {
+            if (!value) return;
+            calls.push([value, flags]);
+            throw new Error('startup failed');
+        }
+    }), /startup failed/);
+    assert.deepEqual(calls, [
+        ['/reset', { outputs: true }],
+        ['/clock', { rate: 60 }],
+        [faketime, { hourBudget: true, fakeMonotonic: true }],
+        ['/clock', { rate: 1 }]
+    ]);
+});

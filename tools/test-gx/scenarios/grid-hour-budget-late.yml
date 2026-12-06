@@ -1,5 +1,5 @@
 - name: hourly budget writes its floor and tight current with no spare budget near minute 55
-  faketime: '@2026-07-14 12:54:00'
+  faketime: '@2026-07-14 12:54:00 x60'
   controller: {"hourBudget":true,"checkpointUsedWh":1900,"protection":{"exportGuardEnabled":false}}
   observe: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint"},{"service":"vebus","path":"/Ac/In/1/CurrentLimit"}]
   initial: {"inputs":{"batt_v":54,"consumed_ah":0,"grid_w":5600,"grid_sample_dither_w":1,"load_w":5600,"load_sample_dither_w":1}}
