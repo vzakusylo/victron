@@ -301,6 +301,8 @@ expected gain:
 
 Target: whole Test GX < 20 min.
 
+- **TESTGX-REUSE-TREE** — in progress: `testgx-reuse-tree`. Reuse a recent full Test GX pass only for an identical master tree.
+
 Rule for logic branches: inventory every decision per function node first; done = every decision has a scenario;
 production code unchanged; a found bug is marked `expected_fail` and fixed in its own PR. Every Test GX branch adds its
 scenarios to the CI job.
