@@ -44,6 +44,8 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 
 ## 3. Production backlog
 
+- PIN-REVIEW-ACTION (after #260): Open a follow-up PR pinning only `.github/workflows/claude-code-review.yml`. The owner merges it as admin because Claude requires the workflow to match the default branch and cannot review its own workflow change.
+
 
 ### Plan 2026-12-05 (owner: "implement performance, grid control, Test GX speed-up")
 One PR at a time, in this order; each opens as a draft, Claude reviews before merge.
@@ -300,7 +302,7 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
-- PIN-ACTIONS-SHA (#260, d#293 · i#126; owner priority 1, 2026-12-06): Pinned external workflow actions to release commits and added weekly Dependabot updates and a regression test.
+- PIN-ACTIONS-SHA (#260, d#293 · i#126; owner priority 1, 2026-12-06): Pinned external workflow actions to release commits except the unchanged Claude review workflow, and added weekly Dependabot updates and a regression test.
 
 **MEMORY-ROOT-CAUSE** (#259, d#293 unchanged, i#125) — [24-hour capture](docs/perf/memory-2026-12-06.md):
 no segment exceeded 2 MiB/h (max RSS fit +1.36 MiB/h; max 30-minute-minimum fit +1.68 MiB/h).
