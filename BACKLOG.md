@@ -307,7 +307,7 @@ scenarios to the CI job.
 
 | Part | Completed work |
 | --- | --- |
-| 1 · TGX-FAKE-MONOTONIC | Hour-budget scenarios run at x60 with coordinated clocks. Master CI run `47638194581`: 19m 05s wall; main 8m 07s, compat 6m 43s, late 3m 00s. PR CI timing pending. |
+| 1 · TGX-FAKE-MONOTONIC | PR CI `47651284838` failed with HTTP fetch and admin preservation timeouts, not hour-budget assertions. Fall back to the master-proven rates (dinner x2, all other cases x1) while keeping Node-RED monotonic time real for these shards. Master CI `47638194581`: 19m 05s wall; main 8m 07s, compat 6m 43s, late 3m 00s. Confirmation pending. |
 | 2 · PERF-HOTSPOT-1 | Skip redundant grid input work without delaying CT spike response; cache deploy-health parsing. |
 | 3 · GRID-USAGE-MONITOR | Observe hourly imports, distinct daily peaks, allowance overruns and time above setpoint. Retain 62 days and distinguish repeated DST hours. |
 | 4 · STUA-COLD | Add opt-in cold target and grid-risk switch-on guard, with a Test GX matrix scenario. |

@@ -15,16 +15,16 @@ steps:
   - when: 13m
     stua: cold-enable
     expect:
-      writes: []
-  - when: 14m
-    stua: 21
-    expect:
       writes:
         - device: stua
           operation: SET
           dps: '1'
           value: true
           applied: true
+  - when: 14m
+    stua: 21
+    expect:
+      writes: []
   - when: 15m
     stua: 23
     expect:
