@@ -1,5 +1,5 @@
 {
-  "i": 118,
+  "i": 119,
   "changes": [
     {
       "i": 1,
@@ -708,6 +708,12 @@
       "date": "2026-12-05",
       "pr": null,
       "what": "Add Herdr loop: watch workers and PRs, enable auto-merge when green with no open threads"
+    },
+    {
+      "i": 119,
+      "date": "2026-12-06",
+      "pr": 250,
+      "what": "Bound Health and Automation log storage"
     }
   ]
 }

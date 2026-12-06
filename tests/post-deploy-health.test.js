@@ -255,7 +255,9 @@ test('monitor waits five minutes between samples, tolerates recovery, and fails 
 });
 
 test('Health page uses the latest saved checks and exposes neither raw file errors nor internal fields', () => {
-    const node = loadNode('66 Read deploy health.js', undefined, undefined, { __perfProcess: {} });
+    const node = loadNode('66 Read deploy health.js', undefined, undefined, {
+        __perfProcess: {}, fs: { lstatSync: () => undefined }
+    });
     const r = node.run({ topic: 'health', payload: JSON.stringify({ deploys: [{ ...deploy, finishedAt: now, samples: [
         { at: now - MIN, status: 'FAIL', checks: [] },
         { at: now, status: 'OK', checks: [{ id: 'tick', name: 'Tick', level: 'OK', detail: 'Fresh', key: 'internal' }] }
