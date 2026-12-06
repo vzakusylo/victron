@@ -28,6 +28,8 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 
 ## 1. Open pull requests
 
+DEPENDABOT-MAJORS — in progress on `dependabot-majors`: consolidate #261–#265 and validate workflow compatibility.
+
 | PR | Branch | Task | State / next step |
 |---|---|---|---|
 | #191 | `hp-l1-curve-change-log` | HP-L1, HP-P1, HP-R1, HP-G1, T1 heating/boiler, B1 | Await review and required checks; keep auto-merge paused until feedback is addressed. |
