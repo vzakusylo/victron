@@ -281,15 +281,16 @@ test('test-gx workflow: required check always reports; only PRs cancel in-progre
   assert.doesNotMatch(testGx, /^\s+paths:/m);
   assert.match(testGx, /^  scenarios:/m);
   assert.match(testGx, /cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/);
-  assert.match(testGx, /':\(glob\)tools\/\*\*'/);
-  assert.match(testGx, /scripts\/gx-\*\.ps1/);
 });
 
-test('test-gx workflow: one parallel job per scenario file, final scenarios job needs all of them', () => {
+test('test-gx workflow: shards cover every scenario file exactly once and feed the required check', () => {
   const files = fs.readdirSync(path.join(__dirname, '..', 'tools', 'test-gx', 'scenarios')).filter(f => /\.ya?ml$/.test(f)).sort();
   const m = testGx.match(/files: \[([^\]]+)\]/);
   assert.ok(m, 'matrix of scenario files');
-  assert.deepEqual(m[1].split(',').map(s => s.trim()).sort(), files, 'every scenario file runs in exactly one job');
+  const shards = [...m[1].matchAll(/(?:^|,\s*)(?:'([^']+)'|([^,'\s]+))/g)]
+    .map(([, grouped, single]) => (grouped || single).split(','));
+  assert.ok(shards.some(shard => shard.length > 1), 'short files share a stack');
+  assert.deepEqual(shards.flat().sort(), files, 'every scenario file runs in exactly one shard');
   assert.match(testGx, /fail-fast: false/);
   assert.match(testGx, /run-scenarios\.js --file "\$FILES"/);
   const final = testGx.split(/^  scenarios:/m)[1];
@@ -301,15 +302,17 @@ test('test-gx workflow: one parallel job per scenario file, final scenarios job 
 
 test('test-gx workflow: only PRs can skip scenarios based on changed paths', () => {
   const detect = testGx.split('name: Detect relevant changes')[1].split('\n      - ')[0];
-  assert.match(detect, /relevant=true\s+(?:#[^\n]*\n\s*)?if \[\[ "\$EVENT" == "pull_request" &&/);
-  assert.match(detect, /if \[\[ "\$EVENT" == "pull_request" &&[\s\S]+?git diff --name-only "\$BASE_SHA" HEAD[\s\S]+?relevant=false\s+fi\s+fi/);
+  assert.match(detect, /if \[\[ "\$EVENT" == "pull_request" &&[\s\S]+?git diff --no-renames --name-only -z "\$BASE_SHA" HEAD[\s\S]+?else\s+node tools\/test-gx\/select-scenarios\.js\s+fi/);
   assert.doesNotMatch(detect, /github\.event\.before/);
-  assert.match(testGx, /name: Run all scenarios\s+if: needs\.build\.outputs\.relevant == 'true'/);
+  assert.match(testGx, /name: Run selected scenarios\s+if: steps\.selection\.outputs\.files != ''/);
 });
 
 test('test-gx workflow: matrix uses the build job artifact without rebuilding images', () => {
   const [, build, run] = testGx.split(/^  (?:build|run|scenarios):\r?$/m);
-  assert.match(build, /docker compose .+ build nodered/);
+  assert.match(build, /name: Build synthetic Node-RED image\s+if: .*nodered-cache.outputs.cache-hit != 'true'/);
+  assert.match(build, /key: test-gx-nodered-[^\n]+Dockerfile[^\n]+package-lock\.json[^\n]+nodered-input\.outputs\.fixture/);
+  assert.match(build, /cache-from: type=gha/);
+  assert.match(build, /cache-to: type=gha/);
   assert.match(build, /docker save mqtt:latest "test-gx-nodered:\$TEST_GX_TAG"/);
   assert.match(build, /image-artifact: \$\{\{ steps\.bundle\.outputs\.name \}\}/);
   assert.match(build, /uses: actions\/upload-artifact@[a-f0-9]+\s+[^\n]+\s+with:\s+name: \$\{\{ steps\.bundle\.outputs\.name \}\}/);

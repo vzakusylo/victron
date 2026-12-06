@@ -148,10 +148,10 @@ for (const mode of [7, 31, 'weekly']) {
         const firstUtc = mode === 31 ? '2026-06-11' : weekly ? '2026-07-06' : '2026-07-05';
         const firstOslo = mode === 31 ? '2026-06-12' : '2026-07-06';
         const expected = [...new Set([
-            'heatpump/' + utc + '/00.csv', 'automations/' + utc + '.jsonl', 'energy-2026-07.csv',
-            'energy-' + firstUtc + '.log', 'air/' + firstUtc + '.csv', 'air/' + utc + '.csv',
+            'heatpump/' + utc + '/00.csv', 'automations/' + utc + '.jsonl.gz', 'energy-2026-07.csv',
+            'energy-' + firstUtc + '.log', 'air/' + firstUtc + '.csv.gz', 'air/' + utc + '.csv',
             'temperatures/' + firstOslo + '.jsonl', 'temperatures/' + oslo + '.jsonl', 'temperatures/catalog.json',
-            'sensor-events/' + firstUtc + '.jsonl', 'sensor-events/' + utc + '.jsonl'
+            'sensor-events/' + firstUtc + '.jsonl.gz', 'sensor-events/' + utc + '.jsonl'
         ])];
         if (mode === 31) expected.push('energy-2026-06.csv');
         const outOfRange = [

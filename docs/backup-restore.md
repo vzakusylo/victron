@@ -63,9 +63,9 @@ per Devices refresh (120 s); the fixture has no recorded room sensor days.
 | `heatpump/<day>/<hour>.csv[.gz]` | 36, 30 s delta CSV, closed hours gzip | 54,546 B/day plain, 15,378 B/day gzipped, with one changing pump DP | 38 history dashboard and UTCP, `heatpump-decode.js`, archives |
 | `temperatures/<day>.jsonl` | 58, legacy JSON objects or positional `[key,t,value]` JSON rows | 100,224 → 74,304 B/day for two sensors at 120 s; 18 B less per row (25.9%) | `sensor-history.js` → 57/59 dashboard; dated mail, full backups, raw Files dashboard |
 | `temperatures/catalog.json` | 58, JSON snapshot | Replaced at each refresh; no cumulative growth | `sensor-history.js`, archives |
-| `air/<day>.csv` | 52, local clock and six CSV values | Up to ~60 KB/day at one reading per minute | 54 air history, `sensor-history.js`, archives |
-| `sensor-events/<day>.jsonl` | `tuya-local-sensors.js`, `tuya-cloud-sensors.js`, JSON reports | ~150 B/report, e.g. ~15 KB/day per 100 reports; wake and motion dependent | 38 motion history/UTCP, `sensor-history.js`, archives |
-| `automations/<day>.jsonl` | 40, 64 init, `lib/grid/notice-messages.js`, JSON events | ~180 B/event, e.g. ~18 KB/day per 100 events; event driven, not every tick | 42/43 Automation log, 62 UTCP raw tail, `tools/gx/monitor.js`, archives |
+| `air/<day>.csv[.gz]` | 52 and 75, local clock and six CSV values | Up to ~60 KB/day at one reading per minute before compression | 54 air history, `sensor-history.js`, archives |
+| `sensor-events/<day>.jsonl[.gz]` | `tuya-local-sensors.js`, `tuya-cloud-sensors.js`, JSON reports | ~150 B/report before compression; wake and motion dependent | 38 motion history/UTCP, `sensor-history.js`, archives |
+| `automations/<day>.jsonl[.gz]` | 40, 64 init, `lib/grid/notice-messages.js`, 74, JSON events | ~180 B/event before compression; event driven, not every tick | 42/43 Automation log, 62 UTCP raw tail, `tools/gx/monitor.js`, archives |
 | `energy-<month>.csv` | 19, hourly integer CSV | ~1.2 KB/day at 24 rows | 18, 48, 68, 63 grid tariff history via 68, archives |
 | `grid-control-<day>.log` | 20, timestamp plus notification text | ~100 B/event, e.g. ~2.4 KB/day per 24 notifications | Files dashboard, archives |
 | `summary-<day>.log`, `energy-<day>.log`, `heatpump-<day>.log` | Legacy text; no current writer | Zero new data | 14/18/68 energy fallback, Files dashboard, archive selection where applicable |
@@ -74,6 +74,8 @@ per Devices refresh (120 s); the fixture has no recorded room sensor days.
 | `../grid-control-config/tuya-{devices-last,devices-ver,devices-cloud,local-sensors-last}.json` | Local polling/listener and cloud sensor tools; JSON snapshots | Replaced, not appended | 44/46/50, Tuya tools, full backups |
 | Node-RED context | Function nodes, Node-RED runtime | No disk growth in synthetic fixture; live persistence settings not inspected | Function nodes, runtime, backup if store resides within a selected path |
 | `../grid-control-backups/*.tar.gz`, dated mail staging, `/tmp/hp-alert-mail.json`, `/tmp/tuya-cloud-{token,spec-*}.json` | 26/28 archive scripts and uploads; 47 alerts and Tuya cloud status tool | Backups grow by compressed payload per create/upload; staging and caches are temporary or replaced | Backup download and restore, mail sender, Tuya cloud tool |
+
+Automation and air appends are buffered for 20 seconds; local sensor events use the same interval and cloud reports append in batches after pagination. Closed automation and air days are gzipped; sensor events stay plain through the seven-day cloud backfill window, with another day of margin. All three folders keep up to 400 prior local calendar days plus today. Older day files are pruned during writer maintenance. History readers use plain files when both formats exist, so an interrupted rotation does not duplicate readings.
 
 New temperature days use positional rows without rounding. Existing object days
 continue appending objects; the history tool accepts both formats (including a

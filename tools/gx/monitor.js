@@ -172,7 +172,13 @@ async function collect(options) {
     for (const offset of [1, 0, -1]) {
         const name = new Date(now - offset * 24 * 60 * MIN).toISOString().slice(0, 10) + '.jsonl';
         let text;
-        try { text = fs.readFileSync(home + '/grid-control-logs/automations/' + name, 'utf8'); } catch { continue; }
+        const file = home + '/grid-control-logs/automations/' + name;
+        try { text = fs.readFileSync(file, 'utf8'); }
+        catch (error) {
+            if (error.code !== 'ENOENT') throw error;
+            try { text = require('zlib').gunzipSync(fs.readFileSync(file + '.gz')).toString('utf8'); }
+            catch (missing) { if (missing.code === 'ENOENT') continue; throw missing; }
+        }
         for (const line of text.split('\n')) {
             if (!line) continue;
             let row;

@@ -1,4 +1,5 @@
 // #no-template-replay ["Air quality page"]
+// #libs [{"var":"fs","module":"fs"},{"var":"zlib","module":"zlib"}]
 // ==========================
 // LOGIC SUMMARY / CHANGE NOTES
 // ==========================
@@ -35,7 +36,8 @@ const validDay = (s) => /^\d{4}-\d\d-\d\d$/.test(String(s || ''));
 const r1 = (x) => Math.round(x * 10) / 10;
 
 function build(files, data, day, today) {
-    const days = files.filter(s => s.endsWith('.csv')).map(s => s.slice(0, -4)).filter(validDay).sort().reverse();
+    const days = [...new Set(files.filter(s => /\.csv(?:\.gz)?$/.test(s))
+        .map(s => s.slice(0, 10)).filter(validDay))].sort().reverse();
     // one value per second of the day: a reading written twice counts once
     const bySec = new Map();
     for (const line of (data || '').split(/\r?\n/)) {
@@ -103,9 +105,17 @@ const missing = fallback => error => {
     if (error.code !== 'ENOENT') node.warn(`Air quality history: ${error.message}`);
     return fallback;
 };
+async function readCsv() {
+    const filename = `${DIR}/${day}.csv`;
+    try { return await fs.promises.readFile(filename, 'utf8'); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    const data = await fs.promises.readFile(filename + '.gz');
+    return new Promise((resolve, reject) => zlib.gunzip(data,
+        (error, plain) => error ? reject(error) : resolve(plain.toString('utf8'))));
+}
 return Promise.all([
     fs.promises.readdir(DIR).catch(missing([])),
-    fs.promises.readFile(`${DIR}/${day}.csv`, 'utf8').catch(missing(''))
+    readCsv().catch(missing(''))
 ]).then(([files, data]) => {
     const model = build(files, data, day, dayOf(new Date()));
     context.set('model', model);

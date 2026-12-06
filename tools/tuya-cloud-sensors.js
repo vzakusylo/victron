@@ -95,9 +95,9 @@ async function recordPirReports(id, dp, from, to, token, warnings = []) {
     for (const [day, events] of days) {
         const file = EVENT_DIR + day + '.jsonl';
         let text = '';
-        try { text = fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+        try { text = await fs.promises.readFile(file, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
         const eventKey = (e) => JSON.stringify([e.id, e.t, e.source, e.dps]);
-        const seen = new Set(), invalidLines = [];
+        const seen = new Set(), invalidLines = [], previous = [];
         for (const [index, line] of text.split(/\r?\n/).entries()) {
             if (!line.trim()) continue;
             let event;
@@ -113,6 +113,7 @@ async function recordPirReports(id, dp, from, to, token, warnings = []) {
                 continue;
             }
             seen.add(eventKey(event));
+            if (event.id === id && event.source === 'cloud report' && ['pir', 'none'].includes(event.dps[dp])) previous.push(event);
         }
         if (invalidLines.length) {
             const warning = { kind: 'warning', t: Date.now(), file, count: invalidLines.length, lines: invalidLines.slice(0, 10),
@@ -121,15 +122,21 @@ async function recordPirReports(id, dp, from, to, token, warnings = []) {
             console.error(JSON.stringify(warning));
         }
         const fresh = [];
+        previous.sort((a, b) => a.t - b.t);
+        let index = 0, state;
         for (const event of events) {
+            while (index < previous.length && previous[index].t <= event.t) state = previous[index++].dps[dp];
             const key = eventKey(event);
             if (seen.has(key)) continue;
             seen.add(key);
+            const next = event.dps[dp];
+            if ((next === 'pir' || next === 'none') && next === state) continue;
+            state = next;
             fresh.push(JSON.stringify(event));
         }
         if (fresh.length) {
-            fs.mkdirSync(EVENT_DIR, { recursive: true });
-            fs.appendFileSync(file, (text && !text.endsWith('\n') ? '\n' : '') + fresh.join('\n') + '\n');
+            await fs.promises.mkdir(EVENT_DIR, { recursive: true });
+            await fs.promises.appendFile(file, (text && !text.endsWith('\n') ? '\n' : '') + fresh.join('\n') + '\n');
             written += fresh.length;
         }
     }

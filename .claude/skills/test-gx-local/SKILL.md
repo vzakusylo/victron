@@ -9,9 +9,12 @@ Fake data only: never pass a real backup unless the owner asks (`-Backup` needs 
 
 On a shared Docker host, do not use `up.ps1` or `-Down`: the script deletes the selected project's volume. Build the synthetic fixture with `node tools/test-gx/build-fixture.js`, then use `docker compose -p <unique-project> -f tools/test-gx/docker-compose.yml -f tools/test-gx/docker-compose.fixture.yml up -d --build` with a unique `TEST_GX_TAG` and `TEST_GX_SIM=emu`. Check that the fixed localhost ports are free first. Set `TEST_GX_COMPOSE_PROJECT` and `TEST_GX_COMPOSE_OVERRIDE` for the scenario runner. Stop the same named project with `docker compose … down` without `-v`.
 
-1. **Docker up:** `docker version` must answer. Start the stack from the repo root:
+1. **Docker up:** Start the stack from the repo root:
    `.\tools\test-gx\up.ps1 -Sim emu` (builds the image the first time, ~5 min). Ready when
    `http://127.0.0.1:8081/state` and `http://127.0.0.1:1881/flows` answer.
+   Startup and scenario execution probe `docker info` with a 20-second deadline. If they report
+   `Docker is not running / not responding` (exit 2), start Docker Desktop and check its WSL 2 backend.
+   Retry once Docker Desktop reports the engine is ready, or rely on Test GX CI if the local engine remains unavailable.
 2. **Run scenarios** (long: start in the background or a terminal tab, never block on it):
    - one file: `node tools/test-gx/run-scenarios.js --file heating-review.yml --junit out/junit.xml`
    - one scenario: `node tools/test-gx/run-scenarios.js --scenario "<exact name>"`
@@ -26,4 +29,4 @@ On a shared Docker host, do not use `up.ps1` or `-Down`: the script deletes the 
    `.github/workflows/test-gx.yml` (a unit test checks it).
 5. **Stop:** `.\tools\test-gx\up.ps1 -Down`. Do not remove Docker data volumes without the owner.
 
-CI: `test-gx.yml` runs one job per scenario file in parallel; the required check is the final `scenarios` job.
+CI: `test-gx.yml` runs shards in parallel; short scenario files can share one stack. The required check is the final `scenarios` job.
