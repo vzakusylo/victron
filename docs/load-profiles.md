@@ -52,7 +52,7 @@ was too irregular to identify as the boiler.
 ## Re-run
 
 Keep the raw data outside the repository. Supply one directory of `grid-live-1s` hourly CSVs named
-`YYYY-MM-DD-HH+offset.csv` and a second directory of heat-pump `hp1` CSVs or `.csv.gz` files, optionally grouped
+`YYYY-MM-DD-HH+offset.csv` (plain or `.gz`) and a second directory of heat-pump `hp1` CSVs or `.csv.gz` files, optionally grouped
 into date directories. The 30-second grid JSONL files are not used for learning one-second shapes.
 
 ```powershell
