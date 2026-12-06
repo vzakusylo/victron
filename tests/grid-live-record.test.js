@@ -22,8 +22,29 @@ function storageFixture(t, gridLiveZlib = zlib) {
     const node = loadNode('01 Battery + Grid Controller.js', source + `
         return { gridLivePersist, gridLiveRestore, gridLiveSecondsPersist, gridLiveSecondsRestore,
             gridLiveSecondsSelection };`, undefined, { gridLiveFs: { promises }, gridLiveZlib });
-    return { root, node, api: node.run({}).result, globals: { gridLiveFs: { promises }, gridLiveZlib } };
+    const { result: api, warnings } = node.run({});
+    return { root, node, api, warnings, globals: { gridLiveFs: { promises }, gridLiveZlib } };
 }
+
+test('an oversized closed day warns once and does not block newer archives', async t => {
+    const { root, api, warnings } = storageFixture(t);
+    const file = name => path.join(root, 'grid-live', name);
+    const oldest = '2026-11-14.jsonl';
+    fs.writeFileSync(file(oldest), Buffer.alloc(2 * 1024 * 1024 + 1));
+    for (const newer of ['2026-11-15.jsonl', '2026-11-16.jsonl']) {
+        fs.writeFileSync(file(newer), '{}\n');
+    }
+    const at = Date.parse('2026-11-16T23:00:30Z');
+    const state = { nextFlush: at, pending: [] };
+    await api.gridLivePersist(state, at);
+    assert.deepEqual(fs.readdirSync(file('')).sort(),
+        [oldest, '2026-11-15.jsonl.gz', '2026-11-16.jsonl']);
+    await api.gridLivePersist(state, at + 300000);
+    assert.deepEqual(fs.readdirSync(file('')).sort(),
+        [oldest, '2026-11-15.jsonl.gz', '2026-11-16.jsonl.gz']);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /2026-11-14\.jsonl: recording size limit exceeded/);
+});
 
 test('midnight rotates only closed days, retries interrupted publication and restores mixed days', async t => {
     const { root, api } = storageFixture(t);
