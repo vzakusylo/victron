@@ -52,9 +52,6 @@ One PR at a time, in this order; each opens as a draft, Claude reviews before me
    Grid live graph fixes (no fill/lines across gaps, time and W axes), per-second planner within the GX budget
    (O(1) per tick, buffered 1 s writes, < 0.5 ms extra per node 01 tick). Capability inputs: BMS DCL and
    AllowToDischarge, SOC, MultiPlus output and HighTemperature / Overload alarms; missing → no discharge assumed.
-3. **MEMORY-ROOT-CAUSE** — a 24 h read-only sampler runs on the GX since 5 Dec ~16:30 Oslo (detached run
-   `0d6dee3219aa4c878181805d290f99b3`; fetch with `tools/gx/perf-baseline.js --fetch <id>`). Node-RED RSS 186 MB
-   one hour after restart (384–400 MB on 3–4 Dec). After F6 deploys, read the per-node snapshots and brief the fix.
 4. **8p / T1 Test GX speed-up** — in progress, branch `t1-testgx-speed`. CI already 14–18 min (target < 20 met);
    remaining: Docker layer cache, skip unchanged image builds, shard rebalance by time, hard timeouts on local
    Docker calls (workers hung for hours on them).
@@ -302,6 +299,10 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+**MEMORY-ROOT-CAUSE** (#259, d#293 unchanged, i#125) — [24-hour capture](docs/perf/memory-2026-12-06.md):
+no segment exceeded 2 MiB/h (max RSS fit +1.36 MiB/h; max 30-minute-minimum fit +1.68 MiB/h).
+No production fix justified; recommend seven uninterrupted days to investigate historical high RSS.
 
 ### Combined performance, grid and Stua changes (#258, d#292 · i#124)
 
