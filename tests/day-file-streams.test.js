@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const zlib = require('node:zlib');
-const { loadNode, readSource } = require('./harness');
+const { loadNode, loadLifecycle, readSource } = require('./harness');
 const flows = require('../flows.json');
 
 const now = new Date(2026, 10, 25, 12).getTime();
@@ -13,19 +13,22 @@ const day = '2026-11-25';
 const logs = '/data/home/nodered/grid-control-logs';
 const load = (name, modules) => loadNode(name, undefined, undefined, modules);
 
-function dayWriter(name, modules) {
+async function dayWriter(name, modules) {
     const writer = load(name + '.js', modules);
-    const warnings = [], timers = [];
-    let close;
-    const start = new Function('context', 'node', 'fs', 'zlib', 'Date', 'setInterval', 'clearInterval', readSource(name + '.init.js'));
-    start(writer.context, { on: (event, handler) => { assert.equal(event, 'close'); close = handler; },
-        error: text => warnings.push(text) }, modules.fs, modules.zlib,
-    class extends Date {
-        constructor(...args) { super(...(args.length ? args : [now])); }
-        static now() { return now; }
-    }, (tick, ms) => timers.push({ tick, ms }), () => {});
-    assert.deepEqual(timers.map(({ ms }) => ms), [20000]);
-    return { ...writer, warnings, tick: timers[0].tick, close: () => new Promise(resolve => close(resolve)) };
+    const warnings = [], timers = new Set();
+    const opts = { now, modules, error: text => warnings.push(text),
+        setInterval(tick, ms) {
+            assert.equal(ms, 20000);
+            timers.add(tick);
+            return tick;
+        },
+        clearInterval: tick => timers.delete(tick)
+    };
+    const start = loadLifecycle(name + '.init.js', writer.context, opts);
+    const close = loadLifecycle(name + '.stop.js', writer.context, opts);
+    await start();
+    assert.equal(timers.size, 1);
+    return { ...writer, warnings, timers, start, tick: () => [...timers][0](), close };
 }
 
 function fixture(t, files) {
@@ -76,6 +79,29 @@ test('selected day reads the legacy fallback and only its rows from the monthly 
     assert.deepEqual(opened.map(file => file.slice(logs.length + 1)), [
         `summary-${day}.log`, `energy-${day}.log`, 'energy-2026-11.csv'
     ]);
+});
+
+test('heat pump hourly delta files round-trip and bound the data inflated for an hour', t => {
+    const recorder = load('36 Record heat pump data.js');
+    const start = new Date(2026, 10, 25).getTime();
+    const hours = new Map();
+    for (let sample = 0; sample < 2880; sample++) {
+        const time = start + sample * 30_000;
+        const dps = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [101 + i, i]));
+        dps[117] = sample % 30;
+        recorder.flow.set('heatPump', { hp: { state: 'CONNECTED', lastData: time, dps } });
+        const [row] = recorder.run({}, { now: time }).result;
+        hours.set(row.filename, (hours.get(row.filename) ?? '') + row.payload);
+    }
+    assert.equal(hours.size, 24);
+    const plain = [...hours.values()];
+    const hourly = plain.map(hour => zlib.gzipSync(hour));
+    const day = plain.join('');
+    const daily = zlib.gzipSync(day);
+    assert.deepEqual(hourly.map(bytes => zlib.gunzipSync(bytes).toString()), plain);
+    assert.equal(zlib.gunzipSync(daily).toString(), day);
+    assert.ok(hourly.reduce((sum, bytes) => sum + bytes.length, 0) < Buffer.byteLength(day) / 2);
+    t.diagnostic(`synthetic day: ${Buffer.byteLength(day)} B plain, ${hourly.reduce((sum, bytes) => sum + bytes.length, 0)} B hourly gzip, ${daily.length} B daily gzip; largest hour inflates ${Math.max(...plain.map(hour => Buffer.byteLength(hour)))} B`);
 });
 
 test('heat pump streams mixed gzip/plain hour files and skips cached days for summary', async t => {
@@ -189,6 +215,30 @@ test('live automation log keeps recent day counts without losing selected-day ev
     assert.ok(result[0].log.days.slice(1).every(entry => entry.count === 1));
 });
 
+for (const [name, file] of [
+    ['74 Append automation log', `automations/${day}.jsonl`],
+    ['75 Append air quality', `air/${day}.csv`]
+]) {
+    test(`${name} replaces a stale timer and drains an active flush on stop`, async t => {
+        const { local, modules } = fixture(t, {});
+        const filename = `${logs}/${file}`;
+        const writer = await dayWriter(name, modules);
+        const [oldTimer] = writer.timers;
+        const queue = payload => writer.run({ filename, payload }, { now });
+        queue('first\n');
+        await writer.start();
+        assert.equal(writer.timers.size, 1);
+        assert.equal(writer.timers.has(oldTimer), false);
+        const active = writer.tick();
+        queue('second\n');
+        const stopped = writer.close();
+        assert.equal(writer.timers.size, 0);
+        await Promise.all([active, stopped]);
+        assert.deepEqual(writer.warnings, []);
+        assert.equal(fs.readFileSync(local(filename), 'utf8'), 'first\nsecond\n');
+    });
+}
+
 test('day writers batch appends, archive closed days losslessly, and prune only expired days', async t => {
     const old = `${logs}/automations/2026-11-24.jsonl`;
     const sensorOld = `${logs}/sensor-events/2026-11-16.jsonl`;
@@ -202,7 +252,7 @@ test('day writers batch appends, archive closed days losslessly, and prune only 
         [old]: event, [sensorOld]: event, [sensorOpen]: event, [stale]: zlib.gzipSync(event), [air]: sample
     });
 
-    const writer = dayWriter('74 Append automation log', modules);
+    const writer = await dayWriter('74 Append automation log', modules);
     const first = writer.run({ filename: current, payload: event }, { now });
     const second = writer.run({ filename: current, payload: event }, { now });
     assert.equal(first.timers.length, 0);
@@ -222,13 +272,14 @@ test('day writers batch appends, archive closed days losslessly, and prune only 
     assert.equal(page.log.items.length, 1);
     assert.deepEqual(page.log.days, [{ day, count: 2 }, { day: '2026-11-24', count: 1 }]);
 
-    const airWriter = dayWriter('75 Append air quality', modules);
+    const airWriter = await dayWriter('75 Append air quality', modules);
     const activeAir = `${logs}/air/${day}.csv`;
     await airWriter.tick();
     assert.equal(fs.existsSync(local(air)), false, 'maintenance runs even when the air monitor is idle');
     airWriter.run({ filename: activeAir, payload: sample }, { now });
     airWriter.run({ filename: air, payload: sample }, { now });
     await airWriter.close();
+    assert.equal(airWriter.timers.size, 0);
     assert.deepEqual(airWriter.warnings, []);
     assert.equal(fs.readFileSync(local(activeAir), 'utf8'), sample);
     assert.equal(fs.existsSync(local(air)), false);
@@ -256,7 +307,7 @@ test('closed-day compression saves at least 30% on a synthetic day from each log
     };
     const { local, modules } = fixture(t, files);
     for (const name of ['74 Append automation log', '75 Append air quality']) {
-        const writer = dayWriter(name, modules);
+        const writer = await dayWriter(name, modules);
         await writer.tick();
         assert.deepEqual(writer.warnings, []);
     }
