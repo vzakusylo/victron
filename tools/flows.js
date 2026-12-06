@@ -300,10 +300,14 @@ function cmdSync(args) {
     const installedStua = args.includes('--install-stua') ?
         require('./rooms-topology').installStua(flows, versionTab(flows).id) : 0;
     changed += installedStua;
+    const installedVirtualDevices = args.includes('--install-virtual-devices') ?
+        require('./virtual-devices-topology').installVirtualDevices(flows, versionTab(flows).id) : 0;
+    changed += installedVirtualDevices;
     for (const source of listSources()) {
         if (only.length && !only.includes(source.number) &&
             !(installedRooms && ['71', '72'].includes(source.number)) &&
             !(installedStua && ['59', '73'].includes(source.number)) &&
+            !(installedVirtualDevices && source.number === '74') &&
             !(installedAnenji && ['69', '70'].includes(source.number))) continue;
         const nodes = nodesFor(flows, source);
         if (source.replaceFile && !nodes.length) {
