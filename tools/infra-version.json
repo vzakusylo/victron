@@ -1,5 +1,5 @@
 {
-  "i": 130,
+  "i": 131,
   "changes": [
     {
       "i": 1,
@@ -780,6 +780,12 @@
       "date": "2026-12-06",
       "pr": null,
       "what": "Detect Venus palette mismatch and fix air temperature freshness"
+    },
+    {
+      "i": 131,
+      "date": "2026-12-06",
+      "pr": null,
+      "what": "Classify known SA1 and room Tuya deploy health warnings"
     }
   ]
 }

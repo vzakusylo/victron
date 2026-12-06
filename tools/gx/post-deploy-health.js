@@ -60,19 +60,34 @@ function logStats(config, rows, started, now) {
 
 function ownedErrors(entries, check, owned) {
     const pattern = new RegExp(check.pattern);
-    const warningSources = check.warningSources.map(rule => ({ ...rule, pattern: new RegExp(rule.pattern) }));
-    let failures = 0, warnings = 0;
-    const diagnostics = new Map();
+    const warningSources = check.warningSources.map(rule => ({
+        ...rule, pattern: new RegExp(rule.pattern),
+        adjacentPattern: rule.adjacentPattern && new RegExp(rule.adjacentPattern)
+    }));
+    const byLabel = new Map(), errors = [];
     for (const { line, at } of entries) {
         const match = pattern.exec(line);
         if (!match) continue;
-        const nodes = owned.filter(n => (!check.node || n.id === check.node) && n.labels.includes(match[1]));
+        const [, label, text] = match;
+        const nodes = owned.filter(n => (!check.node || n.id === check.node) && n.labels.includes(label));
         if (!nodes.length) continue;
-        const warning = nodes.every(node => warningSources.some(rule => rule.node === node.id && rule.pattern.test(match[2])));
+        if (!byLabel.has(label)) byLabel.set(label, []);
+        const sameSource = byLabel.get(label);
+        const error = { at, text, nodes, sameSource, index: sameSource.length };
+        sameSource.push(error);
+        errors.push(error);
+    }
+    let failures = 0, warnings = 0;
+    const diagnostics = new Map();
+    for (const { at, text, nodes, sameSource, index } of errors) {
+        // The palette's generic error wrappers carry no cause; only classify them alongside the actual error.
+        const warning = nodes.every(node => warningSources.some(rule => rule.node === node.id && rule.pattern.test(text) &&
+            (!rule.adjacentPattern || [sameSource[index - 1], sameSource[index + 1]].some(other =>
+                other && Math.abs(other.at - at) <= 1000 && rule.adjacentPattern.test(other.text)))));
         if (warning) warnings++;
         else failures++;
         const kind = warning ? 'classified-warning' : 'owned-error';
-        const message = redactDiagnostic(match[2]);
+        const message = redactDiagnostic(text);
         for (const node of nodes) {
             const key = JSON.stringify([kind, node.id, message]);
             const diagnostic = diagnostics.get(key);
@@ -344,7 +359,15 @@ function validate(config) {
             (check.condition === 'startCount' && !minutes(check.limit))) throw new Error(`Invalid health check: ${check.id}`);
         ids.add(check.id);
         if (check.pattern !== undefined) new RegExp(check.pattern);
-        if (check.condition === 'ownedErrors') for (const rule of check.warningSources) new RegExp(rule.pattern);
+        if (check.condition === 'ownedErrors') for (const rule of check.warningSources) {
+            if (typeof rule?.node !== 'string' || !/^[\w.-]+$/.test(rule.node) ||
+                typeof rule.pattern !== 'string' || !rule.pattern ||
+                (rule.adjacentPattern !== undefined && (typeof rule.adjacentPattern !== 'string' || !rule.adjacentPattern))) {
+                throw new Error(`Invalid warning source: ${check.id}`);
+            }
+            new RegExp(rule.pattern);
+            if (rule.adjacentPattern) new RegExp(rule.adjacentPattern);
+        }
     }
     for (const key of ['stop', 'starting', 'started']) {
         if (typeof config.log?.[key] !== 'string' || !config.log[key]) throw new Error(`Missing log pattern: ${key}`);
