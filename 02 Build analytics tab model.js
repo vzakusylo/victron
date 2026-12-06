@@ -7,7 +7,8 @@
 //   in `flows.json` must always stay synchronized.
 // Inputs (message topics):
 // - `controller-trace`  -> stores trace payload into flow context `dashboardControllerTrace`
-// - any other topic / inject -> rebuilds the full analytics model from stored flow context
+// - dashboard tab events -> track viewers and publish a full snapshot on entry
+// - any other topic / inject -> rebuilds from stored flow context only when viewed
 // Flow context read:
 // - `dailySummary`             -> completed hourly energy rows for today
 // - `dashboardLiveHour`        -> live (partial) current-hour energy accumulators
@@ -43,6 +44,18 @@
 if (msg.topic === 'controller-trace' && msg.payload) {
     flow.set('dashboardControllerTrace', msg.payload);
 }
+const viewers = context.get('analyticsViewers') || {};
+if (typeof msg.socketid === 'string' && msg.socketid && ['change', 'lost', 'connect'].includes(msg.payload)) {
+    const socket = `socket:${msg.socketid}`;
+    if (msg.payload !== 'change' || msg.name !== 'Analytics') {
+        delete viewers[socket];
+        context.set('analyticsViewers', viewers);
+        return null;
+    }
+    viewers[socket] = true;
+    context.set('analyticsViewers', viewers);
+}
+if (!Object.keys(viewers).length) return null;
 
 function dayKeyFromDate(date) {
     return [

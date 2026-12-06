@@ -8,7 +8,7 @@ if (msg.topic === 'perf-reset') {
     delete __perfProcess.perfNodes;
     return { payload: { perf: { enabled, since: now, rows: [], memory: [], sizes: [] }, perfOnly: true } };
 }
-if (msg.socketid || (msg.topic !== 'health' && msg.error?.source?.id !== 'health-file-01')) {
+if (msg.socketid || msg.topic !== 'health') {
     node.warn('Ignoring unsupported Health command');
     return null;
 }
@@ -78,17 +78,25 @@ const perf = {
 logPerfSnapshot(fs, __perfProcess, '/data/home/nodered/grid-control-logs/perf', now, perf, text => node.warn(text));
 const gridUsage = flow.get('gridUsageSummary');
 
-// Never forward file errors, raw context or log lines to the browser.
-if (msg.error) {
-    const missing = String(msg.error.message || '').includes('ENOENT');
-    return { payload: { perf, storage, gridUsage, message: missing ? 'No deployments have been monitored yet.' : 'Health history could not be read.' } };
-}
+const filename = '/data/home/nodered/post-deploy-health.json';
+let signature, source;
 try {
+    const stat = fs.statSync(filename);
+    signature = `${stat.mtimeMs}:${stat.size}:${stat.ino}`;
     const cached = context.get('deployHealthHistory');
-    if (cached && cached.source === msg.payload) {
+    if (cached?.signature === signature) {
         return { payload: { perf, storage, gridUsage, deploys: cached.deploys } };
     }
-    const { deploys } = JSON.parse(msg.payload);
+    source = fs.readFileSync(filename, 'utf8');
+} catch (error) {
+    context.set('deployHealthHistory', undefined);
+    // Never forward file errors, raw context or log lines to the browser.
+    if (error.code !== 'ENOENT') node.error('Could not read post-deploy health history: ' + (error.code || error.name));
+    return { payload: { perf, storage, gridUsage, message: error.code === 'ENOENT'
+        ? 'No deployments have been monitored yet.' : 'Health history could not be read.' } };
+}
+try {
+    const { deploys } = JSON.parse(source);
     if (!Array.isArray(deploys) || !deploys.length) throw new Error('Empty or invalid history');
     const summary = deploys.map(deploy => {
         const { id, version, startedAt, windowStartedAt, endsAt, finishedAt, samples } = deploy;
@@ -96,11 +104,7 @@ try {
         return { id, version, startedAt, windowStartedAt, endsAt, finishedAt, at, status,
             checks: checks.map(({ id, name, level, detail }) => ({ id, name, level, detail })) };
     });
-    if (typeof msg.payload === 'string' && msg.payload.length <= 262144) {
-        context.set('deployHealthHistory', { source: msg.payload, deploys: summary });
-    } else if (cached) {
-        context.set('deployHealthHistory', undefined);
-    }
+    context.set('deployHealthHistory', { signature, deploys: summary });
     return { payload: { perf, storage, gridUsage, deploys: summary } };
 } catch (error) {
     node.warn('Invalid post-deploy health history: ' + error.name);

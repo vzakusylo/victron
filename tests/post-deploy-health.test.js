@@ -140,11 +140,13 @@ test('owned diagnostics group repeated messages and redact sensitive values befo
     assert.equal(diagnostics.at(-1).message.length, 160);
 });
 
-test('the first health-file read can warn before the monitor writes any history', () => {
+test('legacy health-file logs still classify missing history separately from permission errors', () => {
     const prefix = '[error] [file in:Read saved health history] Error: ';
     const file = '/data/home/nodered/post-deploy-health.json';
     const rows = [baseline, event(1, `${prefix}ENOENT: no such file or directory, open '${file}'`)];
-    const sample = () => check('node-errors', [logStats(config, rows, startedAt, now)]);
+    const tab = flows.find(node => node.type === 'tab' && /\bd#\d+\b/.test(node.label));
+    const legacy = sourceLabels([tab, { id: 'health-file-01', z: tab.id, type: 'file in', name: 'Read saved health history' }]);
+    const sample = () => check('node-errors', [logStats(config, rows, startedAt, now)], { owned: legacy });
     assert.equal(sample().level, 'WARN');
     rows.push(event(2, `${prefix}EACCES: permission denied, open '${file}'`));
     assert.equal(sample().level, 'FAIL');
@@ -255,20 +257,37 @@ test('monitor waits five minutes between samples, tolerates recovery, and fails 
 });
 
 test('Health page uses the latest saved checks and exposes neither raw file errors nor internal fields', () => {
-    const node = loadNode('66 Read deploy health.js', undefined, undefined, {
-        __perfProcess: {}, fs: { lstatSync: () => undefined }
-    });
-    const r = node.run({ topic: 'health', payload: JSON.stringify({ deploys: [{ ...deploy, finishedAt: now, samples: [
+    let mtimeMs = 1, reads = 0, code;
+    let source = JSON.stringify({ deploys: [{ ...deploy, finishedAt: now, samples: [
         { at: now - MIN, status: 'FAIL', checks: [] },
         { at: now, status: 'OK', checks: [{ id: 'tick', name: 'Tick', level: 'OK', detail: 'Fresh', key: 'internal' }] }
-    ] }] }) }).result.payload;
+    ] }] });
+    const node = loadNode('66 Read deploy health.js', undefined, undefined, {
+        __perfProcess: {}, fs: {
+            lstatSync: () => undefined,
+            statSync: () => {
+                if (code) throw Object.assign(new Error('private path'), { code });
+                return { mtimeMs, size: source.length, ino: 1 };
+            },
+            readFileSync: () => { reads++; return source; }
+        }
+    });
+    const poll = () => node.run({ topic: 'health' }).result.payload;
+    const r = poll();
     assert.equal(r.deploys[0].checks[0].level, 'OK');
     assert.equal(r.deploys[0].checks[0].key, undefined);
-    const fileError = message => ({ error: { message, source: { id: 'health-file-01' } } });
-    assert.match(node.run(fileError('ENOENT: private path')).result.payload.message, /No deployments/);
-    assert.doesNotMatch(JSON.stringify(node.run(fileError('EACCES: private path')).result), /private path/);
+    assert.deepEqual(poll().deploys, r.deploys);
+    assert.equal(reads, 1);
+    source = source.replace('Fresh', 'Aged!');
+    mtimeMs++;
+    assert.equal(poll().deploys[0].checks[0].detail, 'Aged!');
+    assert.equal(reads, 2);
+    code = 'ENOENT';
+    assert.match(poll().message, /No deployments/);
+    code = 'EACCES';
+    assert.doesNotMatch(JSON.stringify(poll()), /private path/);
     const widget = flows.find(n => n.id === 'health-page-01');
     assert.deepEqual(widget.wires, [['health-read-01']]);
     assert.equal(widget.fwdInMessages, false);
-    assert.equal(flows.find(n => n.id === 'health-file-01').type, 'file in');
+    assert.deepEqual(flows.find(n => n.id === 'health-poll-01').wires, [['health-read-01']]);
 });
