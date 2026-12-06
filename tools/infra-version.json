@@ -1,5 +1,5 @@
 {
-  "i": 126,
+  "i": 127,
   "changes": [
     {
       "i": 1,
@@ -756,6 +756,12 @@
       "date": "2026-12-06",
       "pr": null,
       "what": "Pin GitHub Actions to commit SHAs"
+    },
+    {
+      "i": 127,
+      "date": "2026-12-06",
+      "pr": null,
+      "what": "Dependabot major action bumps"
     }
   ]
 }

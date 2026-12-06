@@ -29,6 +29,11 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 ## 1. Open pull requests
 
 DEPENDABOT-MAJORS — in progress on `dependabot-majors`: consolidate #261–#265 and validate workflow compatibility.
+All affected jobs use GitHub-hosted Ubuntu runners with Node 24 action support. The Test GX image bundle uses
+the compatible upload-artifact v4 ZIP format and is downloaded by name; download-artifact v8 keeps that layout
+and now fails on digest mismatch. Tailscale v4 retains the existing OAuth inputs and tags, enables binary
+caching by default, and logs out at job end. Cache v6 retains the existing inputs and cache-hit output.
+Buildx v4 and build-push v7 remove deprecated settings that Test GX does not use.
 
 | PR | Branch | Task | State / next step |
 |---|---|---|---|
