@@ -31,9 +31,10 @@ function storage() {
     return { files, gridHourFs };
 }
 
-function freshRuntime(disk) {
+function freshRuntime(disk, holder = {}) {
     const control = loadNode('01 Battery + Grid Controller.js');
-    const book = loadNode('63 Grid bookkeeping.js', undefined, control.flow, { gridHourFs: disk.gridHourFs });
+    const book = loadNode('63 Grid bookkeeping.js', undefined, control.flow,
+        { gridHourFs: disk.gridHourFs, __perfProcess: holder });
     const send = (topic, payload, seconds) => control.run({ topic, payload }, { now: hour + seconds * 1000 });
     return {
         book,
@@ -52,15 +53,17 @@ function freshRuntime(disk) {
     };
 }
 
-test('hour checkpoint survives a 07:53 restart and sends the combined hour to tariff history', async () => {
+test('hour checkpoint survives a 07:53 restart with a serialized legacy monitor', async () => {
     const disk = storage();
     const before = freshRuntime(disk);
     before.seed(0);
     before.tick(0);
     before.tick(3150);
+    assert.equal(before.book.context.get('gridUsageMonitor'), undefined);
     await turn();
     assert.equal(disk.files.size, 1, 'replace the temporary file atomically');
     const after = freshRuntime(disk);
+    after.book.context.set('gridUsageMonitor', {});
     after.seed(3180);
     after.tick(3180);
     assert.equal(after.book.context.get('hourBudget').usedWh, 2362.5);
@@ -76,6 +79,17 @@ test('hour checkpoint survives a 07:53 restart and sends the combined hour to ta
     assert.equal(closed.payload.coverageMin, 59);
     assert.equal(after.book.context.get('tariffDay').peakBillableWh, 2676);
     assert.equal(after.book.context.get('hourBudget').omittedMs, undefined);
+});
+
+test('a monitor exception is warned about without skipping hourly accounting', () => {
+    const holder = { gridUsageMonitors: new Map([[undefined, {
+        sample() { throw new Error('monitor unavailable'); }
+    }]]) };
+    const runtime = freshRuntime(storage(), holder);
+    runtime.seed(0);
+    const tick = runtime.tick(0);
+    assert.ok(tick.warnings.some(text => text.includes('monitor unavailable')));
+    assert.equal(runtime.book.context.get('hourBudget').hourKey, '2026-12-04 07');
 });
 
 test('invalid and older-hour checkpoints cannot contaminate the current hour', async () => {
