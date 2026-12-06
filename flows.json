@@ -2,7 +2,7 @@
   {
     "id": "995ac4ed6222a706",
     "type": "tab",
-    "label": "d#294 Day / Night Grid Control",
+    "label": "d#295 Day / Night Grid Control",
     "disabled": false,
     "info": ""
   },
@@ -7575,7 +7575,7 @@
     "z": "995ac4ed6222a706",
     "name": "Boiler temperature",
     "device": "temperature",
-    "temperature_type": 2,
+    "temperature_type": 5,
     "default_values": false,
     "outputs": 1,
     "x": 1100,
@@ -7690,17 +7690,17 @@
   },
   {
     "id": "influx-battery-soc",
-    "type": "victron-input-battery",
+    "type": "victron-input-system",
     "z": "995ac4ed6222a706",
     "name": "Influx battery SOC",
-    "service": "com.victronenergy.battery/289",
+    "service": "com.victronenergy.system/0",
     "serviceObj": {
-      "service": "com.victronenergy.battery/289",
-      "name": "SmartShunt IP65 300A"
+      "service": "com.victronenergy.system/0",
+      "name": "Venus system"
     },
-    "path": "/Soc",
+    "path": "/Dc/Battery/Soc",
     "pathObj": {
-      "path": "/Soc",
+      "path": "/Dc/Battery/Soc",
       "type": "float",
       "name": "State of charge (%)"
     },
@@ -7708,7 +7708,7 @@
     "roundValues": "1",
     "wires": [
       [
-        "influx-writer"
+        "influx-battery-soc-rate"
       ]
     ],
     "x": 180,
@@ -7716,17 +7716,17 @@
   },
   {
     "id": "influx-battery-power",
-    "type": "victron-input-battery",
+    "type": "victron-input-system",
     "z": "995ac4ed6222a706",
     "name": "Influx battery power",
-    "service": "com.victronenergy.battery/289",
+    "service": "com.victronenergy.system/0",
     "serviceObj": {
-      "service": "com.victronenergy.battery/289",
-      "name": "SmartShunt IP65 300A"
+      "service": "com.victronenergy.system/0",
+      "name": "Venus system"
     },
-    "path": "/Dc/0/Power",
+    "path": "/Dc/Battery/Power",
     "pathObj": {
-      "path": "/Dc/0/Power",
+      "path": "/Dc/Battery/Power",
       "type": "float",
       "name": "Battery power (W)"
     },
@@ -7734,7 +7734,7 @@
     "roundValues": "1",
     "wires": [
       [
-        "influx-writer"
+        "influx-battery-power-rate"
       ]
     ],
     "x": 180,
@@ -7760,10 +7760,70 @@
     "roundValues": "0",
     "wires": [
       [
-        "influx-writer"
+        "influx-grid-power-rate"
       ]
     ],
     "x": 180,
     "y": 5200
+  },
+  {
+    "id": "influx-grid-power-rate",
+    "type": "delay",
+    "z": "995ac4ed6222a706",
+    "name": "At most once per second",
+    "pauseType": "rate",
+    "rate": "1",
+    "nbRateUnits": "1",
+    "rateUnits": "second",
+    "drop": true,
+    "allowrate": false,
+    "outputs": 1,
+    "wires": [
+      [
+        "influx-writer"
+      ]
+    ],
+    "x": 440,
+    "y": 5200
+  },
+  {
+    "id": "influx-battery-soc-rate",
+    "type": "delay",
+    "z": "995ac4ed6222a706",
+    "name": "At most once per second",
+    "pauseType": "rate",
+    "rate": "1",
+    "nbRateUnits": "1",
+    "rateUnits": "second",
+    "drop": true,
+    "allowrate": false,
+    "outputs": 1,
+    "wires": [
+      [
+        "influx-writer"
+      ]
+    ],
+    "x": 440,
+    "y": 5120
+  },
+  {
+    "id": "influx-battery-power-rate",
+    "type": "delay",
+    "z": "995ac4ed6222a706",
+    "name": "At most once per second",
+    "pauseType": "rate",
+    "rate": "1",
+    "nbRateUnits": "1",
+    "rateUnits": "second",
+    "drop": true,
+    "allowrate": false,
+    "outputs": 1,
+    "wires": [
+      [
+        "influx-writer"
+      ]
+    ],
+    "x": 440,
+    "y": 5160
   }
 ]
