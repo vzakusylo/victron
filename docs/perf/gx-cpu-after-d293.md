@@ -11,13 +11,13 @@ Deploy GX code run `47660318897` recorded the flow apply at **14:39:08 UTC**. Th
 | 14:49:58–17:00:04, after apply | 51,098 | 446,355 | 6.55 | 8.74 | 5.72% |
 | 14:49:58–16:10:02, after apply, hour budget off | 28,665 | 212,354 | 5.97 | 7.41 | 4.42% |
 | 16:20:03–17:00:04, hour budget on | 15,133 | 197,097 | 6.30 | 13.02 | 8.21% |
-| 16:30:04–17:00:04, hour budget on, approximate 6.4 kW test window | 11,410 | 151,627 | 6.34 | 13.29 | 8.42% |
+| 16:30:04–17:00:04, hour budget on, first measured part of household vacuuming | 11,410 | 151,627 | 6.34 | 13.29 | 8.42% |
 
 Rates use endpoint differences from the read-only daily perf log: calls divided by elapsed seconds, function milliseconds divided by calls, and function milliseconds divided by wall milliseconds for the one-core equivalent. This last figure is instrumented elapsed time, not OS CPU accounting. The counter regressed between 06:48 and 06:58 even though the reported `since` field did not distinguish the earlier epoch. No visible reset was seen at the apply. The interval crossing it was excluded, and the after window starts at the next snapshot to avoid measuring the deployment transition. Health-page totals span the apply and cannot answer the question on their own.
 
 ## Live host samples
 
-The owner reported enabling hour budget at 16:14 UTC and running a 6.4 kW test load around 16:30–17:00 UTC. The comparison excludes the snapshot interval crossing 16:14. With hour budget on, calls/s rose about 6%, while ms/call rose about 76%; the higher measured share came mainly from more time per call. The test load overlaps most of the on window, so these measurements do not isolate the effect of hour budget. Node 01 already exceeded both thresholds in the after-apply window with hour budget off.
+The owner reported enabling hour budget at 16:14 UTC. The high house load around 16:30–17:40 UTC was real household vacuuming, not a synthetic test: house load reached 6.4 kW and was around 5 kW during the 17 UTC hour. The table only covers snapshots through 17:00:04 and excludes the interval crossing 16:14. With hour budget on, calls/s rose about 6%, while ms/call rose about 76%; the higher measured share came mainly from more time per call. Vacuuming overlaps most of the measured on window, so these measurements do not isolate the effect of hour budget. Node 01 already exceeded both thresholds in the after-apply window with hour budget off.
 
 The owner also reported a load average of 0.65 at 15:04 UTC and 2.48 / 3.77 / 4.05 at 17:11 UTC.
 
