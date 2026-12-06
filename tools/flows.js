@@ -173,9 +173,26 @@ function gridTierGuardWiring(flows, check = false) {
 
 function healthWiring(flows, check = false) {
     const page = flows.find(node => node.id === 'health-page-01');
+    const poll = flows.find(node => node.id === 'health-poll-01');
     const wires = [['health-read-01']];
-    if (!page || isDeepStrictEqual(page.wires, wires)) return 0;
-    if (!check) page.wires = wires;
+    const obsolete = new Set(['health-file-01', 'health-file-error-01']);
+    const changed = [page, poll].some(node => node && !isDeepStrictEqual(node.wires, wires)) ||
+        flows.some(node => obsolete.has(node.id));
+    if (changed && !check) {
+        for (const node of [page, poll]) if (node) node.wires = wires;
+        for (let i = flows.length - 1; i >= 0; i--) {
+            if (obsolete.has(flows[i].id)) flows.splice(i, 1);
+            else if (flows[i].nodes) flows[i].nodes = flows[i].nodes.filter(id => !obsolete.has(id));
+        }
+    }
+    return Number(changed);
+}
+
+function analyticsViewerWiring(flows, check = false) {
+    const events = flows.find(node => node.id === 'hp-dashboard-viewers-01');
+    const analytics = flows.find(node => node.name === 'Build analytics tab model');
+    if (!events || !analytics || events.wires[0].includes(analytics.id)) return 0;
+    if (!check) events.wires[0].push(analytics.id);
     return 1;
 }
 
@@ -261,7 +278,8 @@ function cmdSync(args) {
     const noBump = args.includes('--no-bump');
     const only = args.filter((a) => /^\d\d$/.test(a));
     const { flows, eol } = readFlows();
-    let changed = healthWiring(flows) + gridLiveWiring(flows) + gridTierGuardWiring(flows) + meterPollWiring(flows);
+    let changed = healthWiring(flows) + analyticsViewerWiring(flows) +
+        gridLiveWiring(flows) + gridTierGuardWiring(flows) + meterPollWiring(flows);
     const installAnenji = args.includes('--install-anenji');
     let installedAnenji = false;
     for (const node of installAnenji ? anenjiTopology(versionTab(flows).id) : []) {
@@ -368,7 +386,8 @@ function cmdCheck() {
     if (ids.size !== flows.length) problems.push('duplicate node ids');
     const tabs = flows.filter((n) => n.type === 'tab');
     if (!versionTab(flows)) problems.push('no tab label with d#<n>');
-    if (healthWiring(flows, true)) problems.push('Health reset wiring differs - run: node tools/flows.js sync');
+    if (healthWiring(flows, true)) problems.push('Health wiring differs - run: node tools/flows.js sync');
+    if (analyticsViewerWiring(flows, true)) problems.push('Analytics viewer wiring differs - run: node tools/flows.js sync');
     if (meterPollWiring(flows, true)) problems.push('SA1 meter poll wiring differs - run: node tools/flows.js sync');
     if (gridLiveWiring(flows, true)) problems.push('Grid live current wiring differs - run: node tools/flows.js sync');
     if (gridTierGuardWiring(flows, true)) problems.push('Grid tier guard wiring differs - run: node tools/flows.js sync');

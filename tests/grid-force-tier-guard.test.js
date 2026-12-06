@@ -40,6 +40,21 @@ test('a whole-house CT step curtails force charge before the DVCC gate opens', (
     assert.equal(context.get('gridLiveSeconds').current.rows[0][9], 1, 'the recorder marks the active hold');
 });
 
+test('repeated sensor values refresh their timestamp without running a second control decision', () => {
+    const { send, tick, context } = controller();
+    tick(0);
+    const writes = [];
+    const set = context.set;
+    context.set = (key, value) => { writes.push(key); set(key, value); };
+    assert.equal(send('grid-power', 4600, 8).result, null);
+    assert.equal(send('ac-load-power', 3600, 8).result, null);
+    assert.deepEqual(writes, ['gridInputArrivals', 'gridInputArrivals']);
+    assert.equal(context.get('gridInputArrivals').gridPowerW, Date.parse('2026-12-04T18:57:08+01:00'));
+    assert.equal(context.get('gridPowerW'), 4600);
+    assert.equal(tick(12)[7].tick.decision.forceChargeTierGuard, null, 'unchanged reports keep telemetry fresh');
+    assert.equal(send('grid-power', 6700, 13).result[10].payload, 0, 'a real step still acts immediately');
+});
+
 test('load alone trips the hold at the seasonal tier; recovery requires fresh headroom', () => {
     const { send, tick, flow } = controller('2026-07-04T18:57:00+02:00');
     send('grid-power', 1800);
