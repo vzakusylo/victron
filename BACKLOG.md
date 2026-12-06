@@ -243,7 +243,7 @@ Paths below are relative to `/data/home/nodered` unless absolute. Local Docker/T
 | 8 / 8g | Scenario CI job, green | Done (#54, #72); #74 / #75 timeout cleanup |
 | 2 | Charging scenarios | Done (#55); follow-ups in section 4 |
 | 9 | Dashboard UI checks (Playwright) | Done (#56); follow-ups in section 4 |
-| 8p / T1 | Speed up Test GX; target < 15 min | In progress: #253 (`d#289 · i#121`). Green cold run: 23:53 wall (target not met). Hourly-budget scenario execution fell from 29:17 to 7:11 and 1:38 in parallel; job totals were 8:10 and 2:39. Exact image caching, grouped short files, PR-only input selection, and bounded local Docker calls are in place; warm-cache timing pending. |
+| 8p / T1 | Speed up Test GX; target < 15 min | #253 (`d#289 · i#121`): green cold 23:53, warm 15:27 (previous master median 16:07). Both images restored on the warm run; image job fell from 5:35 to 1:21. Hourly-budget execution fell from 29:17 to 7:08 and 1:42 in parallel (jobs 8:05 and 2:38). Targets missed by 27 s and 5 s respectively on the warm run; keep open. Local Docker probe exits 2 after 20 s. |
 | TGX-FAKE-MONOTONIC | Fake timers and emulator time for grid scenarios so `xN` accelerates integration and write pacing consistently | Open; separate from `t1-testgx-speed`. |
 | P1/P2 | Test GX scenarios for the heating step-up and the curve monitor | In progress: #89 |
 | 3 | Boiler logic scenarios (DHW schedule, shower prep, forced-cycle stops, missing data, Tuya offline) | Done: #114 |
