@@ -34,7 +34,7 @@ function loadLifecycle(file, context, { now = Date.now(), modules = {}, setInter
     const run = new Function('node', 'context', 'Date', 'setInterval', 'clearInterval', ...Object.keys(modules),
         'return (' + (start ? 'async ' : '') + 'function () {\n' + readSource(file) + '\n})();');
     const noop = () => {};
-    const node = { id: file, name: file, log: noop, warn: error, error, debug: noop, trace: noop, status: noop, send: noop };
+    const node = { id: file.replace(/\.(init|stop)\.js$/, '.js'), name: file, log: noop, warn: error, error, debug: noop, trace: noop, status: noop, send: noop };
     return () => run(node, context, fixedDate(now), setInterval, clearInterval, ...Object.values(modules));
 }
 
@@ -48,6 +48,7 @@ function loadNode(file, sourceText, flow = store(), modules = {}) {
         const now = opts && opts.now !== undefined ? new Date(opts.now).getTime() : Date.now();
         const call = { status: null, sent: [], warnings: [], logs: [], timers: [] };
         const node = {
+            id: file,
             status: (s) => { call.status = s; },
             send: (m) => { call.sent.push(m); },
             warn: (t) => { call.warnings.push(String(t)); },

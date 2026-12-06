@@ -1873,7 +1873,7 @@
     "timeout": 0,
     "noerr": 0,
     "initialize": "// An in-flight filesystem operation cannot survive a node restart.\ncontext.set(\"gridHourCheckpoint\", undefined);",
-    "finalize": "",
+    "finalize": "__perfProcess.gridUsageMonitors?.delete(node.id);",
     "libs": [
       {
         "var": "gridHourFs",
