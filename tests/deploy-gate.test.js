@@ -295,7 +295,7 @@ test('test-gx workflow: shards cover every scenario file exactly once and feed t
   assert.match(testGx, /run-scenarios\.js --file "\$FILES"/);
   const final = testGx.split(/^  scenarios:/m)[1];
   assert.match(final, /if: always\(\)/);
-  assert.match(final, /needs: \[build, run\]/);
+  assert.match(final, /needs: \[reuse, build, run\]/);
   assert.match(final, /\[\[ "\$BUILD_RESULT" == success \]\]/);
   assert.match(final, /\[\[ "\$RESULT" == success \]\]/);
 });

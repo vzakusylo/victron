@@ -58,7 +58,7 @@ if (require.main === module) {
         flowChanges = flowSources(JSON.parse(old), JSON.parse(fs.readFileSync('flows.json')));
     }
     const selected = selectScenarios(process.env.EVENT, paths, files, flowChanges);
-    fs.appendFileSync(process.env.GITHUB_OUTPUT, `relevant=${selected.length !== 0}\nfiles=${selected.join(',')}\n`);
+    fs.appendFileSync(process.env.GITHUB_OUTPUT, `relevant=${selected.length !== 0}\nfull=${selected.length === files.length}\nfiles=${selected.join(',')}\n`);
 }
 
 module.exports = { flowSources, selectScenarios };
