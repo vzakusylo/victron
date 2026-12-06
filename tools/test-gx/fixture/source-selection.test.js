@@ -9,7 +9,7 @@ const { spawnSync } = require('node:child_process');
 const ROOT = path.resolve(__dirname, '..', '..', '..');
 
 function exercise({ backup, inheritedBackup, inheritedFixture, badFixture, badGenerator,
-    failUp, online, customOverride, thenBackup } = {}) {
+    failUp, noDocker, online, customOverride, thenBackup } = {}) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'test-gx-source-'));
     try {
         fs.copyFileSync(path.join(ROOT, 'tools', 'test-gx', 'up.ps1'), path.join(root, 'up.ps1'));
@@ -20,6 +20,25 @@ function exercise({ backup, inheritedBackup, inheritedFixture, badFixture, badGe
         fs.writeFileSync(path.join(root, 'test_key'), '');
         fs.writeFileSync(path.join(root, 'build-fixture.js'), 'process.exit(process.env.BAD_GENERATOR ? 1 : 0);\n');
         fs.writeFileSync(path.join(root, 'fixture', 'check.js'), 'process.exit(process.env.BAD_FIXTURE ? 1 : 0);\n');
+        fs.writeFileSync(path.join(root, 'docker-command.js'), `
+const [, , timeout, ...args] = process.argv;
+if (!(Number(timeout) > 0)) throw new Error('Missing Docker deadline');
+const env = process.env;
+if (args[0] === 'info') {
+    if (env.NO_DOCKER) {
+        console.error('Docker is not running / not responding');
+        process.exitCode = 2;
+    }
+} else if (args[0] === 'image') {
+    console.log('existing-image');
+} else {
+    require('node:fs').appendFileSync(env.TEST_GX_TEST_SPY, JSON.stringify({
+        args, backup: env.TEST_GX_BACKUP, tag: env.TEST_GX_TAG,
+        version: env.TEST_GX_NODERED_VERSION, palette: env.TEST_GX_PALETTE, override: env.TEST_GX_COMPOSE_OVERRIDE
+    }) + '\\n');
+    if (env.FAIL_UP && args.includes('up')) process.exitCode = 1;
+}
+`);
         fs.writeFileSync(path.join(root, 'fixture-synthetic', 'versions.json'),
             JSON.stringify({ nodeRed: '3.1.15', palette: { 'node-red-dashboard': '3.6.6' } }));
         fs.writeFileSync(path.join(root, 'backup', 'versions.json'),
@@ -32,6 +51,7 @@ function exercise({ backup, inheritedBackup, inheritedFixture, badFixture, badGe
             TEST_GX_TEST_SPY: spy,
             BAD_FIXTURE: badFixture ? '1' : '',
             BAD_GENERATOR: badGenerator ? '1' : '',
+            NO_DOCKER: noDocker ? '1' : '',
             FAIL_UP: failUp ? '1' : ''
         };
         for (const key of ['TEST_GX_BACKUP', 'TEST_GX_TAG', 'TEST_GX_PALETTE', 'TEST_GX_NODERED_VERSION',
@@ -42,20 +62,13 @@ function exercise({ backup, inheritedBackup, inheritedFixture, badFixture, badGe
         if (online) env.TEST_GX_FIXTURE_ONLINE = '1';
         if (customOverride) env.TEST_GX_COMPOSE_OVERRIDE = path.join(root, 'custom.yml');
         const command = `
-function docker {
-    param([Parameter(ValueFromRemainingArguments=$true)][string[]]$cmdargs)
-    if ($cmdargs[0] -eq 'image') { $global:LASTEXITCODE = 0; 'existing-image'; return }
-    @{ args = $cmdargs; backup = $env:TEST_GX_BACKUP; tag = $env:TEST_GX_TAG; internal = $env:TEST_GX_NETWORK_INTERNAL;
-       version = $env:TEST_GX_NODERED_VERSION; palette = $env:TEST_GX_PALETTE; override = $env:TEST_GX_COMPOSE_OVERRIDE } |
-        ConvertTo-Json -Compress | Add-Content -LiteralPath $env:TEST_GX_TEST_SPY
-    $global:LASTEXITCODE = if ($env:FAIL_UP -and $cmdargs -contains 'up') { 1 } else { 0 }
-}
 function npm { $global:LASTEXITCODE = 0; 'available' }
 ${backup ? '& $env:TEST_GX_TEST_SCRIPT -Sim emu -Backup $env:TEST_GX_TEST_BACKUP' : '& $env:TEST_GX_TEST_SCRIPT -Sim emu'}
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ${thenBackup ? '& $env:TEST_GX_TEST_SCRIPT -Sim emu -Backup $env:TEST_GX_TEST_BACKUP' : ''}
 `;
         const result = spawnSync('pwsh', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command],
-            { env, encoding: 'utf8' });
+            { env, encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL' });
         if (result.error) throw result.error;
         const calls = fs.existsSync(spy)
             ? fs.readFileSync(spy, 'utf8').trim().split(/\r?\n/).map(line => JSON.parse(line))
@@ -79,6 +92,13 @@ test('up.ps1 selects the fixture when TEST_GX_BACKUP is unset', () => {
     assert.equal(up.override, fixtureOverride);
     assert.ok(up.args.includes(fixtureOverride));
     assert.ok(calls.find(call => call.args.includes('down')).args.includes(fixtureOverride));
+});
+
+test('up.ps1 exits 2 before cleanup when Docker is unavailable', () => {
+    const { result, calls } = exercise({ noDocker: true });
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(result.stderr, /Docker is not running \/ not responding/);
+    assert.deepEqual(calls, []);
 });
 
 test('a fixture path inherited as TEST_GX_BACKUP stays isolated', () => {

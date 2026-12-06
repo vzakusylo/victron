@@ -1,5 +1,5 @@
 {
-  "i": 120,
+  "i": 121,
   "changes": [
     {
       "i": 1,
@@ -720,6 +720,12 @@
       "date": "2026-12-06",
       "pr": 252,
       "what": "Learn appliance load profiles from GX recordings"
+    },
+    {
+      "i": 121,
+      "date": "2026-12-06",
+      "pr": null,
+      "what": "Speed up Test GX and compact GX event and air logs"
     }
   ]
 }

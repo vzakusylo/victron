@@ -84,6 +84,45 @@ for (const id of Object.keys(last)) {
 }
 
 const busy = {};
+const eventQueue = new Map();
+const lastPir = new Map();
+let eventTimer, eventFlush, stopping = false;
+function queueEvent(r, dps, k) {
+    const date = new Date(r.t), pad = v => String(v).padStart(2, '0');
+    const day = [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(pad).join('-');
+    const pir = dps[k.pirDp];
+    if (pir === 'pir' || pir === 'none') {
+        const signature = JSON.stringify([day, Object.entries(dps).sort()]);
+        if (lastPir.get(r.id) === signature) return;
+        lastPir.set(r.id, signature);
+    }
+    const file = EVENT_DIR + day + '.jsonl';
+    eventQueue.set(file, (eventQueue.get(file) || '') +
+        JSON.stringify({ t: r.t, id: r.id, name: k.name || '', dps, source: 'local' }) + '\n');
+    scheduleEvents();
+}
+function scheduleEvents() {
+    if (eventTimer || eventFlush || stopping) return;
+    eventTimer = setTimeout(async () => {
+        eventTimer = null;
+        eventFlush = flushEvents();
+        await eventFlush;
+        eventFlush = null;
+        if (eventQueue.size) scheduleEvents();
+    }, 20000);
+}
+async function flushEvents() {
+    const batch = [...eventQueue];
+    eventQueue.clear();
+    if (!batch.length) return;
+    try {
+        await fs.promises.mkdir(EVENT_DIR, { recursive: true });
+        for (const [file, text] of batch) await fs.promises.appendFile(file, text);
+    } catch (e) {
+        lastPir.clear();
+        out({ kind: 'error', error: 'sensor event log: ' + e.message });
+    }
+}
 // The 10-minute listener runs overlap. Share the wake cooldown so only one reader connects.
 function claim(id) {
     const file = '/tmp/tuya-local-read-' + encodeURIComponent(id) + '.lock';
@@ -119,14 +158,7 @@ function read(id, beacon, lock) {
         if (k.pirDp) r.pirSeenAt = ['pir', 'none'].includes(dps[k.pirDp]) ? r.t : (last[id] && last[id].pirSeenAt) || 0;
         last[id] = Object.assign({}, r, { kind: undefined, cached: undefined });
         try { fs.writeFileSync(LAST, JSON.stringify(last, null, 1)); } catch (e) { /* no cache */ }
-        if (k.role === 'dev') {
-            const d = new Date(r.t), pad = (v) => String(v).padStart(2, '0');
-            try {
-                fs.mkdirSync(EVENT_DIR, { recursive: true });
-                fs.appendFileSync(EVENT_DIR + d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + '.jsonl',
-                    JSON.stringify({ t: r.t, id, name: k.name || '', dps, source: 'local' }) + '\n');
-            } catch (e) { out({ kind: 'error', role: k.role, id, error: 'sensor event log: ' + e.message }); }
-        }
+        if (k.role === 'dev') queueEvent(r, dps, k);
         out(r);
     };
     const take = (d) => {
@@ -182,4 +214,10 @@ setInterval(() => {
         socket.on('error', () => finish(false));
     }
 }, 1000);
-setTimeout(() => process.exit(0), LIFE_MS);
+setTimeout(async () => {
+    stopping = true;
+    clearTimeout(eventTimer);
+    await eventFlush;
+    await flushEvents();
+    process.exit(0);
+}, LIFE_MS);

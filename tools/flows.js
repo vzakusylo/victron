@@ -17,6 +17,7 @@
 // `// #no-template-replay <JSON array of names>` opts directly wired templates out of replay.
 // `// #bypass-exec ["name"]` removes an obsolete read-only exec feeding this function.
 // `// #replace-exec true` converts a same-named exec with only stdout wired to a Function.
+// `// #replace-file true` converts a same-named file sink with no downstream wires to a Function.
 // Sources are embedded with LF line endings and without trailing blank lines, whatever the
 // checkout uses, so the same source always gives the same flows.json.
 'use strict';
@@ -52,22 +53,25 @@ function listSources() {
         let noReplay = [];
         let bypassExec = [];
         let replaceExec = false;
+        let replaceFile = false;
         let declaration;
         const seen = new Set();
-        while (kind === '.js' && (declaration = /^\/\/ #(libs|no-template-replay|bypass-exec|replace-exec)\b([^\n]*)\n?/.exec(text))) {
+        while (kind !== '.html' && (declaration = /^\/\/ #(libs|no-template-replay|bypass-exec|replace-exec|replace-file)\b([^\n]*)\n?/.exec(text))) {
             const [, key, json] = declaration;
             if (seen.has(key)) throw new Error(file + ': repeated #' + key + ' declaration.');
             seen.add(key);
             let value;
             try { value = JSON.parse(json); }
             catch (error) { throw new Error(file + ': invalid #' + key + ' JSON: ' + error.message, { cause: error }); }
-            if (key === 'replace-exec' ? value !== true : !Array.isArray(value)) {
-                throw new Error(file + ': #' + key + (key === 'replace-exec' ? ' must be true.' : ' must be a JSON array.'));
+            const flag = key.startsWith('replace-');
+            if (flag ? value !== true : !Array.isArray(value)) {
+                throw new Error(file + ': #' + key + (flag ? ' must be true.' : ' must be a JSON array.'));
             }
             if (key === 'libs') libs = value;
             else if (key === 'no-template-replay') noReplay = value;
             else if (key === 'bypass-exec') bypassExec = value;
-            else replaceExec = true;
+            else if (key === 'replace-exec') replaceExec = true;
+            else replaceFile = true;
             text = text.slice(declaration[0].length);
         }
         return {
@@ -81,7 +85,8 @@ function listSources() {
             libs,
             noReplay,
             bypassExec,
-            replaceExec
+            replaceExec,
+            replaceFile
         };
     }).filter(Boolean).sort((a, b) => a.file.localeCompare(b.file));
 }
@@ -281,6 +286,17 @@ function cmdSync(args) {
             !(installedStua && ['59', '73'].includes(source.number)) &&
             !(installedAnenji && ['69', '70'].includes(source.number))) continue;
         const nodes = nodesFor(flows, source);
+        if (source.replaceFile && !nodes.length) {
+            const matches = flows.filter(n => n.type === 'file' && n.name === source.name);
+            if (matches.length !== 1 || matches[0].wires.some(out => out.length)) {
+                throw new Error(source.file + ': expected one same-named append sink');
+            }
+            const old = matches[0];
+            const { id, z, g, name, x, y, wires } = old;
+            const replacement = { id, z, g, name, x, y, wires, type: 'function', outputs: 1, initialize: '', finalize: '', libs: [] };
+            flows[flows.indexOf(old)] = replacement;
+            nodes.push(replacement);
+        }
         if (source.replaceExec && !nodes.length) {
             const matches = flows.filter(n => n.type === 'exec' && n.name === source.name);
             if (matches.length !== 1 || matches[0].wires.slice(1).some(out => out.length)) {
