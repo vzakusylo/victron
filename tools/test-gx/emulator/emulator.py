@@ -196,6 +196,22 @@ def actuator_outputs():
     return outputs
 
 
+def virtual_temperature_outputs():
+    bus = dbus.SystemBus()
+    outputs = []
+    for service in bus.list_names():
+        if not service.startswith('com.victronenergy.temperature.virtual_'):
+            continue
+        item = dict(service=str(service), path='/Temperature')
+        try:
+            value = bus.get_object(service, '/Temperature').GetValue(dbus_interface='com.victronenergy.BusItem')
+            item['value'] = None if isinstance(value, dbus.Array) else float(value)
+        except (dbus.DBusException, TypeError, ValueError) as error:
+            item.update(value=None, error=str(error))
+        outputs.append(item)
+    return outputs
+
+
 def reset_outputs():
     if 'vebus' not in services:
         raise ActuatorResetError('VE.Bus service is unavailable')
@@ -418,7 +434,7 @@ class Api(BaseHTTPRequestHandler):
                 now = time.time()
                 return self._send(200, dict(inputs=state, computed=computed, forced=forced, failed=failed, now=now,
                                             stale={k: round(v - now) for k, v in stale_until.items() if v > now},
-                                            outputs=actuator_outputs(),
+                                            outputs=actuator_outputs() + virtual_temperature_outputs(),
                                             tuya=tuya.snapshot(), bms=bms,
                                             vebus_current_limit_a=vebus_limit_a() if 'vebus' in services else None))
             if url.path == '/writes':
