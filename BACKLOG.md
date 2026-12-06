@@ -262,7 +262,6 @@ Paths below are relative to `/data/home/nodered` unless absolute. Local Docker/T
 
 | From | Item |
 |---|---|
-| #268 | **GRAFANA-FOLLOWUP** — in progress: `grafana-followup`; Grafana env helper, Influx telemetry sources and pacing, boiler temperature type. |
 | #55 | 2f charging follow-ups: CHG-1 `MaxChargeCurrent` integer type check; restore race in `scenario-controller.js` `restore()`. Check whether #72 / #74 covered them. |
 | #56 | 9f UI follow-ups: page inventory stores the deploy stamp; expected errors bound to `127.0.0.1:1881`. Check whether #72 covered them. |
 
@@ -306,6 +305,7 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
+- **GRAFANA-FOLLOWUP** — #270, `d#295 · i#129`: owner-run Grafana env helper, Venus system battery telemetry, rate-limited Influx inputs, and WaterHeater boiler temperature.
 - **VIRTUAL-DEVICES** — #268, `d#294 · i#128`: publish air-monitor room, outdoor and boiler temperatures on the GX.
 - **VENUS-GRAFANA** — #268, `d#294 · i#128`: opt-in InfluxDB writer and provisioned read-only Grafana dashboard.
 - **HOUR-BUDGET-LIVE-CHECK** — #268, `d#294 · i#128`: [read-only observations](docs/perf/hour-budget-live-2026-12-06.md); the owner ended monitoring before the 22:00 UTC check.
