@@ -300,7 +300,7 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
-**MEMORY-ROOT-CAUSE** (`memory-root-cause`) — [24-hour capture](docs/perf/memory-2026-12-06.md):
+**MEMORY-ROOT-CAUSE** (#259, d#293 unchanged, i#125) — [24-hour capture](docs/perf/memory-2026-12-06.md):
 no segment exceeded 2 MiB/h (max RSS fit +1.36 MiB/h; max 30-minute-minimum fit +1.68 MiB/h).
 No production fix justified; recommend seven uninterrupted days to investigate historical high RSS.
 
