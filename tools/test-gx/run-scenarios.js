@@ -215,7 +215,10 @@ function validateScenario(scenario, source = 'scenario') {
     }
     if (scenario.controller !== undefined && (!scenario.controller || typeof scenario.controller !== 'object' ||
         Array.isArray(scenario.controller) || !scenario.observe ||
-        Object.keys(scenario.controller).some(key => !['protection', 'forecastWatts', 'hourBudget'].includes(key)) ||
+        Object.keys(scenario.controller).some(key => !['protection', 'forecastWatts', 'hourBudget', 'checkpointUsedWh'].includes(key)) ||
+        scenario.controller.checkpointUsedWh !== undefined && (scenario.controller.hourBudget !== true ||
+            !Number.isFinite(scenario.controller.checkpointUsedWh) || scenario.controller.checkpointUsedWh < 0 ||
+            !/^@\d{4}-\d\d-\d\d \d\d:[0-5]\d:[0-5]\d$/.test(scenario.faketime)) ||
         scenario.controller.hourBudget !== undefined && typeof scenario.controller.hourBudget !== 'boolean' ||
         scenario.controller.forecastWatts !== undefined && (!Number.isFinite(scenario.controller.forecastWatts) ||
             scenario.controller.forecastWatts < 0 || scenario.controller.forecastWatts > 20000))) {
@@ -543,6 +546,31 @@ function runCompose(command, options = {}) {
     });
 }
 
+function hourBudgetFixtureProgress(start, usedWh) {
+    const hour = new Date(start);
+    hour.setMinutes(0, 0, 0);
+    const second = Math.floor((start - hour) / 1000) - 1;
+    if (!Number.isFinite(second) || second < 0) throw new Error('Hour budget checkpoint must precede the scenario start within the same hour');
+    return { hour: hour.getTime(), second, allowanceWh: 1950, factor: 1, usedWh, samples: second + 1,
+        maxW: 5601, missSeconds: 0, satSeconds: 0, staleSeconds: 0, topLoads: [], lastMeasuredW: 5600 };
+}
+
+function seedHourBudgetCheckpoint(scenario) {
+    if (process.env.TEST_GX_BACKUP ||
+        path.resolve(process.env.TEST_GX_COMPOSE_OVERRIDE || '.') !== path.join(__dirname, 'docker-compose.fixture.yml')) {
+        throw new Error('Hour budget checkpoint seeding requires the synthetic fixture override');
+    }
+    // Resolve the hour in the Node-RED container's timezone, not the runner's.
+    runCompose(['run', '--rm', '--no-deps', '-T', '--entrypoint', 'node', 'nodered', '-e', `
+const fs = require('node:fs');
+const dir = '/data/home/nodered/grid-control-logs/grid-hour-budget';
+const makeProgress = ${hourBudgetFixtureProgress.toString()};
+const progress = makeProgress(new Date(process.argv[1]), Number(process.argv[2]));
+fs.mkdirSync(dir, { recursive: true });
+fs.writeFileSync(dir + '/progress.json', JSON.stringify({ progress }));
+`, scenario.faketime.slice(1).replace(' ', 'T'), String(scenario.controller.checkpointUsedWh)]);
+}
+
 function setFaketime(value, options = {}) {
     runCompose(['up', '-d', '--no-build', '--no-deps', '--force-recreate', 'nodered'], { ...options, faketime: value || '' });
 }
@@ -791,6 +819,9 @@ async function runScenario(scenario, options = {}) {
                     value, `Emulator /reset did not restore ${service} ${outputPath} before Node-RED startup`);
             }
             await applyActions(api, scenario.initial || {});
+            if (scenario.controller.checkpointUsedWh !== undefined) {
+                await (options.seedHourBudgetCheckpoint || seedHourBudgetCheckpoint)(scenario);
+            }
         }
         await clock(scenario.faketime, { hourBudget: scenario.controller && scenario.controller.hourBudget === true });
         stopped = false;
@@ -1145,6 +1176,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+    hourBudgetFixtureProgress,
     ScenarioAssertionError,
     assertWrites,
     assertChangedWrites,

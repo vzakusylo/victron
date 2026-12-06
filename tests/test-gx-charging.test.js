@@ -6,7 +6,7 @@ const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 const {
     assertChangedWrites, assertOutputs, assertView, ScenarioAssertionError, createAdmin, faketimeRate, loadScenarios, parseDuration,
-    runScenario, runScenarios
+    hourBudgetFixtureProgress, runScenario, runScenarios
 } = require('../tools/test-gx/run-scenarios');
 const { preserveController, CONTEXT_KEYS, contextBridgeSource } = require('../tools/test-gx/scenario-controller');
 const { loadNode, loadGrid } = require('./harness');
@@ -16,6 +16,10 @@ for (const scenario of loadScenarios().filter(item => item.controller?.hourBudge
         const controller = loadNode('01 Battery + Grid Controller.js');
         controller.flow.set('controllerConstantsOverrides', { HOUR_BUDGET_ENABLED: 1 });
         const start = new Date(scenario.faketime.slice(1, 20).replace(' ', 'T')).getTime();
+        if (scenario.controller.checkpointUsedWh !== undefined) {
+            controller.context.set('gridBudgetAccounting',
+                hourBudgetFixtureProgress(new Date(start), scenario.controller.checkpointUsedWh));
+        }
         const inputs = { ...scenario.initial.inputs };
         const topics = { batt_v: 'battery-voltage', consumed_ah: 'battery-consumed-ah',
             grid_w: 'grid-power', load_w: 'ac-load-power' };
