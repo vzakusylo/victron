@@ -232,12 +232,8 @@ savings are about 3.7 KB/day, with no high-frequency disk appends. The existing
 cleanup already bounds active legacy notification files by age. No GX access was
 needed.
 
-**Follow-up — Grid diagnostic compression (open):** the two already-buffered
-Grid Live streams exceed the storage threshold. Change them separately from the
-billing history: gzip closed coarse days and closed hourly traces without losing
-random access by hour; test midnight/DST, mixed plain/gzip restores, retention and
-replay compatibility. The shared day writer is not a drop-in replacement for the
-controller's capped, conditional hourly capture.
+**Grid diagnostic compression:** see F6-GRID-LIVE-GZIP in Done. This change is
+separate from billing history.
 
 ### F6-SNAPSHOTS storage inventory
 
@@ -298,6 +294,8 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+- **F6-GRID-LIVE-GZIP** — #256, `d#291` / `i#123`: gzip closed Oslo days and hourly traces off the control tick, retaining per-hour access and mixed-format restore/replay. Level-one gzip on synthetic fixtures: 633,750 → 62,737 B per 2,880-row day (90% smaller), and 168,188 → 33,154 B per 3,600-row hour (80% smaller). Files preview and full backup already handle both formats. Live sizes were not measured.
 
 - **F6-ENERGY** — #255: Keep the monthly billing CSV. The synthetic winter day adds 1,105 B of rows vs. 407 B with daily gzip, with one append per hour. Legacy energy/summary logs no longer grow; notification logs already age out. See the F6-ENERGY inventory for diagnostic streams and follow-up.
 
