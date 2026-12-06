@@ -52,8 +52,6 @@ One PR at a time, in this order; each opens as a draft, Claude reviews before me
    Grid live graph fixes (no fill/lines across gaps, time and W axes), per-second planner within the GX budget
    (O(1) per tick, buffered 1 s writes, < 0.5 ms extra per node 01 tick). Capability inputs: BMS DCL and
    AllowToDischarge, SOC, MultiPlus output and HighTemperature / Overload alarms; missing → no discharge assumed.
-2. **F6-SNAPSHOTS** — in progress, branch `f6-snapshots` (commits d#286 storage report, d#287 performance snapshots
-   every 10 min to `grid-control-logs/perf/`, readable over SSH).
 3. **MEMORY-ROOT-CAUSE** — a 24 h read-only sampler runs on the GX since 5 Dec ~16:30 Oslo (detached run
    `0d6dee3219aa4c878181805d290f99b3`; fetch with `tools/gx/perf-baseline.js --fetch <id>`). Node-RED RSS 186 MB
    one hour after restart (384–400 MB on 3–4 Dec). After F6 deploys, read the per-node snapshots and brief the fix.
@@ -206,10 +204,38 @@ after on the GX (NR1 table). Grid control (energy controller) is the top priorit
 | F3-TEMPS-CHART | Temperatures chart: hide Temp hp, retain Stair, connect readings | Done in #241, d#282 | Keep Temp hp outside the chart; join room readings up to 30 minutes apart. Stair follows the existing private Tuya room catalogue. |
 | F3-STUA-HUN | Stua heat-pump socket controls and opt-in thermostat | Done in #241, d#282 | Private Tuya mapping, confirmed state, stale-sensor and offline guards, and ten-minute minimum on/off time. |
 | F3-VOKSEN-RULE | Voksen heater rule by temperature | open | Below -10 °C: Switch 3; -9 to 0 °C: Switch 2; above 0 °C: Switch 1 (one switch on at a time). To confirm before building: which temperature (outdoor or room), the gap between -10 and -9 °C, hysteresis, and what Switch 4 is for. |
-| F6-AIR | Buffer and compress air history | in progress (#253) | No day files existed Nov 29–Dec 5; five available Nov 13–22 files totaled 181,538 → 45,316 bytes (75% smaller). At one row/minute the synthetic writer fixture gives 41,440 → 9,603 bytes/day. Keep CSV, batch every 20 seconds, gzip closed days, retain 400 prior days; dashboard, sensor history, archives, offload, and fixture accept both formats. |
-| F6-EVENTS | Buffer and compress automation and sensor events | in progress (#253) | GX Nov 29–Dec 5 (Dec 5 partial): automation JSONL 18,361–78,237 bytes/day, 351,610 → 30,654 bytes (91%); sensor JSONL 13,950–24,144 bytes/day, 124,387 → 12,800 bytes (90%). Synthetic compressed automations: 29,210 → 1,846 bytes/day; sensor events: 18,881 → 649. Batch automation and local sensor appends every 20 seconds; cloud batches after pagination. Preserve PIR transitions and other changed data; keep the cloud backfill window plain. Separate notification and curve files unchanged. |
-| F6-ENERGY | Evaluate remaining energy log savings | open | Estimate ~1.2 KB/day in hourly CSV; no new legacy text growth. |
-| F6-SNAPSHOTS | Evaluate snapshots, context and archive retention | in progress: `f6-snapshots` / #250 | Health samples allowlisted snapshot, default file-context and completed backup sizes every ten minutes. It also exports performance JSONL under `grid-control-logs/perf/` on that cadence when enabled: 14 UTC dates, 2,000,000 bytes/day, no context key names or values. Snapshots overwrite; synthetic memory context adds 0 disk bytes by configuration; backups grow by one compressed payload per create/upload. Full offload does not confirm remote verification back to the GX; do not prune on upload success. Live sizes not measured. |
+| F6-AIR | Buffer and compress air history | Done (#253, d#289) | No day files existed Nov 29–Dec 5; five available Nov 13–22 files totaled 181,538 → 45,316 bytes (75% smaller). At one row/minute the synthetic writer fixture gives 41,440 → 9,603 bytes/day. Keep CSV, batch every 20 seconds, gzip closed days, retain 400 prior days; dashboard, sensor history, archives, offload, and fixture accept both formats. |
+| F6-EVENTS | Buffer and compress automation and sensor events | Done (#253, d#289) | GX Nov 29–Dec 5 (Dec 5 partial): automation JSONL 18,361–78,237 bytes/day, 351,610 → 30,654 bytes (91%); sensor JSONL 13,950–24,144 bytes/day, 124,387 → 12,800 bytes (90%). Synthetic compressed automations: 29,210 → 1,846 bytes/day; sensor events: 18,881 → 649. Batch automation and local sensor appends every 20 seconds; cloud batches after pagination. Preserve PIR transitions and other changed data; keep the cloud backfill window plain. Separate notification and curve files unchanged. |
+| F6-ENERGY | Evaluate remaining energy log savings | in progress: `f6-energy` | Keep monthly CSV: 1,105 B/day of rows vs. 407 B/day for hypothetical daily gzip, one append/hour. No growing unrotated legacy text stream. See inventory below. |
+| F6-SNAPSHOTS | Evaluate snapshots, context and archive retention | Done (#250, d#288 at merge) | Health samples allowlisted snapshot, default file-context and completed backup sizes every ten minutes. It also exports performance JSONL under `grid-control-logs/perf/` on that cadence when enabled: 14 UTC dates, 2,000,000 bytes/day, no context key names or values. Snapshots overwrite; synthetic memory context adds 0 disk bytes by configuration; backups grow by one compressed payload per create/upload. Full offload does not confirm remote verification back to the GX; do not prune on upload success. Live sizes not measured. |
+
+### F6-ENERGY storage inventory
+
+Paths are relative to `grid-control-logs/`. Sizes are logical bytes, not filesystem
+allocation. A synthetic 24-hour winter day uses varying load/import, zero overnight
+PV, and the node 19 and 20 formatters. Daily-gzip estimates include one header for
+CSV and one gzip member per stream; batching itself does not change bytes.
+
+| Stream | Cadence and storage | Plain / current / daily gzip | Readers and lifecycle |
+|---|---|---:|---|
+| `energy-YYYY-MM.csv` | Node 19 appends each closed hour; one header per month, no local gzip | 1,168 / 1,105 / 407 B/day (current excludes the 63 B once-per-month header) | Energy and Energy Detail (14/18), shade forecast (08), tariff restore and month history (63/68), Payback (48), Files, dated and full backups, month offload. Monthly rotation; no age-based deletion. |
+| `energy-YYYY-MM-DD.log`, `summary-YYYY-MM-DD.log` | Legacy output retired in 19 and 17; no new rows | 0 / 0 / 0 B/day growth | Dashboard fallbacks; energy logs also feed Payback, tariff restore and dated archive/offload. Midnight cleanup removes matching top-level files with `-mtime +45`. |
+| `grid-control-YYYY-MM-DD.log` | Node 20, timestamp and notification text, event-driven; 24 notifications modeled | 2,056 / 2,056 / 257 B/day | Files, backups and month offload; same midnight cleanup. The former `/data/grid-control-logs` root is backup-only in the current flow. |
+| `grid-hour-budget/YYYY-MM-DD.csv` | Node 01, hourly status and verification CSV, one header per day, no gzip or automatic pruning | 1,539 / 1,539 / 348 B/day | Test GX runner and generic Files/full backup; not selected by dated mail or month offload. `progress.json` and root `hour-progress.json` are replaced checkpoints, not append logs. |
+| `grid-live/YYYY-MM-DD.jsonl` | Node 01, 30 s samples, already flushed in five-minute batches; 2 MiB/day cap | 598,266 / 598,266 / 47,325 B/day | Grid Live restart restores the current and previous hours. Plain Oslo-day files, 14 days by default; generic Files and full backup, not dated mail or month offload. |
+| `grid-live-1s/YYYY-MM-DD-HH+offset.csv` | Node 01, one sample/sec in memory; one write only for a closed hour that exceeded tier, 1 MiB/hour cap | 124,984 / 124,984 / 20,207 B for one retained hour; zero on a day without one | Grid dashboard hour picker and replay tooling rely on hourly filenames and offset. Same retention as coarse history; generic Files and full backup only. |
+
+Keep the billing, notification and hour-budget formats: their combined modeled
+savings are about 3.7 KB/day, with no high-frequency disk appends. The existing
+cleanup already bounds active legacy notification files by age. No GX access was
+needed.
+
+**Follow-up — Grid diagnostic compression (open):** the two already-buffered
+Grid Live streams exceed the storage threshold. Change them separately from the
+billing history: gzip closed coarse days and closed hourly traces without losing
+random access by hour; test midnight/DST, mixed plain/gzip restores, retention and
+replay compatibility. The shared day writer is not a drop-in replacement for the
+controller's capped, conditional hourly capture.
 | F8-INFRA-BADGE | Show the infrastructure version in the dashboard's top-right version badge | Done in #241, d#282 | Stamp `i#<n>` from the deployment commit's ledger; omit when unknown. Review pending; do not enable auto-merge. |
 | F9-HOUR-BUDGET-PEAK | Test (then fix if needed): within an hour, let the import peak above the 4000 W setpoint, up to the 5000 W safety limit (MultiPlus AC input current limit), while capacity left over from earlier in the same hour covers it; fall back to 4000 W once that leftover is used up | open | Owner request 2 Dec. The hour's energy must not exceed 4000 Wh (4 kWh, the hourly budget); short peaks may exceed 4000 W up to 4999 W. Example: the first 15 min used 1 kWh and the next 15 min 1 kWh; a load of 4900 W in the third quarter is not cut to 4000 W while the remaining budget allows it. Once the projected hour sum would reach 4000 Wh, hold 4000 W (or less). Start with a unit test and a Test GX scenario of node 01 (tier budget, `finalGridSetpoint`); check whether today's tier-budget logic already does this before changing control. Grid control: the change gets its own PR with full scenarios. |
 | RPI-VENUS-4GB | Venus OS test Pi 4 (not the live GX): pre-partitioned image for a 4 GB microSD, plus setup scripts (MQTT Superuser / SSH, root key on `/data`, Wi-Fi) | in progress: branch `rpi-venus-4gb-image` | Stock first boot fails on a 4 GB card (`zzz-resize-sdcard` 33 % < Large rootfs, no `/data`). Handover: [docs/rpi-venus-pi4.md](docs/rpi-venus-pi4.md); scripts `tools/rpi-venus/`. Pi set up and working 5 Dec. |
