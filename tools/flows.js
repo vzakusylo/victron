@@ -11,6 +11,7 @@
 // Source -> node mapping (no table to maintain):
 //   "NN Name.js"       -> function node "Name", property `func`
 //   "NN Name.init.js"  -> function node "Name", property `initialize` (On Start)
+//   "NN Name.stop.js"  -> function node "Name", property `finalize` (On Stop)
 //   "NN Name.html"     -> ui_template "Name" (or "Name" without a trailing " page"), property `format`
 // A leading `// #libs <JSON array>` in "NN Name.js" sets `libs` on every Function
 // node matched by that source name, just like `func`, without changing its code.
@@ -29,7 +30,8 @@ const { wrapNode, perfLib } = require('./perf/wrap-node');
 
 const ROOT = path.resolve(__dirname, '..');
 const FLOWS = path.join(ROOT, 'flows.json');
-const SOURCE_RE = /^(\d\d) (.+?)(\.init\.js|\.js|\.html)$/;
+const SOURCE_RE = /^(\d\d) (.+?)(\.init\.js|\.stop\.js|\.js|\.html)$/;
+const SOURCE_PROPERTIES = { '.js': 'func', '.init.js': 'initialize', '.stop.js': 'finalize', '.html': 'format' };
 // Disabled inputs count too: enabling them would still leave them unwired.
 const INPUT_TYPE = /^(?:inject|.+ in|victron-input-.+)$/;
 const UNWIRED_INPUTS = new Map([
@@ -79,7 +81,7 @@ function listSources() {
             number: m[1],
             name: m[2],
             type: kind === '.html' ? 'ui_template' : 'function',
-            prop: kind === '.html' ? 'format' : (kind === '.init.js' ? 'initialize' : 'func'),
+            prop: SOURCE_PROPERTIES[kind],
             // `// #include lib/…js` lines are replaced by the file's text (tools/includes.js)
             text: normalize(kind === '.js' ? wrapNode(expand(text, ROOT), m[2]) : expand(text, ROOT)),
             libs,
@@ -348,10 +350,10 @@ function cmdBump() {
     fs.writeFileSync(FLOWS, serialize(flows, eol));
 }
 
-function compiles(code, what, problems) {
+function compiles(code, what, problems, async = true) {
     try {
-        // Node-RED wraps function code in an async function.
-        new Function('return (async function (msg, node, context, flow, global, env, RED) {\n' + code + '\n})');
+        // Node-RED wraps On Stop in a synchronous function.
+        new Function('return (' + (async ? 'async ' : '') + 'function (msg, node, context, flow, global, env, RED) {\n' + code + '\n})');
     } catch (e) {
         problems.push(what + ': syntax error: ' + e.message);
     }
@@ -426,7 +428,7 @@ function cmdCheck() {
             if ((n.wires || []).length !== n.outputs) problems.push('function node "' + n.name + '": outputs ' + n.outputs + ' but ' + (n.wires || []).length + ' wire lists');
             compiles(n.func || '', 'function node "' + n.name + '"', problems);
             if (n.initialize) compiles(n.initialize, 'function node "' + n.name + '" (On Start)', problems);
-            if (n.finalize) compiles(n.finalize, 'function node "' + n.name + '" (On Stop)', problems);
+            if (n.finalize) compiles(n.finalize, 'function node "' + n.name + '" (On Stop)', problems, false);
         }
         if (n.type === 'tuya-smart-device') {
             if (n.deviceId || n.deviceKey) problems.push('Tuya node "' + (n.deviceName || n.name || n.id) + '": deviceId / deviceKey must stay empty in the repository');

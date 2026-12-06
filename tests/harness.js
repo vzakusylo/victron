@@ -29,6 +29,15 @@ function fixedDate(nowMs) {
     };
 }
 
+function loadLifecycle(file, context, { now = Date.now(), modules = {}, setInterval, clearInterval, error }) {
+    const start = file.endsWith('.init.js');
+    const run = new Function('node', 'context', 'Date', 'setInterval', 'clearInterval', ...Object.keys(modules),
+        'return (' + (start ? 'async ' : '') + 'function () {\n' + readSource(file) + '\n})();');
+    const noop = () => {};
+    const node = { id: file, name: file, log: noop, warn: error, error, debug: noop, trace: noop, status: noop, send: noop };
+    return () => run(node, context, fixedDate(now), setInterval, clearInterval, ...Object.values(modules));
+}
+
 function loadNode(file, sourceText, flow = store(), modules = {}) {
     const source = sourceText === undefined ? readSource(file) : sourceText;
     const fn = new Function('msg', 'node', 'context', 'flow', 'global', 'env', 'Date', 'Buffer', 'setTimeout', 'clearTimeout', 'gridClock', ...Object.keys(modules), source);
@@ -96,4 +105,4 @@ function loadHeatPumpState() {
     };
 }
 
-module.exports = { loadNode, loadGrid, loadHeatPumpState, readSource, ROOT };
+module.exports = { loadNode, loadLifecycle, loadGrid, loadHeatPumpState, readSource, ROOT };
