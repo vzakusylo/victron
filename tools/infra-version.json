@@ -1,5 +1,5 @@
 {
-  "i": 121,
+  "i": 122,
   "changes": [
     {
       "i": 1,
@@ -726,6 +726,12 @@
       "date": "2026-12-06",
       "pr": null,
       "what": "Speed up Test GX and compact GX event and air logs"
+    },
+    {
+      "i": 122,
+      "date": "2026-12-06",
+      "pr": null,
+      "what": "Day writer On Stop"
     }
   ]
 }

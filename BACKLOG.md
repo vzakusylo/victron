@@ -44,6 +44,8 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 
 ## 3. Production backlog
 
+- **DAY-WRITER-ONSTOP** — In progress: `day-writer-onstop`. Urgent regression from #253: restore automation and air-quality logging by moving timer cleanup to On Stop.
+
 ### Plan 2026-12-05 (owner: "implement performance, grid control, Test GX speed-up")
 One PR at a time, in this order; each opens as a draft, Claude reviews before merge.
 1. **GRID-HOUR-BUDGET** — in progress, branch `grid-hour-budget` (Herdr worker). Hour-budget controller per
