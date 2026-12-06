@@ -83,14 +83,24 @@ if (msg.error) {
     return { payload: { perf, storage, message: missing ? 'No deployments have been monitored yet.' : 'Health history could not be read.' } };
 }
 try {
+    const cached = context.get('deployHealthHistory');
+    if (cached && cached.source === msg.payload) {
+        return { payload: { perf, storage, deploys: cached.deploys } };
+    }
     const { deploys } = JSON.parse(msg.payload);
     if (!Array.isArray(deploys) || !deploys.length) throw new Error('Empty or invalid history');
-    return { payload: { perf, storage, deploys: deploys.map(deploy => {
+    const summary = deploys.map(deploy => {
         const { id, version, startedAt, windowStartedAt, endsAt, finishedAt, samples } = deploy;
         const { at, status, checks } = samples.at(-1);
         return { id, version, startedAt, windowStartedAt, endsAt, finishedAt, at, status,
             checks: checks.map(({ id, name, level, detail }) => ({ id, name, level, detail })) };
-    }) } };
+    });
+    if (typeof msg.payload === 'string' && msg.payload.length <= 262144) {
+        context.set('deployHealthHistory', { source: msg.payload, deploys: summary });
+    } else if (cached) {
+        context.set('deployHealthHistory', undefined);
+    }
+    return { payload: { perf, storage, deploys: summary } };
 } catch (error) {
     node.warn('Invalid post-deploy health history: ' + error.name);
     return { payload: { perf, storage, message: 'Health history is invalid.' } };

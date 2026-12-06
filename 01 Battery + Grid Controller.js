@@ -88,10 +88,10 @@ const overrides = flow.get("controllerConstantsOverrides");
 const scenarioBudget = env.get("TEST_GX_HOUR_BUDGET");
 const controllerOverrides = scenarioBudget === "0" || scenarioBudget === "1"
     ? { ...overrides, HOUR_BUDGET_ENABLED: Number(scenarioBudget) } : overrides;
-const budgetTick = msg.topic === "grid-live-second" &&
-    Boolean(getConstants(controllerOverrides).HOUR_BUDGET_ENABLED);
+const secondConstants = msg.topic === "grid-live-second" ? getConstants(controllerOverrides) : null;
+const budgetTick = Boolean(secondConstants?.HOUR_BUDGET_ENABLED);
 if (msg.topic === "grid-live-second" && !budgetTick) {
-    if (scenarioBudget !== "0") gridBudgetSampleFromInputs(now, nowTs, getConstants(controllerOverrides));
+    if (scenarioBudget !== "0") gridBudgetSampleFromInputs(now, nowTs, secondConstants);
     gridLiveSecondsTick(now, nowTs);
     return null;
 }
@@ -101,7 +101,7 @@ if (msg.topic === "grid-live-second" && !budgetTick) {
 // G6: bind the decision and persist loop state before publishing outputs.
 // #include lib/grid/decision-stage.js
 
-const legacy = gridBookkeepingSeed();
+const legacy = budgetTick ? undefined : gridBookkeepingSeed();
 context.set("gridLiveSetpoint", { at: nowTs, value: decision?.finalGridSetpoint ?? null,
     forceChargeTierHold: Boolean(decision?.forceChargeTierGuard) });
 if (msg.topic === CADENCE_TOPIC) gridLiveTick(decision, nowTs);
