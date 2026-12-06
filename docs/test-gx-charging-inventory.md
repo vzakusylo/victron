@@ -52,14 +52,14 @@ Names below omit the common `charging ` prefix.
 | Force limiter start / full / hysteresis / release | 0, 19, 22, 25, 19, 0, 0 A | `force limiter starts tapers holds and releases` |
 | Force enabled but requested power is zero | No force charging | `force mode needs a nonzero power request` |
 | AC load consumes all season grid capacity | Available force power floors at zero | `force mode cannot charge above available grid power` |
-| HV full voltage, no support | Grid 1000 / 4950 ratio: function 5.1 A, stored 5 A | `HV full voltage scales scheduled current` |
+| HV full voltage, no support | Grid 1000 / 4950 ratio: decision 5.1 A, write 5 A | `HV full voltage scales scheduled current` |
 | HV start is exclusive | At 55.2 V no HV support cap: 25 A | `HV start threshold is exclusive` |
 | HV disabled | No taper at 55.4 V: 25 A | `disabled HV protection does not taper` |
-| High daytime AC load | 4850 / 4950 ratio: function 24.5 A, stored 24 A | `day high load reduces scheduled current proportionally` |
+| High daytime AC load | 4850 / 4950 ratio: decision 24.5 A, write 24 A | `day high load reduces scheduled current proportionally` |
 | Manual discharge overrides force; excessive load pauses it; low V stops it | Manual 0 A / 900 W; pause 18 A / 4500 W; resume; stop returns to force | `manual discharge overrides force mode and stops at low voltage` |
 | Negative CT activates export absorption; boost clamps; sufficient import releases it | 0 -> 25 -> 0 A | `export guard raises and releases the DVCC limit` |
 | Export absorption is below scheduled charging | Never lower scheduled 25 A | `export guard never lowers scheduled charging` |
-| HV support active, held between thresholds, released at 55 V | Function 2.5, 2.5, 25 A; stored 2, 2, 25 A | `HV grid support also scales the current` |
+| HV support active, held between thresholds, released at 55 V | Decisions 2.5, 2.5, 25 A; writes 2, 2, 25 A | `HV grid support also scales the current` |
 | Restoration boost is active | Adaptive discharge must not suppress 25 A | `restoration blocks adaptive discharge support` |
 | Adaptive support outside restoration | 0 A, grid cap 500 W | `adaptive support can discharge outside restoration` |
 | Forecast age > 18 h, future timestamp, another day, nonfinite energy | Ignore forecast; restore 25 A | `rejects stale future previous-day and NaN forecast metadata` |
@@ -67,22 +67,21 @@ Names below omit the common `charging ` prefix.
 | Valid zero-energy HTTP forecast | Do not suppress morning restoration: 25 A | `a valid zero forecast does not suppress restoration` |
 | Invalid saved protection voltage ordering | Reject the file, fall back to defaults and turn force charging off: 0 -> 20 -> 0 A | `invalid protection file falls back to safe defaults` |
 
-## Confirmed live mismatch
+## DVCC integer feedback (CHG-1)
 
-`CHG-1` is the production-path fractional-current mismatch. The controller's `round1`
-helper and final-current calculation preserve tenths of an amp (`01 Battery + Grid
-Controller.js:180, 1095-1100, 1392`), and the configured D-Bus output node is `float`
-(`flows.json:1682-1695`). The live `/writes` path nevertheless reports whole amps:
+Venus stores `MaxChargeCurrent` as whole amps. The controller retains tenths of an amp in its
+decision, but floors the DVCC target to a nonnegative integer before writing it and recording
+the expected read-back value:
 
-| Case | Controller calculation | Function target | Live write |
+| Case | Controller calculation | Decision | Written / expected |
 |---|---|---:|---:|
 | HV full | `25 x (1000 / 4950) = 5.0505...`, rounded to 0.1 A | 5.1 A | 5 A |
 | Day high load | `25 x (4850 / 4950) = 24.4949...`, rounded to 0.1 A | 24.5 A | 24 A |
 | HV grid support | `25 x (500 / 4950) = 2.5252...`, rounded to 0.1 A | 2.5 A | 2 A |
 
-The function and output-node configuration contain no whole-amp rounding at these writes;
-the mismatch is after the function output. These three live scenarios remain
-`expected_fail: CHG-1`; production code and flow definitions are unchanged.
+These three scenarios now assert the integer command. The feedback tolerance is unchanged:
+a genuine one-amp mismatch still alarms after a retry. ESS is compared in watts and
+VE.Bus has fractional-amp limits; neither channel uses DVCC rounding.
 
 ## Isolation and restoration
 
@@ -90,7 +89,7 @@ The HTTP source is `GET /forecast?date=YYYY-MM-DD&watts=N` on the emulator. It r
 24 raw hourly W values and forecast.solar metadata; it never contacts an upstream service.
 Only the Test GX runtime HTTP-request node's URL is substituted. Its original URL and
 temporary nodes are restored using revision-checked, nodes-only Admin API deployments.
-The repository's production `flows.json` and numbered function sources are unchanged.
+The scenario-runner overrides do not modify the repository's production flow sources.
 
 Normal forecasts are not injected. For cached-metadata fault cases only, the runner first
 fetches a real HTTP fixture, then modifies the stored summary: Store solar prediction

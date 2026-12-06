@@ -9,7 +9,6 @@
       expect: {"if_changed":true,"writes":[{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":25}]}
 
 - name: charging day high load reduces scheduled current proportionally
-  expected_fail: CHG-1
   faketime: '@2026-11-16 08:00:00'
   controller: {"protection":{}}
   observe: [{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent"}]
@@ -17,7 +16,7 @@
   steps:
     - when: 0s
       settle: 20s
-      expect: {"if_changed":true,"writes":[{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":24.5}]}
+      expect: {"if_changed":true,"writes":[{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":24}]}
 
 - name: charging manual discharge overrides force mode and stops at low voltage
   faketime: '@2026-11-16 13:00:00'
@@ -64,7 +63,6 @@
       expect: {"if_changed":true,"writes":[{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":0}]}
 
 - name: charging HV grid support also scales the current
-  expected_fail: CHG-1
   faketime: '@2026-11-16 08:00:00'
   controller: {"protection":{"gridSupportW":500,"gridSupportMode":"hv-only"}}
   observe: [{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent"}]
@@ -72,7 +70,7 @@
   steps:
     - when: 0s
       settle: 20s
-      expect: {"if_changed":true,"writes":[{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":2.5}]}
+      expect: {"if_changed":true,"writes":[{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":2}]}
     - when: 20s
       inputs: {"batt_v":55.1}
       settle: 20s
