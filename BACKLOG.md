@@ -299,21 +299,26 @@ expected gain:
 
 Target: whole Test GX < 20 min.
 
-
 Rule for logic branches: inventory every decision per function node first; done = every decision has a scenario;
 production code unchanged; a found bug is marked `expected_fail` and fixed in its own PR. Every Test GX branch adds its
 scenarios to the CI job.
 
 ## 6. Done (for reference)
 
-- **PERF-CI-EFFICIENCY** — #273, `d#297 · i#132`, follow-up to #272. Rooms hides offline Smart Life entries
-  without a temperature; Claude's Herdr loop owns auto-merge.
-  **T2** reuses identical-tree passes, **T3** moves slow scenarios into separate shards without changing their
-  timing, **T4** covers changed-path selection, and **T5** reduces repeated Git reads and overlaps independent
-  runner tests. **NR1-CALL-RATE** routes six cache-only inputs around node 01 while keeping CT and AC load on
-  their existing path; the live call-rate measurement is pending. **GX-STALL-LOG** adds bounded lag measurements,
-  **PERF-MEMORY-2** documents the owner-run 24-hour capture, and **F1-DEPLOY-HEALTH** records the applied commit
-  and opens the selected run's saved checks on the Health page.
+**PERF-CI-EFFICIENCY** — #273, `d#297 · i#132`, follow-up to #272:
+
+| Task | Change and verification |
+|---|---|
+| Rooms cleanup | Hide offline Smart Life entries without a temperature; keep real readings. |
+| Herdr auto-merge | Claude's Herdr loop owns auto-merge; workers do not enable it. |
+| T2 | Reuse a successful full Test GX run for the same master tree. |
+| T3 | Split six slow files; all 34 scenario bodies are unchanged. CI wall time is pending. |
+| T4 | Select affected scenario files on PRs; master still requires a full pass for its tree. |
+| T5 | Read approved Git sources once and overlap independent runner tests: local suite 113.4 s to 64.9 s. |
+| NR1-CALL-RATE | Route six cache-only inputs around node 01, leaving direct CT and AC-load paths intact. Live call-rate measurement is pending. |
+| GX-STALL-LOG | Persist bounded event-loop stall measurements in the perf log and display the count on Health. |
+| PERF-MEMORY-2 | Document the owner's 24-hour live capture; the capture itself is pending. |
+| F1-DEPLOY-HEALTH | Save the applied commit and show each deploy's saved checks in its Health history row. |
 
 - **DEPLOY-HEALTH-FAIL** — #272, `d#296 · i#131`: report SA1 Wi-Fi timeouts and their adjacent reconnect errors, and the exact room Tuya key error, as WARN without weakening the remaining health checks.
 
