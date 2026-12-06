@@ -29,12 +29,17 @@ unset token
 
 ## Start Grafana on omarchy
 
-Create a separate **read-only** token for the bucket in the InfluxDB UI, not an administrator token. In `tools/grafana`, copy `.env.example` to `.env`; fill in the LAN URL, org, bucket (`gx`) and read token. Keep `.env` local and out of Git.
+Create a separate **read-only** token for the bucket in the InfluxDB UI. On omarchy, put it in `~/.config/influxdb-gx/credentials.env` as `INFLUX_GRAFANA_READ_TOKEN`, then run this from `tools/grafana`. The helper never prints the token, rejects values matching the GX write or admin token in the credentials file, and writes the Git-ignored `.env` with mode `600`. It defaults to org `home` and bucket `gx`; set `INFLUX_ORG`, `INFLUX_BUCKET`, or `CREDS` to override them.
 
 ```sh
-cp .env.example .env
-# Fill in .env before starting Grafana.
+INFLUX_URL='http://<INFLUX_LAN_HOST>:8086' ./write-env.sh
 docker compose up -d
+```
+
+If Grafana cannot reach InfluxDB running on the Docker host and UFW is blocking the connection, the owner can allow TCP 8086 from Docker's private address range:
+
+```sh
+sudo ufw allow from 172.16.0.0/12 to any port 8086 proto tcp
 ```
 
 Grafana binds to `127.0.0.1:3001` on omarchy by default. From your PC, open an SSH tunnel:
