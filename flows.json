@@ -2,7 +2,7 @@
   {
     "id": "995ac4ed6222a706",
     "type": "tab",
-    "label": "d#293 Day / Night Grid Control",
+    "label": "d#294 Day / Night Grid Control",
     "disabled": false,
     "info": ""
   },
@@ -7085,7 +7085,8 @@
     "y": 4600,
     "wires": [
       [
-        "rooms-page"
+        "rooms-page",
+        "virtual-temperatures"
       ],
       [
         "rooms-tuya-01"
@@ -7505,6 +7506,78 @@
       [
         "hp-state-fn-01"
       ]
+    ]
+  },
+  {
+    "id": "virtual-temperatures",
+    "type": "function",
+    "z": "995ac4ed6222a706",
+    "name": "Virtual devices",
+    "func": "const __perfStart = env.get('PERF_NODES_ENABLED') === 'false' ? null : __perfProcess.hrtime.bigint();\ntry {\nconst now = Date.now();\nconst hp = flow.get('heatPump')?.hp;\nconst room = msg.payload?.rooms?.find(r => r.key === 'air-monitor:Temperature');\nconst last = context.get('published') || {};\n\nfunction publish(key, value, at, maxAge) {\n    if (!Number.isFinite(value) || !Number.isFinite(at) || at <= 0 ||\n        at > now || now - at > maxAge || now - last[key] < 10_000) return null;\n    last[key] = now;\n    return { payload: { Temperature: value } };\n}\n\nfunction heatPumpTemperature(key, dp) {\n    if (hp?.state !== 'CONNECTED') return null;\n    const raw = hp.dps?.[dp];\n    const value = typeof raw === 'string' && raw.trim() ? Number(raw) : raw;\n    return publish(key, value, hp.dpObservedAt?.[dp], 180_000);\n}\n\nconst result = [\n    publish('air', room?.value, room?.t, 15 * 60_000),\n    heatPumpTemperature('outdoor', '103'),\n    heatPumpTemperature('boiler', '108')\n];\ncontext.set('published', last);\nreturn result;\n} finally {\n    if (__perfStart !== null) {\n        const ms = Number(__perfProcess.hrtime.bigint() - __perfStart) / 1e6;\n        const now = Date.now();\n        const state = __perfProcess.perfNodes ??= { since: now, nodes: Object.create(null) };\n        if (now - state.since >= 86400000) {\n            state.since = now;\n            state.nodes = Object.create(null);\n        }\n        let entry = state.nodes[\"Virtual devices\"];\n        if (!entry && Object.keys(state.nodes).length < 100) {\n            entry = state.nodes[\"Virtual devices\"] = { calls: 0, totalMs: 0, maxMs: 0, lastMs: 0, since: state.since };\n        }\n        if (entry) {\n            entry.calls++;\n            entry.totalMs += ms;\n            entry.maxMs = Math.max(entry.maxMs, ms);\n            entry.lastMs = ms;\n        }\n    }\n}",
+    "outputs": 3,
+    "x": 830,
+    "y": 4880,
+    "wires": [
+      [
+        "virtual-air-temperature"
+      ],
+      [
+        "virtual-outdoor-temperature"
+      ],
+      [
+        "virtual-boiler-temperature"
+      ]
+    ],
+    "libs": [
+      {
+        "var": "__perfProcess",
+        "module": "process"
+      }
+    ]
+  },
+  {
+    "id": "virtual-air-temperature",
+    "type": "victron-virtual",
+    "z": "995ac4ed6222a706",
+    "name": "Air monitor temperature",
+    "device": "temperature",
+    "temperature_type": 3,
+    "default_values": false,
+    "outputs": 1,
+    "x": 1100,
+    "y": 4840,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "virtual-outdoor-temperature",
+    "type": "victron-virtual",
+    "z": "995ac4ed6222a706",
+    "name": "Outdoor temperature",
+    "device": "temperature",
+    "temperature_type": 4,
+    "default_values": false,
+    "outputs": 1,
+    "x": 1100,
+    "y": 4880,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "virtual-boiler-temperature",
+    "type": "victron-virtual",
+    "z": "995ac4ed6222a706",
+    "name": "Boiler temperature",
+    "device": "temperature",
+    "temperature_type": 2,
+    "default_values": false,
+    "outputs": 1,
+    "x": 1100,
+    "y": 4920,
+    "wires": [
+      []
     ]
   }
 ]
