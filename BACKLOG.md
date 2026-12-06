@@ -28,14 +28,6 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 
 ## 1. Open pull requests
 
-DEPENDABOT-MAJORS — in progress on `dependabot-majors` / #267 (`d#293`, `i#127`): supersede #265 and record one infrastructure bump
-for #261–#265. The owner merged #261–#264 into master without individual infrastructure bumps.
-All affected jobs use GitHub-hosted Ubuntu runners with Node 24 action support. The Test GX image bundle uses
-the compatible upload-artifact v4 ZIP format and is downloaded by name; download-artifact v8 keeps that layout
-and now fails on digest mismatch. Tailscale v4 retains the existing OAuth inputs and tags, enables binary
-caching by default, and logs out at job end. Cache v6 retains the existing inputs and cache-hit output.
-Buildx v4 and build-push v7 remove deprecated settings that Test GX does not use.
-
 | PR | Branch | Task | State / next step |
 |---|---|---|---|
 | #191 | `hp-l1-curve-change-log` | HP-L1, HP-P1, HP-R1, HP-G1, T1 heating/boiler, B1 | Await review and required checks; keep auto-merge paused until feedback is addressed. |
@@ -309,6 +301,13 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+**DEPENDABOT-MAJORS** (#267, `d#293` · `i#127`): Pin Docker build-push v7.4.0 and record one infrastructure
+bump for #261–#265. The owner merged #261–#264 without individual infrastructure bumps. All affected jobs
+use GitHub-hosted Ubuntu runners with Node 24 action support. Download-artifact v8 can read the upload-artifact
+v4 ZIP by name and now fails on digest mismatch. Tailscale v4 retains the OAuth inputs and tags, caches
+binaries by default, and logs out at job end. Cache v6 retains its inputs and cache-hit output. Test GX does
+not use the deprecated settings removed by Buildx v4 or build-push v7.
 
 - PIN-ACTIONS-SHA (#260, d#293 · i#126; owner priority 1, 2026-12-06): Pinned external workflow actions to release commits except the unchanged Claude review workflow, and added weekly Dependabot updates and a regression test.
 
