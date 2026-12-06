@@ -313,7 +313,7 @@ No production fix justified; recommend seven uninterrupted days to investigate h
 | 3 · GRID-USAGE-MONITOR | Observe hourly imports, distinct daily peaks, allowance overruns and time above setpoint. Retain 62 days and distinguish repeated DST hours. |
 | 4 · STUA-COLD | Add opt-in cold target and grid-risk switch-on guard, with a Test GX matrix scenario. |
 | 5 · Herdr worker gate | Defer auto-merge while the matching worker is working or blocked, or its status cannot be established. |
-| 6 · GX-CPU-100 | Preserve control cadence and cut redundant controller, heat-pump, health and analytics work. Warn only for sustained CPU load. Live follow-up pending. |
+| 6 · GX-CPU-100 | In progress (`gx-cpu-followup`, d#293): [live measurements and proposed fix](docs/perf/gx-cpu-after-d293.md). Node 01 still runs at 6.55 calls/s and 5.72% of one core in measured function time; split cache-only telemetry ingestion from controller ticks after verifying freshness and peak preservation. |
 | 7 · DVCC-INTEGER-FEEDBACK | Write and verify whole amps without weakening true mismatch alarms; update three CHG-1 scenarios. |
 
 - F9-HOUR-BUDGET-PEAK removed by owner 6 Dec; grid controller keeps its current tariff-derived allowances and caps.
