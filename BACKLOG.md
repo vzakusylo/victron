@@ -28,7 +28,8 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 
 ## 1. Open pull requests
 
-DEPENDABOT-MAJORS — in progress on `dependabot-majors`: consolidate #261–#265 and validate workflow compatibility.
+DEPENDABOT-MAJORS — in progress on `dependabot-majors`: supersede #265 and record one infrastructure bump
+for #261–#265. The owner merged #261–#264 into master without individual infrastructure bumps.
 All affected jobs use GitHub-hosted Ubuntu runners with Node 24 action support. The Test GX image bundle uses
 the compatible upload-artifact v4 ZIP format and is downloaded by name; download-artifact v8 keeps that layout
 and now fails on digest mismatch. Tailscale v4 retains the existing OAuth inputs and tags, enables binary
