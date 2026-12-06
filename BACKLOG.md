@@ -305,7 +305,7 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
-- **GRAFANA-PALETTE-FOLLOWUP** — #271, `d#296 · i#130`: fixed air temperature freshness, added read-only palette inventory, and flagged the recorded 1.6.31 compatibility gap. Firmware upgrade and live verification remain owner-run.
+- **GRAFANA-PALETTE-FOLLOWUP** — #271, `d#296 · i#130`: fixed air temperature freshness, added `gx-palette-inventory.ps1` for read-only version reporting, and flagged incompatible live palettes without tying tests to the recorded version. Firmware upgrade and live verification remain owner-run.
 - **GRAFANA-FOLLOWUP** — #270, `d#295 · i#129`: owner-run Grafana env helper, Venus system battery telemetry, rate-limited Influx inputs, and WaterHeater boiler temperature.
 - **VIRTUAL-DEVICES** — #268, `d#294 · i#128`: publish air-monitor room, outdoor and boiler temperatures on the GX.
 - **VENUS-GRAFANA** — #268, `d#294 · i#128`: opt-in InfluxDB writer and provisioned read-only Grafana dashboard.
