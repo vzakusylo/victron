@@ -4,9 +4,96 @@ const fs = require('node:fs');
 const test = require('node:test');
 const vm = require('node:vm');
 const path = require('node:path');
+const os = require('node:os');
+const zlib = require('node:zlib');
 const { loadNode, readSource, ROOT } = require('./harness');
 
 const start = Date.parse('2026-11-16T12:59:30Z');
+
+function storageFixture(t, gridLiveZlib = zlib) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'grid-live-test-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const local = file => path.join(root, file.split('/grid-control-logs/')[1]);
+    const promises = Object.fromEntries(['mkdir', 'stat', 'open', 'writeFile', 'readdir', 'unlink', 'appendFile', 'rename']
+        .map(method => [method, (file, ...args) => fs.promises[method](local(file),
+            ...(method === 'rename' ? [local(args[0])] : args))]));
+    for (const dir of ['grid-live', 'grid-live-1s']) fs.mkdirSync(path.join(root, dir));
+    const source = readSource('01 Battery + Grid Controller.js').split('const now = new Date();')[0];
+    const node = loadNode('01 Battery + Grid Controller.js', source + `
+        return { gridLivePersist, gridLiveRestore, gridLiveSecondsPersist, gridLiveSecondsRestore,
+            gridLiveSecondsSelection };`, undefined, { gridLiveFs: { promises }, gridLiveZlib });
+    return { root, node, api: node.run({}).result, globals: { gridLiveFs: { promises }, gridLiveZlib } };
+}
+
+test('midnight rotates only closed days, retries interrupted publication and restores mixed days', async t => {
+    const { root, api } = storageFixture(t);
+    const file = name => path.join(root, 'grid-live', name);
+    const at = Date.parse('2026-11-16T23:00:30Z');
+    const before = JSON.stringify({ at: at - 60000 }) + '\n';
+    const after = { at: at - 30000 };
+    fs.writeFileSync(file('2026-11-16.jsonl'), before);
+    fs.writeFileSync(file('2026-11-16.jsonl.gz.tmp'), 'interrupted');
+    fs.writeFileSync(file('2026-11-16.jsonl.gz'), zlib.gzipSync('stale copy'));
+    fs.writeFileSync(file('2026-11-02.jsonl'), 'expired');
+    fs.writeFileSync(file('2026-11-03.jsonl.gz'), 'expired');
+    const state = { nextFlush: at, pending: [after] };
+    await api.gridLivePersist(state, at);
+    assert.deepEqual(fs.readdirSync(file('')).sort(), ['2026-11-16.jsonl.gz', '2026-11-17.jsonl']);
+    assert.equal(zlib.gunzipSync(fs.readFileSync(file('2026-11-16.jsonl.gz'))).toString(), before);
+    const restart = { records: [] };
+    await api.gridLiveRestore(restart, at);
+    assert.deepEqual(restart.records.map(row => row.at), [at - 60000, at - 30000]);
+    const late = { at: at - 45000 };
+    await api.gridLivePersist({ nextFlush: at, pending: [late] }, at + 300000);
+    assert.equal(zlib.gunzipSync(fs.readFileSync(file('2026-11-16.jsonl.gz'))).toString(),
+        before + JSON.stringify(late) + '\n');
+});
+
+test('fall-back rotation preserves separate hours and the control tick does not await gzip', async t => {
+    let started;
+    const compressing = new Promise(resolve => { started = resolve; });
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const { root, api, globals } = storageFixture(t, {
+        gunzip: zlib.gunzip,
+        gzip: (input, options, callback) => {
+            started();
+            gate.then(() => zlib.gzip(input, options, callback));
+        }
+    });
+    t.after(release);
+    const file = name => path.join(root, 'grid-live-1s', name);
+    const fold = Date.parse('2026-10-25T00:00:00Z');
+    const older = '2026-10-25-02+2.csv';
+    const newer = '2026-10-25-02+1.csv';
+    const expired = '2026-10-11-12+2.csv.gz';
+    const csv = 'second,gridW,loadW,batteryA,batteryW,setpointW,tierW,peakShaving,overTier\n0,6000,7000,,,,5000,0,1\n';
+    fs.writeFileSync(file(newer), csv);
+    fs.writeFileSync(file(expired), 'expired');
+    const control = loadNode('01 Battery + Grid Controller.js', undefined, undefined, globals);
+    control.flow.set('controllerConstantsOverrides', { HOUR_BUDGET_ENABLED: 0 });
+    control.run({ topic: 'grid-power', payload: 6000 }, { now: fold });
+    const tick = at => control.run({ topic: 'grid-live-second' }, { now: at }).result;
+    tick(fold);
+    assert.equal(tick(fold + 3600000), null);
+    await compressing;
+    try {
+        assert.equal(tick(fold + 3601000), null);
+        assert.equal(control.context.get('gridLiveSeconds').current.rows.length, 2);
+        assert.equal(fs.existsSync(file(older)), true);
+    } finally {
+        release();
+    }
+    const state = control.context.get('gridLiveSeconds');
+    while (state.writing) await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(fs.readdirSync(file('')).sort(), [newer, older + '.gz']);
+    assert.deepEqual((await api.gridLiveSecondsSelection()).files, [newer, older]);
+    assert.equal((await api.gridLiveSecondsSelection(older)).rows[0][1], 6000);
+    const restart = { current: { hour: fold + 3600000 } };
+    await api.gridLiveSecondsRestore(restart, restart.current.hour);
+    assert.equal(restart.previous.hour, fold);
+    assert.equal(restart.previous.rows[0][1], 6000);
+});
 
 test('controller records completed windows, maxima, and measured peak shaving across the hour', () => {
     const control = loadNode('01 Battery + Grid Controller.js');

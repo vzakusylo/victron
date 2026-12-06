@@ -1,6 +1,10 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { readGrid, readHeatPump, subtractHeatPump, fillShortGaps, removeBase, detectEvents, cluster, label } =
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { gzipSync } = require('node:zlib');
+const { readGrid, readGridDirectory, readHeatPump, subtractHeatPump, fillShortGaps, removeBase, detectEvents, cluster, label } =
     require('../tools/loads/learn-profiles');
 const { household } = require('./fixtures/loads/generate');
 const kettleFixture = require('./fixtures/loads/kettle.json');
@@ -8,6 +12,19 @@ const { readCapture, sampleEdges, auditEdges, profile } = require('../tools/load
 
 const hour = '2026-12-05-20+1';
 const start = Date.parse('2026-12-05T19:00:00Z') / 1000;
+
+test('replays mixed Grid Live archives without counting an interrupted rotation twice', t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grid-replay-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const csv = load => `second,gridW,loadW\n0,5000,${load}\n`;
+    fs.writeFileSync(path.join(dir, `${hour}.csv`), csv(6000));
+    fs.writeFileSync(path.join(dir, `${hour}.csv.gz`), gzipSync(csv(9999)));
+    fs.writeFileSync(path.join(dir, '2026-12-05-21+1.csv.gz'), gzipSync(csv(7000)));
+    fs.writeFileSync(path.join(dir, '2026-12-05-22+1.csv.gz.tmp'), 'interrupted');
+    const expected = [...readGrid(csv(6000), hour), ...readGrid(csv(7000), '2026-12-05-21+1')];
+    assert.deepEqual(readGridDirectory(dir, new Map()), expected);
+});
+
 function grid(length, watts) {
     return readGrid('second,gridW,loadW\n' + Array.from({ length }, (_, i) => `${i},0,${watts(i)}`).join('\n'), hour);
 }

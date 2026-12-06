@@ -241,6 +241,7 @@ the lesser of battery discharge and load above target, before conversion losses.
 
 Records are batched asynchronously every five minutes to
 `grid-control-logs/grid-live/YYYY-MM-DD.jsonl` by Oslo date, capped at 2 MiB/day.
+Closed days are archived as `.jsonl.gz` asynchronously after flushing.
 `GRID_LIVE_RETENTION_DAYS` accepts 2–90 days (default 14). A restart can lose the
 unflushed batch; the dashboard restores flushed samples on its next completed
 window. No extra D-Bus polling is used; current comes from a SmartShunt subscription.
@@ -249,7 +250,8 @@ An independent one-second sampler keeps up to 3,600 compact rows for the
 current hour. If grid import or AC load strictly exceeds the configured seasonal
 tier in any sample, the completed hour is written once to
 `grid-control-logs/grid-live-1s/YYYY-MM-DD-HH+offset.csv` (1 MiB cap, same local-day
-retention). Including Oslo's UTC offset distinguishes the two autumn 02:00
+retention), then archived asynchronously as `.csv.gz`. The hour picker and
+restart restore read either format. Including Oslo's UTC offset distinguishes the two autumn 02:00
 hours. Otherwise the buffer is discarded. The dashboard replaces the coarse
 lines with available one-second data for breached hours and marks each
 over-tier second; hourly energy totals remain based on the 30-second series.
