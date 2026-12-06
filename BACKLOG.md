@@ -273,11 +273,7 @@ Paths below are relative to `/data/home/nodered` unless absolute. Local Docker/T
 | 2 | Charging scenarios | Done (#55); follow-ups in section 4 |
 | 9 | Dashboard UI checks (Playwright) | Done (#56); follow-ups in section 4 |
 | 8p / T1 | Speed up Test GX; target < 15 min | In progress: #253 (`d#289 · i#121`). Green cold run: 23:53 wall (target not met). Hourly-budget scenario execution fell from 29:17 to 7:11 and 1:38 in parallel; job totals were 8:10 and 2:39. Exact image caching, grouped short files, PR-only input selection, and bounded local Docker calls are in place; warm-cache timing pending. |
-| TGX-FAKE-MONOTONIC | Fake timers and emulator time for grid scenarios so `xN` accelerates integration and write pacing consistently | In progress: `perf-grid-stua-cold`. CI baseline `47638194581`: full run 19m 05s; hour-budget main 8m 07s, compat 6m 43s, late 3m 00s (job durations). |
 | GX-CPU-100 / PERF-HOTSPOT-1 | Reduce GX CPU load without changing control timing; investigate the CPU warning | Done on `perf-grid-stua-cold`; combined PR and version pending. Owner's 5.2 h profile: node 01 126,475 calls, 998 s (6.8/s, 7.9 ms/call); heat pump 1,865 calls, 100 s; grid bookkeeping 9,391 calls, 67 s; analytics 3,131 calls, 46 s; deploy health 622 calls, 34 s. Node-RED used 37–58% of total CPU across three samples; load 4.75 / 2.75 / 2.50 on two cores, 78 MB free. Node 01 receives a 2 s control inject, a 1 s recorder inject, and Victron battery, grid, load, DC, PV, current and voltage reports; repeated samples retain freshness but skip redundant value/peak writes. The CPU warning now requires three high readings in its latest five, including the latest. Synthetic median ms/call against `bdd116a` (`node tools/perf/bench-gx-cpu.js bdd116a`): node 01 repeated CT 0.0135 → 0.0132; heat-pump tick with 32 shower samples 1.0297 → 0.3628; unchanged deploy health history 0.1300 → 0.0028; no-viewer analytics 0.0225 → 0.0014. No post-deploy measurement. |
-| GRID-USAGE-MONITOR | Observe hourly imports, monthly tariff peaks, allowance overruns and time above setpoint on Health | Done on `perf-grid-stua-cold`; combined PR and deployment version pending. Daily Oslo files retain 62 calendar days, and use UTC hour starts to distinguish repeated DST hours. |
-| STUA-COLD | Opt-in cold-weather target and grid-aware switch-on for the Stua socket | Done on `perf-grid-stua-cold`; combined PR and deployment version pending. The Test GX matrix includes `stua-cold.yml`. |
-| DVCC-INTEGER-FEEDBACK | Match the DVCC command to Venus whole-amp storage without weakening feedback alarms | Done on `perf-grid-stua-cold`; combined PR and deployment version pending. Fractional decision 3.6 A writes and verifies 3 A; a 2 A read still alarms after retry. Three CHG-1 scenarios now assert integer commands. |
 | P1/P2 | Test GX scenarios for the heating step-up and the curve monitor | In progress: #89 |
 | 3 | Boiler logic scenarios (DHW schedule, shower prep, forced-cycle stops, missing data, Tuya offline) | Done: #114 |
 | 5 | Edges: midnight, DST, month change, tariff tier change, sensor failures | Pending |
@@ -307,7 +303,7 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
-### Combined performance, grid and Stua changes (d#292 · i#124)
+### Combined performance, grid and Stua changes (#258, d#292 · i#124)
 
 | Part | Completed work |
 | --- | --- |
