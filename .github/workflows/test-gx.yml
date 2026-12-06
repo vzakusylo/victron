@@ -254,6 +254,7 @@ jobs:
   run:
     name: scenarios (${{ matrix.files }})
     needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:

@@ -317,6 +317,7 @@ test('test-gx workflow: matrix uses the build job artifact without rebuilding im
   assert.match(build, /image-artifact: \$\{\{ steps\.bundle\.outputs\.name \}\}/);
   assert.match(build, /uses: actions\/upload-artifact@[a-f0-9]+\s+[^\n]+\s+with:\s+name: \$\{\{ steps\.bundle\.outputs\.name \}\}/);
   assert.match(run, /name: scenarios \(\$\{\{ matrix\.files \}\}\)\s+needs: build/);
+  assert.match(run, /needs: build\s+if: \$\{\{ !cancelled\(\) && needs\.build\.result == 'success' \}\}/);
   assert.match(run, /uses: actions\/download-artifact@[a-f0-9]+\s+[^\n]+\s+with:\s+name: \$\{\{ needs\.build\.outputs\.image-artifact \}\}/);
   assert.match(run, /docker load --input "\$RUNNER_TEMP\/test-gx-images\.tar\.zst"[\s\S]+docker compose .+ up -d --no-build/);
   assert.doesNotMatch(run, /docker build|compose .+ build nodered|up .+ --build/);
