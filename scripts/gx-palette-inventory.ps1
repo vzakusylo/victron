@@ -1,14 +1,9 @@
 # Owner-run, read-only diagnostic for the Venus OS Large bundled Victron palette.
-[CmdletBinding(DefaultParameterSetName = 'DryRun')]
+[CmdletBinding()]
 param(
     [string]$GxHost = $env:GX_SSH_HOST,
     [string]$TailscaleHost = $env:GX_TAILSCALE_SSH_HOST,
-    [string]$SshKey = (Join-Path $HOME '.ssh\id_ed25519_cerbo'),
-    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '1.6.65',
-    [Parameter(ParameterSetName = 'DryRun')][switch]$DryRun,
-    [Parameter(ParameterSetName = 'Apply', Mandatory)][switch]$Apply,
-    [Parameter(ParameterSetName = 'Rollback', Mandatory)][switch]$Rollback,
-    [Parameter(ParameterSetName = 'Apply')][Parameter(ParameterSetName = 'Rollback')][switch]$Force
+    [string]$SshKey = (Join-Path $HOME '.ssh\id_ed25519_cerbo')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -21,7 +16,6 @@ foreach ($target in $hosts) {
         throw 'GX SSH targets must be hostnames or IPv4 addresses, optionally prefixed by user@.'
     }
 }
-if ([version]$Version -lt [version]'1.6.65') { throw 'Target version must be at least 1.6.65.' }
 
 $probe = @'
 set -eu
@@ -53,9 +47,4 @@ foreach ($target in $hosts) {
 }
 if ($code -ne 0) { throw "GX palette inventory failed (SSH exit $code)." }
 
-Write-Output "Requested palette: $Version"
-Write-Output 'Use a Venus OS Large firmware release with the required bundled palette. The Venus launcher removes the userDir Victron scope on startup.'
-if ($Apply -or $Rollback) {
-    throw 'Refusing palette changes or restart: Venus OS Large does not support this userDir override. -Force does not bypass this restriction.'
-}
-Write-Output 'Dry run: no package install, backup, rollback, log write or restart performed.'
+Write-Output 'Read-only inventory: no changes made.'
