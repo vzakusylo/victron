@@ -14,4 +14,6 @@ Only fresh finite temperatures are sent, at most once per 10 seconds per device.
 
 On a GX linked to VRM, check **Device list** on GX and **Advanced** in VRM after telemetry has had time to upload. Test GX uses palette 1.6.65. The Rooms scenario checks registration and temperature values on the simulator's D-Bus; the simulator has no VRM uplink.
 
+The same readings can be recorded independently in [Grafana via InfluxDB](grafana.md).
+
 Heat pump power is not published: the live palette has neither a virtual heat-pump device nor a generic virtual energy meter. It requires an owner-managed palette upgrade to at least 1.6.65.

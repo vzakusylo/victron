@@ -140,7 +140,7 @@ function gridLiveWiring(flows, check = false) {
         id: 'grid-line-voltage-01', type: 'victron-input-vebus', name: 'Grid L1 voltage',
         service: writer.service, serviceObj: writer.serviceObj, path: voltagePath,
         pathObj: { path: voltagePath, type: 'float', name: 'Active AC input L1 voltage (V)' },
-        roundValues: '1', y: 256
+        roundValues: '1', y: 256, wires: [['e4766632305fb432']]
     });
     const dashboard = flows.find(node => node.id === 'grid-control-status-01');
     reconcile(dashboard && {
@@ -303,11 +303,15 @@ function cmdSync(args) {
     const installedVirtualDevices = args.includes('--install-virtual-devices') ?
         require('./virtual-devices-topology').installVirtualDevices(flows, versionTab(flows).id) : 0;
     changed += installedVirtualDevices;
+    const installedInfluxWriter = args.includes('--install-influx-writer') ?
+        require('./influx-topology').installInfluxWriter(flows, versionTab(flows).id) : 0;
+    changed += installedInfluxWriter;
     for (const source of listSources()) {
         if (only.length && !only.includes(source.number) &&
             !(installedRooms && ['71', '72'].includes(source.number)) &&
             !(installedStua && ['59', '73'].includes(source.number)) &&
             !(installedVirtualDevices && source.number === '74') &&
+            !(installedInfluxWriter && ['74', '75'].includes(source.number)) &&
             !(installedAnenji && ['69', '70'].includes(source.number))) continue;
         const nodes = nodesFor(flows, source);
         if (source.replaceFile && !nodes.length) {

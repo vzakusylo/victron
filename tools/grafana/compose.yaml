@@ -1,0 +1,16 @@
+services:
+  grafana:
+    image: grafana/grafana:12.3.1@sha256:2175aaa91c96733d86d31cf270d5310b278654b03f5718c59de12a865380a31f
+    ports:
+      - "127.0.0.1:3001:3000"
+    environment:
+      INFLUX_URL: "${INFLUX_URL:?Set INFLUX_URL in .env}"
+      INFLUX_ORG: "${INFLUX_ORG:?Set INFLUX_ORG in .env}"
+      INFLUX_BUCKET: "${INFLUX_BUCKET:?Set INFLUX_BUCKET in .env}"
+      INFLUX_READ_TOKEN: "${INFLUX_READ_TOKEN:?Set INFLUX_READ_TOKEN in .env}"
+    volumes:
+      - "grafana-data:/var/lib/grafana"
+      - "./provisioning:/etc/grafana/provisioning:ro"
+      - "./dashboards:/var/lib/gx-dashboards:ro"
+volumes:
+  grafana-data: {}

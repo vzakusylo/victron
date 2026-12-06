@@ -46,6 +46,8 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 
 - PIN-REVIEW-ACTION (after #260): Open a follow-up PR pinning only `.github/workflows/claude-code-review.yml`. The owner merges it as admin because Claude requires the workflow to match the default branch and cannot review its own workflow change.
 
+- **VIRTUAL-DEVICES** (owner priority 2, 2026-12-06) — In progress on `virtual-devices`: publish GX room, outdoor and boiler temperatures. Wait for the CPU follow-up and the 22:00 UTC hour-budget observation for the combined PR.
+- **VENUS-GRAFANA** (owner, 2026-12-06) — In progress on `virtual-devices`: publish GX telemetry to the owner-managed InfluxDB and provision a read-only Grafana dashboard in the combined PR.
 
 ### Plan 2026-12-05 (owner: "implement performance, grid control, Test GX speed-up")
 One PR at a time, in this order; each opens as a draft, Claude reviews before merge.
@@ -189,8 +191,6 @@ after on the GX (NR1 table). Grid control (energy controller) is the top priorit
 
 ### Future tasks (owner, 2026-12-01; not started)
 
-- **VIRTUAL-DEVICES** (owner priority 2, 2026-12-06) — In progress on `virtual-devices`: publish GX room, outdoor and boiler temperatures.
-
 | ID | Task | State | Notes |
 |---|---|---|---|
 | DHW-STOP-DIAGNOSTICS | Identify what triggered a forced DHW safety stop | open | The [d#210 incident](docs/backlog-pending.md#2026-11-22-dhw-forced-cycle-safety-stop-at-1616-gx-d210) stopped at 49 °C after loss of valid readings or device availability; the alert did not distinguish the two. Record the first bad tick's run ID, phase, unavailable devices and their state or age, invalid reading names, and defrost/recovery flags. Keep the stop policy; cover disconnect/reconnect, stale data, invalid fields, and valid fan-zero defrost. |
@@ -251,6 +251,7 @@ Paths below are relative to `/data/home/nodered` unless absolute. Local Docker/T
 ### Needs owner decision (skipped by the Herdr loop, follow up later)
 
 - **VIRTUAL-DEVICES-HP-POWER** — Heat-pump power needs an owner-only GX palette upgrade from 1.6.31 to at least 1.6.65; defer the virtual meter until then.
+- **INFLUX-BACKUP** — Decide where to back up the owner-managed InfluxDB, how often to run backups, and how to verify restores.
 - **F3-VOKSEN-RULE** — Use outdoor or room temperature, what should happen in the -10 to -9 °C gap, what hysteresis should apply, and what is Switch 4 for?
 - **P-A1** — Should the GX owner-approval page proceed to threat modeling, and which actions should it cover first?
 - **P-H1** — Should Herdr start through a hidden scheduled task, and when can logoff or reboot validation be done?

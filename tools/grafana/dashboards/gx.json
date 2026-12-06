@@ -1,0 +1,70 @@
+{
+  "uid": "gx-telemetry",
+  "title": "GX telemetry",
+  "schemaVersion": 39,
+  "timezone": "browser",
+  "refresh": "30s",
+  "time": { "from": "now-24h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Room, outdoor and boiler temperatures",
+      "datasource": { "type": "influxdb", "uid": "gx-influx" },
+      "gridPos": { "x": 0, "y": 0, "w": 24, "h": 8 },
+      "fieldConfig": { "defaults": { "unit": "celsius", "displayName": "${__field.labels.sensor}" }, "overrides": [] },
+      "targets": [{
+        "refId": "A",
+        "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"gx_temperature\" and r._field == \"celsius\")\n  |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false)"
+      }]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Grid power and ESS setpoint",
+      "datasource": { "type": "influxdb", "uid": "gx-influx" },
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "fieldConfig": { "defaults": { "unit": "watt" }, "overrides": [] },
+      "targets": [{
+        "refId": "A",
+        "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"gx_electrical\" and (r._field == \"grid_w\" or r._field == \"ess_setpoint_w\"))\n  |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false)"
+      }]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Battery power",
+      "datasource": { "type": "influxdb", "uid": "gx-influx" },
+      "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+      "fieldConfig": { "defaults": { "unit": "watt" }, "overrides": [] },
+      "targets": [{
+        "refId": "A",
+        "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"gx_electrical\" and r._field == \"battery_w\")\n  |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false)"
+      }]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Battery state of charge",
+      "datasource": { "type": "influxdb", "uid": "gx-influx" },
+      "gridPos": { "x": 0, "y": 16, "w": 12, "h": 8 },
+      "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 }, "overrides": [] },
+      "targets": [{
+        "refId": "A",
+        "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"gx_electrical\" and r._field == \"battery_soc\")\n  |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false)"
+      }]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Hourly grid budget: used vs allowance",
+      "datasource": { "type": "influxdb", "uid": "gx-influx" },
+      "gridPos": { "x": 12, "y": 16, "w": 12, "h": 8 },
+      "fieldConfig": { "defaults": { "unit": "watth" }, "overrides": [] },
+      "targets": [{
+        "refId": "A",
+        "query": "from(bucket: v.defaultBucket)\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"gx_hour_budget\" and (r._field == \"used_wh\" or r._field == \"allowance_wh\"))\n  |> aggregateWindow(every: 1h, fn: last, createEmpty: false, timeSrc: \"_start\")"
+      }]
+    }
+  ]
+}

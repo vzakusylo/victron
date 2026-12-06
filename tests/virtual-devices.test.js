@@ -11,7 +11,8 @@ function fixture() {
     const hp = { state: 'CONNECTED', dps: { '103': '-2.5', '108': 48 },
         dpObservedAt: { '103': now, '108': now } };
     node.flow.set('heatPump', { hp });
-    return { hp, run: (rooms, at = now) => node.run({ payload: { rooms } }, { now: at }).result };
+    const sample = (rooms, at = now) => node.run({ payload: { rooms } }, { now: at }).result;
+    return { hp, sample, run: (rooms, at) => sample(rooms, at).slice(0, 3) };
 }
 
 test('routes each temperature and throttles independently for ten seconds', () => {
@@ -32,4 +33,14 @@ test('ignores stale, missing, unconfigured and non-finite samples', () => {
     hp.dpObservedAt['103'] = now;
     hp.dps['108'] = 48;
     assert.deepEqual(run([{ ...air, value: NaN }]), [null, null, null]);
+});
+
+test('gives Influx the original sample times and invalidates a disconnected pump', () => {
+    const { hp, sample } = fixture();
+    hp.state = 'DISCONNECTED';
+    const batch = sample([air])[3];
+    assert.equal(batch.topic, 'influx-temperatures');
+    assert.deepEqual(batch.payload.map(({ key, value, at }) => [key, value, at]), [
+        ['air', 21.4, now], ['outdoor', null, now], ['boiler', null, now]
+    ]);
 });
