@@ -153,6 +153,11 @@ for (const scenario of loadScenarios().filter(item => item.controller && !item.c
             }[scenario.name];
             if (fractionalCurrent !== undefined && step === scenario.steps[0]) {
                 assert.equal(values['/Settings/SystemSetup/MaxChargeCurrent'], fractionalCurrent);
+                // The replay skips D-Bus feedback; give the real writer a fresh send after inputs settle.
+                controller.context.set('gridWriteFeedback', []);
+                const written = controller.control.run({ topic: 'grid-control-tick' },
+                    { now: at + parseDuration(step.settle) }).result;
+                values['/Settings/SystemSetup/MaxChargeCurrent'] = written[0].payload;
             }
             const expectations = [...(step.expect.writes || []), ...(step.expect.outputs || [])];
             if (index + 1 === scenario.expected_fail_step) {
