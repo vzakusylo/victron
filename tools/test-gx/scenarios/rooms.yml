@@ -4,6 +4,16 @@ steps:
   - when: 35s
     settle: 1s
     expect:
+      outputs:
+        - service: com.victronenergy.temperature.virtual_virtual_air_temperature
+          path: /Temperature
+          value: null
+        - service: com.victronenergy.temperature.virtual_virtual_outdoor_temperature
+          path: /Temperature
+          value: 0
+        - service: com.victronenergy.temperature.virtual_virtual_boiler_temperature
+          path: /Temperature
+          value: 46
       rooms:
         - path: rooms.1.name
           equals: Test Bedroom

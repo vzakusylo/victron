@@ -1,0 +1,8 @@
+apiVersion: 1
+providers:
+  - name: GX
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /var/lib/gx-dashboards

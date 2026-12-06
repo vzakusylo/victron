@@ -2,7 +2,7 @@
   {
     "id": "995ac4ed6222a706",
     "type": "tab",
-    "label": "d#293 Day / Night Grid Control",
+    "label": "d#294 Day / Night Grid Control",
     "disabled": false,
     "info": ""
   },
@@ -1817,7 +1817,8 @@
         "hpal-fn-01"
       ],
       [
-        "grid-control-status-01"
+        "grid-control-status-01",
+        "influx-grid-summary"
       ],
       [
         "902ee92400d4d4af"
@@ -7085,7 +7086,8 @@
     "y": 4600,
     "wires": [
       [
-        "rooms-page"
+        "rooms-page",
+        "virtual-temperatures"
       ],
       [
         "rooms-tuya-01"
@@ -7506,5 +7508,262 @@
         "hp-state-fn-01"
       ]
     ]
+  },
+  {
+    "id": "virtual-temperatures",
+    "type": "function",
+    "z": "995ac4ed6222a706",
+    "name": "Virtual devices",
+    "func": "const __perfStart = env.get('PERF_NODES_ENABLED') === 'false' ? null : __perfProcess.hrtime.bigint();\ntry {\nconst now = Date.now();\nconst hp = flow.get('heatPump')?.hp;\nconst room = msg.payload?.rooms?.find(r => r.key === 'air-monitor:Temperature');\nconst last = context.get('published') || {};\n\nfunction publish({ key, value, at }, maxAge) {\n    if (!Number.isFinite(value) || !Number.isFinite(at) || at <= 0 ||\n        at > now || now - at > maxAge || now - last[key] < 10_000) return null;\n    last[key] = now;\n    return { payload: { Temperature: value } };\n}\n\nfunction heatPumpTemperature(key, sensor, dp) {\n    const raw = hp?.dps?.[dp];\n    const value = hp?.state !== 'CONNECTED' ? null : typeof raw === 'string' && raw.trim() ? Number(raw) : raw;\n    return { key, sensor, value, at: hp?.dpObservedAt?.[dp] };\n}\n\nconst air = { key: 'air', sensor: 'Air monitor', value: room?.value, at: room?.t };\nconst outdoor = heatPumpTemperature('outdoor', 'Outdoor', '103');\nconst boiler = heatPumpTemperature('boiler', 'Boiler', '108');\nconst result = [\n    publish(air, 15 * 60_000),\n    publish(outdoor, 180_000),\n    publish(boiler, 180_000),\n    { topic: 'influx-temperatures', payload: [air, outdoor, boiler] }\n];\ncontext.set('published', last);\nreturn result;\n} finally {\n    if (__perfStart !== null) {\n        const ms = Number(__perfProcess.hrtime.bigint() - __perfStart) / 1e6;\n        const now = Date.now();\n        const state = __perfProcess.perfNodes ??= { since: now, nodes: Object.create(null) };\n        if (now - state.since >= 86400000) {\n            state.since = now;\n            state.nodes = Object.create(null);\n        }\n        let entry = state.nodes[\"Virtual devices\"];\n        if (!entry && Object.keys(state.nodes).length < 100) {\n            entry = state.nodes[\"Virtual devices\"] = { calls: 0, totalMs: 0, maxMs: 0, lastMs: 0, since: state.since };\n        }\n        if (entry) {\n            entry.calls++;\n            entry.totalMs += ms;\n            entry.maxMs = Math.max(entry.maxMs, ms);\n            entry.lastMs = ms;\n        }\n    }\n}",
+    "outputs": 4,
+    "x": 830,
+    "y": 4880,
+    "wires": [
+      [
+        "virtual_air_temperature"
+      ],
+      [
+        "virtual_outdoor_temperature"
+      ],
+      [
+        "virtual_boiler_temperature"
+      ],
+      [
+        "influx-writer"
+      ]
+    ],
+    "libs": [
+      {
+        "var": "__perfProcess",
+        "module": "process"
+      }
+    ]
+  },
+  {
+    "id": "virtual_air_temperature",
+    "type": "victron-virtual",
+    "z": "995ac4ed6222a706",
+    "name": "Air monitor temperature",
+    "device": "temperature",
+    "temperature_type": 3,
+    "default_values": false,
+    "outputs": 1,
+    "x": 1100,
+    "y": 4840,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "virtual_outdoor_temperature",
+    "type": "victron-virtual",
+    "z": "995ac4ed6222a706",
+    "name": "Outdoor temperature",
+    "device": "temperature",
+    "temperature_type": 4,
+    "default_values": false,
+    "outputs": 1,
+    "x": 1100,
+    "y": 4880,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "virtual_boiler_temperature",
+    "type": "victron-virtual",
+    "z": "995ac4ed6222a706",
+    "name": "Boiler temperature",
+    "device": "temperature",
+    "temperature_type": 2,
+    "default_values": false,
+    "outputs": 1,
+    "x": 1100,
+    "y": 4920,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "influx-writer",
+    "type": "function",
+    "z": "995ac4ed6222a706",
+    "name": "Influx writer",
+    "func": "const __perfStart = env.get('PERF_NODES_ENABLED') === 'false' ? null : __perfProcess.hrtime.bigint();\ntry {\nconst now = Date.now();\nconst type = msg.topic;\nconst temperatureMaxAge = { air: 900_000, outdoor: 180_000, boiler: 180_000 };\nconst electricalKeys = {\n    'Influx grid power': 'grid_w',\n    'Influx battery SOC': 'battery_soc',\n    'Influx battery power': 'battery_w'\n};\n\nif (type === 'influx-result') {\n    const pending = context.get('pending');\n    if (pending === undefined || msg.influxRequest !== pending) return null;\n    context.set('pending', undefined);\n    const code = msg.statusCode;\n    const ok = code === 204;\n    if (!ok) context.set('nextWrite', now + 60_000);\n    node.status({ fill: ok ? 'green' : 'red', shape: 'dot',\n        text: Number.isInteger(code) ? `HTTP ${code}` : 'transport error' });\n    return null;\n}\n\nif (type !== 'influx-tick') {\n    const samples = context.get('samples') || {};\n    if (Object.hasOwn(electricalKeys, type)) {\n        samples[electricalKeys[type]] = { at: now, value: msg.payload };\n    } else if (type === 'influx-grid-summary') {\n        const summary = msg.payload;\n        const at = summary?.reportedAt;\n        samples.ess_setpoint_w = { at, value: summary?.targets?.[1] };\n        samples.used_wh = { at, value: summary?.hourBudget?.usedWh };\n        samples.allowance_wh = { at, value: summary?.hourBudget?.allowanceWh };\n    } else if (type === 'influx-temperatures') {\n        for (const { key, at, sensor, value } of msg.payload) {\n            if (Object.hasOwn(temperatureMaxAge, key)) samples[key] = { at, sensor, value };\n        }\n    } else {\n        return null;\n    }\n    context.set('samples', samples);\n    return null;\n}\n\nconst origin = env.get('VICTRON_INFLUX_URL')?.trim();\nconst org = env.get('VICTRON_INFLUX_ORG')?.trim();\nconst bucket = env.get('VICTRON_INFLUX_BUCKET')?.trim();\nconst token = env.get('VICTRON_INFLUX_TOKEN')?.trim();\nif (!origin || !org || !bucket || !token) {\n    node.status({ fill: 'grey', shape: 'ring', text: 'not configured' });\n    return null;\n}\nif (!/^https?:\\/\\/(?:[a-z\\d.-]+|\\[[a-f\\d:]+\\])(?::\\d+)?\\/?$/i.test(origin) || /[\\r\\n]/.test(token)) {\n    node.status({ fill: 'red', shape: 'ring', text: 'invalid Influx configuration' });\n    return null;\n}\nconst pending = context.get('pending');\nif (pending !== undefined) {\n    if (now - pending > 15_000) {\n        context.set('pending', undefined);\n        context.set('nextWrite', now + 60_000);\n        node.status({ fill: 'red', shape: 'dot', text: 'no response' });\n    }\n    return null;\n}\nif (now < (context.get('nextWrite') ?? 0)) return null;\n\nconst samples = context.get('samples') || {};\nconst timestamp = Math.floor(now / 1000);\nconst fresh = (sample, age) => Number.isFinite(sample?.value) && Number.isFinite(sample.at) &&\n    sample.at > 0 && sample.at <= now && now - sample.at <= age;\nconst escapeTag = s => s.replace(/[\\\\ ,=]/g, '\\\\$&');\nconst lines = [];\n\nfor (const [key, maxAge] of Object.entries(temperatureMaxAge)) {\n    const sample = samples[key];\n    if (fresh(sample, maxAge) && typeof sample.sensor === 'string' && sample.sensor && !/[\\r\\n]/.test(sample.sensor)) {\n        lines.push(`gx_temperature,sensor=${escapeTag(sample.sensor)} celsius=${sample.value} ${timestamp}`);\n    }\n}\nfunction addFields(measurement, keys) {\n    const fields = keys.filter(key => fresh(samples[key], 30_000)).map(key => `${key}=${samples[key].value}`);\n    if (fields.length) lines.push(`${measurement} ${fields.join(',')} ${timestamp}`);\n}\naddFields('gx_electrical', ['grid_w', 'battery_soc', 'battery_w', 'ess_setpoint_w']);\naddFields('gx_hour_budget', ['used_wh', 'allowance_wh']);\nif (!lines.length) return null;\n\ncontext.set('pending', now);\ncontext.set('nextWrite', now + 10_000);\nreturn {\n    topic: 'influx-result',\n    influxRequest: now,\n    url: `${origin.replace(/\\/$/, '')}/api/v2/write?org=${encodeURIComponent(org)}&bucket=${encodeURIComponent(bucket)}&precision=s`,\n    headers: { Authorization: `Token ${token}`, 'Content-Type': 'text/plain; charset=utf-8' },\n    requestTimeout: 5000,\n    followRedirects: false,\n    payload: lines.join('\\n')\n};\n} finally {\n    if (__perfStart !== null) {\n        const ms = Number(__perfProcess.hrtime.bigint() - __perfStart) / 1e6;\n        const now = Date.now();\n        const state = __perfProcess.perfNodes ??= { since: now, nodes: Object.create(null) };\n        if (now - state.since >= 86400000) {\n            state.since = now;\n            state.nodes = Object.create(null);\n        }\n        let entry = state.nodes[\"Influx writer\"];\n        if (!entry && Object.keys(state.nodes).length < 100) {\n            entry = state.nodes[\"Influx writer\"] = { calls: 0, totalMs: 0, maxMs: 0, lastMs: 0, since: state.since };\n        }\n        if (entry) {\n            entry.calls++;\n            entry.totalMs += ms;\n            entry.maxMs = Math.max(entry.maxMs, ms);\n            entry.lastMs = ms;\n        }\n    }\n}",
+    "outputs": 1,
+    "wires": [
+      [
+        "influx-request"
+      ]
+    ],
+    "x": 830,
+    "y": 5080,
+    "libs": [
+      {
+        "var": "__perfProcess",
+        "module": "process"
+      }
+    ]
+  },
+  {
+    "id": "influx-tick",
+    "type": "inject",
+    "z": "995ac4ed6222a706",
+    "name": "Write Influx batch",
+    "repeat": "10",
+    "once": true,
+    "onceDelay": "1",
+    "props": [
+      {
+        "p": "topic",
+        "vt": "str"
+      }
+    ],
+    "topic": "influx-tick",
+    "wires": [
+      [
+        "influx-writer"
+      ]
+    ],
+    "x": 180,
+    "y": 5080
+  },
+  {
+    "id": "influx-grid-summary",
+    "type": "change",
+    "z": "995ac4ed6222a706",
+    "name": "Influx grid summary",
+    "rules": [
+      {
+        "t": "set",
+        "p": "topic",
+        "pt": "msg",
+        "to": "influx-grid-summary",
+        "tot": "str"
+      }
+    ],
+    "wires": [
+      [
+        "influx-writer"
+      ]
+    ],
+    "x": 440,
+    "y": 5040
+  },
+  {
+    "id": "influx-request",
+    "type": "http request",
+    "z": "995ac4ed6222a706",
+    "name": "Write to InfluxDB",
+    "method": "POST",
+    "url": "",
+    "ret": "txt",
+    "paytoqs": "ignore",
+    "tls": "",
+    "persist": false,
+    "senderr": true,
+    "headers": [],
+    "wires": [
+      [
+        "influx-writer"
+      ]
+    ],
+    "x": 1090,
+    "y": 5080
+  },
+  {
+    "id": "influx-request-error",
+    "type": "catch",
+    "z": "995ac4ed6222a706",
+    "name": "Influx transport error",
+    "scope": [
+      "influx-request"
+    ],
+    "uncaught": false,
+    "wires": [
+      [
+        "influx-writer"
+      ]
+    ],
+    "x": 590,
+    "y": 5120
+  },
+  {
+    "id": "influx-battery-soc",
+    "type": "victron-input-battery",
+    "z": "995ac4ed6222a706",
+    "name": "Influx battery SOC",
+    "service": "com.victronenergy.battery/289",
+    "serviceObj": {
+      "service": "com.victronenergy.battery/289",
+      "name": "SmartShunt IP65 300A"
+    },
+    "path": "/Soc",
+    "pathObj": {
+      "path": "/Soc",
+      "type": "float",
+      "name": "State of charge (%)"
+    },
+    "onlyChanges": false,
+    "roundValues": "1",
+    "wires": [
+      [
+        "influx-writer"
+      ]
+    ],
+    "x": 180,
+    "y": 5120
+  },
+  {
+    "id": "influx-battery-power",
+    "type": "victron-input-battery",
+    "z": "995ac4ed6222a706",
+    "name": "Influx battery power",
+    "service": "com.victronenergy.battery/289",
+    "serviceObj": {
+      "service": "com.victronenergy.battery/289",
+      "name": "SmartShunt IP65 300A"
+    },
+    "path": "/Dc/0/Power",
+    "pathObj": {
+      "path": "/Dc/0/Power",
+      "type": "float",
+      "name": "Battery power (W)"
+    },
+    "onlyChanges": false,
+    "roundValues": "1",
+    "wires": [
+      [
+        "influx-writer"
+      ]
+    ],
+    "x": 180,
+    "y": 5160
+  },
+  {
+    "id": "influx-grid-power",
+    "type": "victron-input-system",
+    "z": "995ac4ed6222a706",
+    "name": "Influx grid power",
+    "service": "com.victronenergy.system/0",
+    "serviceObj": {
+      "service": "com.victronenergy.system/0",
+      "name": "Venus system"
+    },
+    "path": "/Ac/Grid/L1/Power",
+    "pathObj": {
+      "path": "/Ac/Grid/L1/Power",
+      "type": "float",
+      "name": "Grid L1 (W)"
+    },
+    "onlyChanges": false,
+    "roundValues": "0",
+    "wires": [
+      [
+        "influx-writer"
+      ]
+    ],
+    "x": 180,
+    "y": 5200
   }
 ]

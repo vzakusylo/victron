@@ -47,6 +47,7 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 - PIN-REVIEW-ACTION (after #260): Open a follow-up PR pinning only `.github/workflows/claude-code-review.yml`. The owner merges it as admin because Claude requires the workflow to match the default branch and cannot review its own workflow change.
 
 
+
 ### Plan 2026-12-05 (owner: "implement performance, grid control, Test GX speed-up")
 One PR at a time, in this order; each opens as a draft, Claude reviews before merge.
 1. **GRID-HOUR-BUDGET** — in progress, branch `grid-hour-budget` (Herdr worker). Hour-budget controller per
@@ -248,6 +249,8 @@ Paths below are relative to `/data/home/nodered` unless absolute. Local Docker/T
 
 ### Needs owner decision (skipped by the Herdr loop, follow up later)
 
+- **VIRTUAL-DEVICES-HP-POWER** — Heat-pump power needs an owner-only GX palette upgrade from 1.6.31 to at least 1.6.65; defer the virtual meter until then.
+- **INFLUX-BACKUP** — Decide where to back up the owner-managed InfluxDB, how often to run backups, and how to verify restores.
 - **F3-VOKSEN-RULE** — Use outdoor or room temperature, what should happen in the -10 to -9 °C gap, what hysteresis should apply, and what is Switch 4 for?
 - **P-A1** — Should the GX owner-approval page proceed to threat modeling, and which actions should it cover first?
 - **P-H1** — Should Herdr start through a hidden scheduled task, and when can logoff or reboot validation be done?
@@ -302,6 +305,10 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
+- **VIRTUAL-DEVICES** — #268, `d#294 · i#128`: publish air-monitor room, outdoor and boiler temperatures on the GX.
+- **VENUS-GRAFANA** — #268, `d#294 · i#128`: opt-in InfluxDB writer and provisioned read-only Grafana dashboard.
+- **HOUR-BUDGET-LIVE-CHECK** — #268, `d#294 · i#128`: [read-only observations](docs/perf/hour-budget-live-2026-12-06.md); the owner ended monitoring before the 22:00 UTC check.
+
 - PIN-ACTIONS-SHA (#260, d#293 · i#126; owner priority 1, 2026-12-06): Pinned external workflow actions to release commits except the unchanged Claude review workflow, and added weekly Dependabot updates and a regression test.
 
 **MEMORY-ROOT-CAUSE** (#259, d#293 unchanged, i#125) — [24-hour capture](docs/perf/memory-2026-12-06.md):
@@ -317,7 +324,7 @@ No production fix justified; recommend seven uninterrupted days to investigate h
 | 3 · GRID-USAGE-MONITOR | Observe hourly imports, distinct daily peaks, allowance overruns and time above setpoint. Retain 62 days and distinguish repeated DST hours. |
 | 4 · STUA-COLD | Add opt-in cold target and grid-risk switch-on guard, with a Test GX matrix scenario. |
 | 5 · Herdr worker gate | Defer auto-merge while the matching worker is working or blocked, or its status cannot be established. |
-| 6 · GX-CPU-100 | Preserve control cadence and cut redundant controller, heat-pump, health and analytics work. Warn only for sustained CPU load. Live follow-up pending. |
+| 6 · GX-CPU-100 | In progress (`gx-cpu-followup`, d#293): [live measurements and proposed fix](docs/perf/gx-cpu-after-d293.md). Node 01 still runs at 6.55 calls/s and 5.72% of one core in measured function time; split cache-only telemetry ingestion from controller ticks after verifying freshness and peak preservation. |
 | 7 · DVCC-INTEGER-FEEDBACK | Write and verify whole amps without weakening true mismatch alarms; update three CHG-1 scenarios. |
 
 - F9-HOUR-BUDGET-PEAK removed by owner 6 Dec; grid controller keeps its current tariff-derived allowances and caps.
