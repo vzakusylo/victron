@@ -44,7 +44,6 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 
 ## 3. Production backlog
 
-- **DAY-WRITER-ONSTOP** — In progress: `day-writer-onstop`. Urgent regression from #253: restore automation and air-quality logging by moving timer cleanup to On Stop.
 
 ### Plan 2026-12-05 (owner: "implement performance, grid control, Test GX speed-up")
 One PR at a time, in this order; each opens as a draft, Claude reviews before merge.
@@ -207,7 +206,6 @@ after on the GX (NR1 table). Grid control (energy controller) is the top priorit
 | F3-TEMPS-CHART | Temperatures chart: hide Temp hp, retain Stair, connect readings | Done in #241, d#282 | Keep Temp hp outside the chart; join room readings up to 30 minutes apart. Stair follows the existing private Tuya room catalogue. |
 | F3-STUA-HUN | Stua heat-pump socket controls and opt-in thermostat | Done in #241, d#282 | Private Tuya mapping, confirmed state, stale-sensor and offline guards, and ten-minute minimum on/off time. |
 | F3-VOKSEN-RULE | Voksen heater rule by temperature | open | Below -10 °C: Switch 3; -9 to 0 °C: Switch 2; above 0 °C: Switch 1 (one switch on at a time). To confirm before building: which temperature (outdoor or room), the gap between -10 and -9 °C, hysteresis, and what Switch 4 is for. |
-| F6-HEATPUMP | Evaluate remaining recorder savings | open | Synthetic fixture: 54,546 B/day before existing hourly gzip, 15,378 B/day after; already compacted. |
 | F6-AIR | Buffer and compress air history | in progress (#253) | No day files existed Nov 29–Dec 5; five available Nov 13–22 files totaled 181,538 → 45,316 bytes (75% smaller). At one row/minute the synthetic writer fixture gives 41,440 → 9,603 bytes/day. Keep CSV, batch every 20 seconds, gzip closed days, retain 400 prior days; dashboard, sensor history, archives, offload, and fixture accept both formats. |
 | F6-EVENTS | Buffer and compress automation and sensor events | in progress (#253) | GX Nov 29–Dec 5 (Dec 5 partial): automation JSONL 18,361–78,237 bytes/day, 351,610 → 30,654 bytes (91%); sensor JSONL 13,950–24,144 bytes/day, 124,387 → 12,800 bytes (90%). Synthetic compressed automations: 29,210 → 1,846 bytes/day; sensor events: 18,881 → 649. Batch automation and local sensor appends every 20 seconds; cloud batches after pagination. Preserve PIR transitions and other changed data; keep the cloud backfill window plain. Separate notification and curve files unchanged. |
 | F6-ENERGY | Evaluate remaining energy log savings | open | Estimate ~1.2 KB/day in hourly CSV; no new legacy text growth. |
@@ -275,6 +273,9 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+- **DAY-WRITER-ONSTOP** — `d#290` / `i#122`: restore the automation and air-quality writers after #253 and report failed deploy health once per run. On deploy run `47601661205`, the two Tuya key errors repeated once each at startup; run `47597513478` already showed both on `d#288`, and neither node's configuration changed in #253. No Tuya change.
+- **F6-HEATPUMP** — `d#290` / `i#122`: 2,880 synthetic node 36 samples with 40 DPs (one changes) yielded 79,480 B/day plain, 15,824 B/day with existing hourly gzip and 1,599 B/day with hypothetical daily gzip. Daily packing would save another 14,225 B/day (~5.2 MB/year for this fixture) but remove per-hour access (up to 3,350 B inflated per hour now vs. 79,480 B for a whole day) and require changes to readers and archive tooling. Keep the hourly format; no live GX measurement.
 
 - **LOAD-PROFILES-LEARN** — #252, `d#288` / `i#120`: owner-labelled oven, hob, microwave, kettle and coffee maker
   fixtures. The cadence-aware audit matched 9/14 annotated edges; eight fixtures remain synthetic

@@ -19,6 +19,8 @@ $global:poll = 0
 function gh {
     $global:LASTEXITCODE = 0
     $a = $args -join ' '
+    if ($a -like 'run list*') { return (ConvertTo-Json -InputObject @($fx.deploys) -Compress) }
+    if ($a -like 'run view*') { return $fx.deployLogs."$($args[2])" }
     if ($a -like 'pr list*') { return ($fx.prs | Select-Object number, isDraft, @{n='headRefName';e={'b'}} | ConvertTo-Json -AsArray -Compress) }
     if ($a -like 'pr view*') {
         $n = [int]$args[2]; $p = $fx.prs | Where-Object number -eq $n
@@ -51,7 +53,7 @@ function run(fixture, { once = true, noAuto = false, state, mergeFails = false }
         encoding: 'utf8',
         timeout: 60_000,
         env: {
-            ...process.env, LOOP_FIXTURE: JSON.stringify({ workers: [], agents: [], commits: [0], prs: [], ...fixture }),
+            ...process.env, LOOP_FIXTURE: JSON.stringify({ workers: [], agents: [], commits: [0], prs: [], deploys: [], ...fixture }),
             LOOP_SCRIPT: loop, LOOP_STATE: dir, LOOP_ROOT: root,
             LOOP_ONCE: once ? '1' : '', LOOP_NOAUTO: noAuto ? '1' : '', LOOP_MERGE_FAILS: mergeFails ? '1' : '',
         },
@@ -61,6 +63,38 @@ function run(fixture, { once = true, noAuto = false, state, mergeFails = false }
 }
 
 const green = ['SUCCESS', 'SUCCESS', 'SKIPPED'];
+
+test('failed deploy health reports the total, first three owned errors, and deploy outcome once across restarts', { skip: !hasPwsh }, t => {
+    const fx = {
+        deploys: [{ databaseId: 51, headSha: '0123456789', status: 'completed', conclusion: 'failure' }],
+        deployLogs: { 51: [
+            'deploy\tUNKNOWN STEP\t2026-12-06T04:39:39Z   HEALTH_OUTCOME: failure',
+            'deploy\tUNKNOWN STEP\t2026-12-06T04:39:48Z   DEPLOY_OUTCOME: success',
+            ...[1, 2, 3, 4].map(i => `deploy\tUNKNOWN STEP\t2026-12-06T04:39:48Z | owned-error | id${i} | Node${i} | Error &#124; detail | first | last | ${i} |`),
+            '| classified-warning | warn | Warning | Ignore | first | last | 99 |'
+        ] }
+    };
+    const first = run(fx);
+    t.after(() => rmSync(first.dir, { recursive: true, force: true }));
+    assert.match(first.out, /DEPLOY 0123456 health FAILED: 10 new error\(s\): Node1 Error \| detail; Node2 Error \| detail; Node3 Error \| detail \(deploy outcome: success\)/);
+    assert.doesNotMatch(first.out, /Node4|Warning/);
+    assert.match(readFileSync(join(first.dir, 'herdr-loop.seen'), 'utf8'), /^deploy51\r?$/m);
+    assert.match(run(fx, { state: first.dir }).out, /^no events/m);
+});
+
+test('successful deploys and failed runs with green health produce no deploy event', { skip: !hasPwsh }, t => {
+    const { out, dir } = run({
+        deploys: [
+            { databaseId: 52, status: 'completed', conclusion: 'success' },
+            { databaseId: 53, status: 'completed', conclusion: 'failure' },
+            { databaseId: 54, status: 'in_progress' }
+        ],
+        deployLogs: { 52: ['HEALTH_OUTCOME: success'], 53: ['HEALTH_OUTCOME: success'], 54: ['HEALTH_OUTCOME: failure'] }
+    });
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    assert.match(out, /^no events/m);
+    assert.equal(existsSync(join(dir, 'herdr-loop.seen')), false);
+});
 
 test('loop script documents the auto-merge rule and the seen-state file', () => {
     const s = readFileSync(loop, 'utf8');
