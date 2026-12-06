@@ -140,7 +140,7 @@ function gridLiveWiring(flows, check = false) {
         id: 'grid-line-voltage-01', type: 'victron-input-vebus', name: 'Grid L1 voltage',
         service: writer.service, serviceObj: writer.serviceObj, path: voltagePath,
         pathObj: { path: voltagePath, type: 'float', name: 'Active AC input L1 voltage (V)' },
-        roundValues: '1', y: 256, wires: [['e4766632305fb432']]
+        roundValues: '1', y: 256
     });
     const dashboard = flows.find(node => node.id === 'grid-control-status-01');
     reconcile(dashboard && {

@@ -6,11 +6,15 @@ function installInfluxWriter(flows, z) {
     const battery = flows.find(n => n.id === '07c74490cafdc55a');
     const temperatures = flows.find(n => n.id === 'virtual-temperatures');
     if (!grid || !gridPower || !battery || !temperatures) throw new Error('Influx writer requires GX telemetry sources');
+    const gridReader = {
+        id: 'influx-grid-power', type: 'victron-input-system', z, name: 'Influx grid power',
+        service: gridPower.service, serviceObj: gridPower.serviceObj, path: gridPower.path, pathObj: gridPower.pathObj,
+        onlyChanges: false, roundValues: gridPower.roundValues, wires: [[id]], x: 180, y: 5200
+    };
     const tick = 'influx-tick';
     const request = 'influx-request';
     const summary = 'influx-grid-summary';
     grid.wires[9].push(summary);
-    gridPower.wires[0].push(id);
     temperatures.outputs++;
     temperatures.wires.push([id]);
     const nodes = [
@@ -23,6 +27,7 @@ function installInfluxWriter(flows, z) {
             paytoqs: 'ignore', tls: '', persist: false, senderr: true, headers: [], wires: [[id]], x: 1090, y: 5080 },
         { id: 'influx-request-error', type: 'catch', z, name: 'Influx transport error',
             scope: [request], uncaught: false, wires: [[id]], x: 590, y: 5120 },
+        gridReader,
         ...[['soc', 'SOC', '/Soc', 'State of charge (%)'], ['power', 'power', '/Dc/0/Power', 'Battery power (W)']]
             .map(([key, label, path, pathName], index) => ({
                 id: `influx-battery-${key}`, type: 'victron-input-battery', z, name: `Influx battery ${label}`,
@@ -32,7 +37,7 @@ function installInfluxWriter(flows, z) {
             }))
     ];
     flows.push(...nodes);
-    return nodes.length + 3;
+    return nodes.length + 2;
 }
 
 module.exports = { installInfluxWriter };
