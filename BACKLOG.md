@@ -262,6 +262,7 @@ Paths below are relative to `/data/home/nodered` unless absolute. Local Docker/T
 
 | From | Item |
 |---|---|
+| #268 | **GRAFANA-FOLLOWUP** — in progress: `grafana-followup`; Grafana env helper, Influx telemetry sources and pacing, boiler temperature type. |
 | #55 | 2f charging follow-ups: CHG-1 `MaxChargeCurrent` integer type check; restore race in `scenario-controller.js` `restore()`. Check whether #72 / #74 covered them. |
 | #56 | 9f UI follow-ups: page inventory stores the deploy stamp; expected errors bound to `127.0.0.1:1881`. Check whether #72 covered them. |
 
