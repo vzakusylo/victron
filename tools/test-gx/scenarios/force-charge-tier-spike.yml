@@ -38,6 +38,7 @@
   # Imported CT is prescribed, not an emulated response; the B6 case above tests the closed loop.
   faketime: '@2026-12-04 23:34:55'
   controller: {"protection":{"exportGuardEnabled":false}}
+  observe: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint"}]
   initial: {"inputs":{"batt_v":53,"consumed_ah":-105,"grid_w":4903,"grid_sample_dither_w":1,"load_w":4733,"pv_w":0}}
   steps:
     - when: 0s
@@ -47,6 +48,8 @@
     - when: 52s
       inputs: {"grid_w":6113,"load_w":4691}
       settle: 0s
+      expect:
+        grid: [{"path":"gridLiveView.tierW","equals":5000}]
     - when: 66s
       inputs: {"grid_w":4991,"load_w":4758}
       settle: 55s
