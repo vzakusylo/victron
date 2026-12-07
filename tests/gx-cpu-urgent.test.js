@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { loadNode, ROOT } = require('./harness');
-const { poll } = require('../tools/tuya-local-poll');
+const { poll, createPollWorker } = require('../tools/tuya-local-poll');
 
 const MIN = 60000;
 const at = Date.parse('2026-12-07T14:00:00Z');
@@ -18,7 +18,34 @@ test('generated Devices flow loads the Tuya poll module on a production tick', (
     assert.ok(devices.libs.some(lib => lib.var === 'deviceModule' && lib.module === 'module'));
     let polled = 0;
     const node = loadNode('50 Devices model.js', undefined, undefined, {
-        deviceModule: { createRequire: () => () => ({ async poll() { polled++; } }) }
+        deviceModule: { createRequire: () => () => ({ async requestPoll() { polled++; } }) }
+    });
+
+    test('Tuya poll worker survives successful polls, coalesces requests and is replaced after a crash', async () => {
+        const children = [];
+        const worker = createPollWorker(() => {
+            const child = Object.assign(new EventEmitter(), {
+                connected: true, channel: { unref() {} }, unref() {}, send() {},
+                disconnect() { this.connected = false; }
+            });
+            children.push(child);
+            return child;
+        });
+        const complete = child => child.emit('message', { type: 'poll-result' });
+        const first = worker.requestPoll();
+        assert.equal(worker.requestPoll(), first);
+        complete(children[0]);
+        await first;
+        const second = worker.requestPoll();
+        assert.equal(children.length, 1);
+        children[0].emit('exit', 1, null);
+        await assert.rejects(second, /worker exited/);
+        const third = worker.requestPoll();
+        assert.equal(children.length, 2);
+        complete(children[1]);
+        await third;
+        worker.stopWorker();
+        assert.equal(children[1].connected, false);
     });
     node.run({ topic: 'tick' }, { now: at });
     assert.equal(polled, 1);

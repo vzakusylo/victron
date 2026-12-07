@@ -32,7 +32,7 @@
 // 2. d#152: every device of the Smart Life account (owner: "find all sensors in Smart Life and
 //    migrate them to Devices"), from grid-control-config/tuya-devices-meta.json (no keys, made by
 //    tools/tuya-devices-setup.js): mains devices are read on the local network by
-//    tools/tuya-local-poll.js in-process (every 2 min), sleeping battery sensors by
+//    one persistent tools/tuya-local-poll.js child (every 2 min), sleeping battery sensors by
 //    tools/tuya-local-sensors.js on their beacon. Values decoded with the DP map of the setup.
 //    Devices offline in Smart Life at setup are listed separately. flow `deviceBatteries` feeds the
 //    battery mails of 47.
@@ -513,9 +513,9 @@ if (msg.topic === 'tick' && env.get('VICTRON_LOCAL_TUYA_POLL') !== 'false') {
     try {
         if (typeof deviceModule === 'undefined') throw new Error('Node-RED module binding is missing');
         const requireTool = deviceModule.createRequire(TOOLS_DIR + '/tuya-local-poll.js');
-        const { poll } = requireTool('./tuya-local-poll.js');
-        if (typeof poll !== 'function') throw new Error('Tuya poll module does not export poll');
-        poll().catch(error => node.warn('Local Tuya poll failed: ' + (error.code || error.name)));
+        const { requestPoll } = requireTool('./tuya-local-poll.js');
+        if (typeof requestPoll !== 'function') throw new Error('Tuya poll module does not export requestPoll');
+        requestPoll().catch(error => node.warn('Local Tuya poll failed: ' + error.message));
         if (context.get('devicesLocalPollUnavailable')) context.set('devicesLocalPollUnavailable', false);
     } catch (error) {
         if (!context.get('devicesLocalPollUnavailable')) {
