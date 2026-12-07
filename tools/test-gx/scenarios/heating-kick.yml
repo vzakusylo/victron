@@ -52,7 +52,13 @@
             applied: true
     - when: 28m
       settle: 0s
-      expect: {"writes":[]}
+      expect:
+        writes: []
+        view:
+          - path: "heat.kick.phase"
+            equals: null
+          - path: "heat.pumpMode"
+            equals: "Silent"
     - when: 30m
       settle: 10s
       expect:

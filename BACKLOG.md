@@ -30,7 +30,7 @@ Updated 2026-12-07.
 
 | PR | Branch | Task | State / next step |
 |---|---|---|---|
-| #281 | `testgx-heavy-load` | TESTGX-HEAVY-LOAD | Awaiting CI and review. |
+| — | `hp-scenarios` | HP-SCENARIOS | In progress; #281 merged. |
 
 ## 2. Deploy
 
@@ -61,7 +61,7 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 | 7 | PERF-HEAVY-CONTROLLERS | Node 40 forecast work reduced; node 01 control unchanged. Synthetic results below; live timing not measured. |
 | 8 | MONITOR-24H (AI1) | Off-GX read-only digest, mail and timer provided; owner staging and activation remain in Priority 1 questions. |
 | 9 | TESTGX-HEAVY-LOAD | Replay the checked-in winter over-tier capture; retain B6 closed-loop FORCE-CHARGE timing. Additional captures remain in Priority 1 questions. |
-| 10 | HP-SCENARIOS | Extend T1 space-heating coverage: defrost, curve follow and restore, and kick. DHW scenarios are Priority 2. |
+| 10 | HP-SCENARIOS | Extend the space-heating Test GX scenarios to verify that boost restores the owner's curve before Silent, and kick cooldown is visibly Silent. Existing defrost/recovery coverage stays in place; DHW is Priority 2. |
 | 11 | G2-SAFE | Design freshness before changing stale-grid behavior (see below). |
 | 12 | PERF-MEMORY-2 | Owner runs the documented 24-hour memory capture. |
 | 13 | F3-VOKSEN-RULE | Implement the owner-approved temperature rule for heater `4-433` (Voksen sover); see the rule and test plan below. |
@@ -309,6 +309,10 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+- **HP-SCENARIOS (space heating)** — `d#300 · i#141`. Test GX checks that lag-driven boost restores the owner
+  curve before the mode returns to Silent, and that the flat-supply kick leaves the pump in Silent during cooldown.
+  Existing defrost and recovery coverage is unchanged; no production or DHW changes.
 
 - **TESTGX-HEAVY-LOAD (available capture)** — #281, `d#300 · i#140`. Replayed the checked-in winter hour second by
   second in the harness and replayed its excursion as plateaus in Test GX. The existing closed-loop B6
