@@ -704,6 +704,16 @@ image download/load and Compose startup after. Job time excludes runner queues.
 | `heating-warmup.yml` | 162 / 43 | 213 / 218 | 413 / 283 |
 | `trivial.yml` | 179 / 32 | 7 / 3 | 219 / 56 |
 
+### CI-FAST-2: parallel stacks per runner
+
+The [previous full run](https://github.com/vzakusylo/victron/actions/runs/47799414310)
+took 16:40. Its warm image job took 1:01, and the last shard waited over eight
+minutes after the images were ready. The matrix now starts up to three isolated
+stacks per runner in 19 jobs. Each lane uses a separate Compose project, volume,
+and localhost ports; short files still share one lane and its per-scenario reset.
+No scenario assertions or faketime rates change. Compare cold and warm end-to-end
+time, image job time, and the slowest lane startup and scenario time in Actions.
+
 ## Fixture isolation and verification
 
 The fixture runs Node-RED, Venus and Mosquitto on an internal network. A

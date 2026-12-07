@@ -53,8 +53,8 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 | Order | ID | Next work |
 |---:|---|---|
 | 1 | HEALTH-D297 | `Device not connected` warns for every managed Tuya node, at any time (#275). See Done for the archived replay. |
-| 2 | HERDR-LOOP-HELP | Follow up on HERDR-LOOP (#251): ask workers for status, surface `NEED-CLAUDE:`, and always set auto-merge once the gate is met. |
-| 3 | CI-FAST-2 | Continue 8p / T1 and T2–T5 (#253, #273). Full Test GX target <10 min (20:03 measured in #273). Rebalance by measured shard time and reuse/reset one stack per file (old T1 step 4). Accelerate only long waits that do not affect timing assertions; restore 60-minute timeouts and measure cold and warm runs. |
+| 2 | HERDR-LOOP-HELP | Delivered in #275 (`health-d297`); see Done. |
+| 3 | CI-FAST-2 | In progress in #275 (`health-d297`). Full Test GX target <10 min (20:03 measured in #273). Rebalance by measured shard time and reuse/reset one stack per file (old T1 step 4). Accelerate only long waits that do not affect timing assertions; restore 60-minute timeouts and measure cold and warm runs. |
 | 4 | DEPLOY-FAST-FEEDBACK | Replace the fixed 60-minute window with an early stable PASS/WARN (e.g. 15 minutes) and fast FAIL. Include links and per-check results in deploy mail and the Health page; F1-DEPLOY-HEALTH persistence already shipped in #273. |
 | 5 | TIMER-AUDIT | Inventory every inject, `setInterval`, `setTimeout` and Victron input rate. Record calls/s and ms/call from the perf log in `docs/perf/`; slow down or combine non-control timers without altering decisions. |
 | 6 | NR1-CALL-RATE-VERIFY | Owner-run NR1 after d#297: compare node 01 calls/s, ms/call and CPU with the 5.2 h profile (6.8 calls/s, 7.9 ms/call). NR1-CALL-RATE routing shipped in #273. |
@@ -291,6 +291,9 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+**HERDR-LOOP-HELP (#275, d#297 · i#134):** Prompt quiet working workers for status, surface new `NEED-CLAUDE:`
+lines and blocked screen excerpts, and keep the Herdr loop as a fallback for worker-driven auto-merge.
 
 - **HEALTH-D297 / DEPLOY-HEALTH-D297** — #275, `d#297 · i#134`. Archived run 47780540374 had one WARN and
   twelve FAIL samples; `node-errors` was the only failing check. The boiler valve's `Device not connected`

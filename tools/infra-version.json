@@ -803,7 +803,7 @@
       "i": 134,
       "date": "2026-12-07",
       "pr": 275,
-      "what": "Warn on Tuya disconnect errors and refresh the delivery plan"
+      "what": "Warn on Tuya disconnects, surface Herdr worker help, and parallelize Test GX"
     }
   ]
 }

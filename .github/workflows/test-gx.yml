@@ -256,20 +256,31 @@ jobs:
     needs: build
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        # Slow files stay parallel; the short fixtures below share the existing per-scenario reset/cleanup.
-        files: [grid-reaction.yml, grid-reaction-peak.yml, grid-reaction-tracking.yml, grid-hour-budget.yml, grid-hour-budget-late.yml, grid-hour-budget-compat.yml,
-                heat-pump-er03.yml, heat-pump-er03-guards.yml, heat-pump-er03-valve-guards.yml,
-                grid-edges.yml, grid-edges-spring.yml, grid-edges-autumn.yml, grid-edges-stale-ct.yml,
-                charging-force.yml, charging-force-limiter.yml, charging-force-voltage.yml, charging-guards.yml, charging-guards-forecast.yml,
-                dhw-schedule.yml, charging-support.yml, charging-support-export.yml, heating-review.yml, heat-pump-deploy.yml, heating-curve-follow.yml,
-                grid-stale-inputs.yml, charging.yml, dhw-defrost.yml, anenji-inverter.yml, charging-forecast.yml, heating-warmup.yml, force-charge-tier-spike.yml,
-                heating-curve-monitor.yml, stua-socket.yml, stua-cold.yml, dhw-protection.yml, grid-tariff.yml, heating-defrost.yml, grid-feedback.yml,
-                heating-kick.yml, heating-operator-controls.yml, heat-pump-idle.yml, heating-band.yml,
-                'bms-watchdog.yml,defrost-outdoor.yml,grid-heartbeat.yml,grid-isolation.yml,rooms.yml,trivial.yml']
+        # Measured against 47799414310: keep the longest jobs light and avoid a second runner wave.
+        # Semicolons separate parallel stacks; commas share one stack and its existing scenario reset.
+        files: ['charging.yml;charging-force-voltage.yml',
+                'dhw-schedule.yml;heating-band.yml',
+                'grid-hour-budget.yml;heat-pump-idle.yml',
+                'heating-review.yml;heating-kick.yml',
+                'heating-curve-follow.yml;heating-operator-controls.yml',
+                'heat-pump-deploy.yml;grid-reaction-peak.yml',
+                'grid-hour-budget-compat.yml;grid-hour-budget-late.yml',
+                'grid-reaction-tracking.yml;grid-edges.yml',
+                'grid-stale-inputs.yml;grid-edges-spring.yml',
+                'grid-reaction.yml;grid-edges-stale-ct.yml',
+                'charging-support-export.yml;grid-feedback.yml',
+                'charging-support.yml;heating-defrost.yml',
+                'heat-pump-er03-valve-guards.yml;grid-tariff.yml',
+                'charging-guards-forecast.yml;stua-socket.yml;stua-cold.yml',
+                'anenji-inverter.yml;dhw-protection.yml;heat-pump-er03.yml',
+                'charging-guards.yml;heating-curve-monitor.yml;grid-edges-autumn.yml',
+                'dhw-defrost.yml;heating-warmup.yml;force-charge-tier-spike.yml',
+                'charging-forecast.yml;charging-force.yml;heat-pump-er03-guards.yml',
+                'charging-force-limiter.yml;bms-watchdog.yml,defrost-outdoor.yml,grid-heartbeat.yml,grid-isolation.yml,rooms.yml,trivial.yml']
     permissions:
       contents: read
     steps:
@@ -279,13 +290,20 @@ jobs:
           SELECTED: ${{ needs.build.outputs.selected-files }}
           SHARD: ${{ matrix.files }}
         run: |
-          IFS=, read -ra files <<< "$SHARD"
+          IFS=';' read -ra lanes <<< "$SHARD"
           selected=()
-          for file in "${files[@]}"; do
-            if [[ ",$SELECTED," == *",$file,"* ]]; then selected+=("$file"); fi
+          for lane in "${lanes[@]}"; do
+            IFS=, read -ra files <<< "$lane"
+            keep=()
+            for file in "${files[@]}"; do
+              if [[ ",$SELECTED," == *",$file,"* ]]; then keep+=("$file"); fi
+            done
+            if (( ${#keep[@]} )); then
+              selected+=("$(IFS=,; echo "${keep[*]}")")
+            fi
           done
           if (( ${#selected[@]} )); then
-            (IFS=,; echo "files=${selected[*]}") >> "$GITHUB_OUTPUT"
+            (IFS=';'; echo "files=${selected[*]}") >> "$GITHUB_OUTPUT"
           else
             echo "No changed scenario inputs for $SHARD; skipping this shard." >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -308,50 +326,12 @@ jobs:
         run: |
           docker load --input "$RUNNER_TEMP/test-gx-images.tar.zst"
           docker image inspect mqtt:latest "test-gx-nodered:$TEST_GX_TAG" > /dev/null
-      - name: Start Test GX stack
-        if: steps.selection.outputs.files != ''
-        id: stack
-        run: |
-          ssh-keygen -q -t ed25519 -N '' -C test-gx -f "$RUNNER_TEMP/test-gx-key"
-          cp "$RUNNER_TEMP/test-gx-key.pub" tools/test-gx/test_key.pub
-          if ! docker compose -p test-gx -f tools/test-gx/docker-compose.yml -f "$TEST_GX_COMPOSE_OVERRIDE" up -d --no-build; then
-            docker compose -p test-gx -f tools/test-gx/docker-compose.yml -f "$TEST_GX_COMPOSE_OVERRIDE" logs --no-color --tail 80 venus
-            exit 1
-          fi
-      - name: Wait for emulator and Node-RED
-        if: steps.selection.outputs.files != ''
-        run: |
-          node <<'NODE'
-          const urls = ['http://127.0.0.1:8081/state', 'http://127.0.0.1:1881/flows'];
-          const deadline = Date.now() + 300_000;
-          (async () => {
-            let lastError;
-            while (Date.now() < deadline) {
-              try {
-                for (const url of urls) {
-                  const remaining = deadline - Date.now();
-                  if (remaining <= 0) throw new Error('Readiness deadline reached');
-                  const response = await fetch(url, { signal: AbortSignal.timeout(Math.min(3000, remaining)) });
-                  if (!response.ok) throw new Error(`${url} returned HTTP ${response.status}`);
-                }
-                console.log('Emulator and Node-RED are ready.');
-                return;
-              } catch (error) {
-                lastError = error;
-                await new Promise(resolve => setTimeout(resolve, Math.max(0, Math.min(2000, deadline - Date.now()))));
-              }
-            }
-            throw new Error(`Test GX was not ready within 5 minutes: ${lastError?.message}`);
-          })().catch(error => {
-            console.error(error);
-            process.exitCode = 1;
-          });
-          NODE
       - name: Run selected scenarios
         if: steps.selection.outputs.files != ''
+        id: stack
         env:
           FILES: ${{ steps.selection.outputs.files }}
-        run: node tools/test-gx/run-scenarios.js --file "$FILES" --junit test-gx-artifacts/junit.xml
+        run: bash tools/test-gx/run-ci-shard.sh "$FILES"
       - name: Summarize JUnit results
         if: always() && steps.selection.outputs.files != ''
         env:
@@ -362,30 +342,31 @@ jobs:
           import pathlib
           import xml.etree.ElementTree as ET
 
-          report = pathlib.Path('test-gx-artifacts/junit.xml')
-          if not report.is_file():
-              with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as output:
-                  output.write('## Test GX scenarios\n\nJUnit report was not produced.\n')
-              raise SystemExit('JUnit report was not produced')
-          suite = ET.parse(report).getroot()
-          tests = int(suite.attrib['tests'])
-          failures = int(suite.attrib['failures'])
-          expected_failures = int(suite.attrib['skipped'])
-          lines = [
-              '## Test GX scenarios: ' + os.environ.get('FILES', ''),
-              '',
-              f'Scenarios: {tests - failures - expected_failures} passed, '
-              f'{failures} failed, {expected_failures} expected_fail',
-              '',
-          ]
-          for case in suite.findall('testcase'):
-              failure, skipped = case.find('failure'), case.find('skipped')
-              status = 'FAIL' if failure is not None else 'EXPECTED_FAIL' if skipped is not None else 'PASS'
-              detail = failure.get('message', '') if failure is not None else ''
-              if 'unexpected pass for expected_fail scenario' in detail:
-                  detail += ' - fixed? remove marker'
-              minutes = float(case.get('time', '0')) / 60  # T1: real minutes per scenario, to find the slow ones
-              lines.append(f"- **{status}** ({minutes:.1f} min) {case.get('name')}" + (f': {detail}' if detail else ''))
+          lines = []
+          failures = 0
+          for lane, files in enumerate(os.environ['FILES'].split(';')):
+              lines.extend([f'## Test GX scenarios: {files}', ''])
+              report = pathlib.Path(f'test-gx-artifacts/lane-{lane}/junit.xml')
+              if not report.is_file():
+                  lines.extend(['JUnit report was not produced.', ''])
+                  failures += 1
+                  continue
+              suite = ET.parse(report).getroot()
+              tests = int(suite.attrib['tests'])
+              failed = int(suite.attrib['failures'])
+              expected_failures = int(suite.attrib['skipped'])
+              failures += failed
+              lines.extend([f'Scenarios: {tests - failed - expected_failures} passed, '
+                            f'{failed} failed, {expected_failures} expected_fail', ''])
+              for case in suite.findall('testcase'):
+                  failure, skipped = case.find('failure'), case.find('skipped')
+                  status = 'FAIL' if failure is not None else 'EXPECTED_FAIL' if skipped is not None else 'PASS'
+                  detail = failure.get('message', '') if failure is not None else ''
+                  if 'unexpected pass for expected_fail scenario' in detail:
+                      detail += ' - fixed? remove marker'
+                  minutes = float(case.get('time', '0')) / 60
+                  lines.append(f"- **{status}** ({minutes:.1f} min) {case.get('name')}" + (f': {detail}' if detail else ''))
+              lines.append('')
           text = '\n'.join(lines) + '\n'
           print(text)
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as output:
@@ -393,28 +374,6 @@ jobs:
           if failures:
               raise SystemExit(1)
           PY
-      - name: Collect Test GX diagnostics
-        if: always() && (steps.stack.outcome == 'success' || steps.stack.outcome == 'failure')
-        run: |
-          mkdir -p test-gx-artifacts
-          failed=0
-          if ! docker compose -p test-gx -f tools/test-gx/docker-compose.yml -f "$TEST_GX_COMPOSE_OVERRIDE" logs --no-color \
-              > test-gx-artifacts/compose.log 2>&1; then
-            echo "::warning::Could not collect Compose logs."
-            failed=1
-          fi
-          if ! docker compose -p test-gx -f tools/test-gx/docker-compose.yml -f "$TEST_GX_COMPOSE_OVERRIDE" logs --no-color nodered \
-              > test-gx-artifacts/nodered.log 2>&1; then
-            echo "::warning::Could not collect Node-RED logs."
-            failed=1
-          fi
-          if ! curl --fail --silent --show-error --max-time 10 \
-              http://127.0.0.1:8081/writes > test-gx-artifacts/writes.json; then
-            echo "::warning::Could not collect the emulator /writes dump."
-            rm -f test-gx-artifacts/writes.json
-            failed=1
-          fi
-          exit "$failed"
       - name: Upload Test GX diagnostics
         if: always() && (steps.stack.outcome == 'success' || steps.stack.outcome == 'failure')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -423,9 +382,6 @@ jobs:
           path: test-gx-artifacts/
           retention-days: 14
           if-no-files-found: error
-      - name: Tear down Test GX stack
-        if: always() && (steps.stack.outcome == 'success' || steps.stack.outcome == 'failure')
-        run: docker compose -p test-gx -f tools/test-gx/docker-compose.yml -f "$TEST_GX_COMPOSE_OVERRIDE" down -v
 
   scenarios:
     if: always()

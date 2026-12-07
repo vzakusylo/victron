@@ -12,11 +12,13 @@ const composeSkip = probe.status === 0 ? false :
 if (process.env.CI && composeSkip) throw new Error(`Docker Compose is required for fixture isolation tests in CI: ${composeSkip}`);
 const cwd = path.join(ROOT, 'tools', 'test-gx');
 
-function config({ fixture = false, backup } = {}) {
+function config({ fixture = false, backup, ports } = {}) {
     const env = { ...process.env };
     for (const key of ['TEST_GX_BACKUP', 'TEST_GX_TAG', 'TEST_GX_PALETTE', 'TEST_GX_NODERED_VERSION',
-        'TEST_GX_SIM', 'COMPOSE_FILE', 'COMPOSE_PROFILES']) delete env[key];
+        'TEST_GX_SIM', 'COMPOSE_FILE', 'COMPOSE_PROFILES', 'TEST_GX_ADMIN_PORT', 'TEST_GX_SSH_PORT',
+        'TEST_GX_API_PORT', 'TEST_GX_DBUS_PORT', 'TEST_GX_WEB_PORT']) delete env[key];
     if (backup) env.TEST_GX_BACKUP = backup;
+    Object.assign(env, ports);
     const args = ['compose', '-p', 'test-gx-config-test', '-f', 'docker-compose.yml'];
     if (fixture) args.push('-f', 'docker-compose.fixture.yml');
     args.push('config', '--format', 'json');
@@ -72,4 +74,18 @@ test('the isolation override retains an explicitly selected backup source', { sk
     const parsed = JSON.parse(result.stdout);
     assert.equal(parsed.services.nodered.build.additional_contexts.backup, backup);
     assert.equal(parsed.networks.default.internal, true);
+});
+
+test('a parallel lane changes only the localhost side of fixture gateway ports', { skip: composeSkip }, () => {
+    const result = config({ fixture: true, ports: {
+        TEST_GX_ADMIN_PORT: '1981', TEST_GX_SSH_PORT: '2322', TEST_GX_DBUS_PORT: '3100',
+        TEST_GX_WEB_PORT: '8180', TEST_GX_API_PORT: '8181'
+    } });
+    assert.equal(result.status, 0, result.stderr);
+    const gateway = JSON.parse(result.stdout).services['fixture-gateway'];
+    assert.deepEqual(gateway.ports.map(({ host_ip, published, target }) => [host_ip, Number(published), target])
+        .sort((a, b) => a[2] - b[2]), [
+        ['127.0.0.1', 1981, 1881], ['127.0.0.1', 2322, 2222], ['127.0.0.1', 3100, 3000],
+        ['127.0.0.1', 8180, 8080], ['127.0.0.1', 8181, 8081]
+    ]);
 });
