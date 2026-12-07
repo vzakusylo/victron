@@ -1,5 +1,5 @@
 {
-  "i": 140,
+  "i": 141,
   "changes": [
     {
       "i": 1,
@@ -840,6 +840,12 @@
       "date": "2026-12-07",
       "pr": 281,
       "what": "Replay a measured winter grid excursion in Test GX"
+    },
+    {
+      "i": 141,
+      "date": "2026-12-07",
+      "pr": 283,
+      "what": "Disable unreachable Stua socket"
     }
   ]
 }

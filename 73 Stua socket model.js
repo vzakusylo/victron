@@ -1,4 +1,12 @@
 // Missing or stale temperature data holds the last relay state; it must not trigger a write.
+// #include lib/stua-device-policy.js
+if (stuaDeviceDisabled()) {
+    const payload = { disabled: true, connection: 'DISABLED', on: null, canSwitch: false,
+        enabled: false, coldEnabled: false, coldActive: false, reason: 'Socket disabled.' };
+    if (JSON.stringify(context.get('disabledView')) !== JSON.stringify(payload)) context.set('disabledView', payload);
+    return [{ topic: 'stua-view', payload }, null];
+}
+
 const now = Date.now();
 const dwell = 10 * 60_000;
 const stale = 15 * 60_000;

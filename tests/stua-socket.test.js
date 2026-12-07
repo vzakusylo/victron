@@ -1,11 +1,13 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { loadNode } = require('./harness');
+const { loadNode, readSource } = require('./harness');
 
 const start = Date.UTC(2026, 11, 4);
 const minute = 60_000;
 function setup() {
-    const node = loadNode('73 Stua socket model.js');
+    const file = '73 Stua socket model.js';
+    const source = readSource(file).replace('if (stuaDeviceDisabled()) {', 'if (false) {');
+    const node = loadNode(file, source);
     const run = (topic, payload, at) => node.run({ topic, payload }, { now: start + at * minute }).result;
     const action = (value, at) => run('stua-action', value, at);
     const sample = (value, at, age = 0) => run('model', { temperatureSensors: [
@@ -20,6 +22,37 @@ function setup() {
     return { run, action, sample, report, outdoor, flow: node.flow };
 }
 const set = on => ({ payload: { operation: 'SET', dps: 1, set: on } });
+
+test('Stua is disabled in the generated flow and ignores automatic, cold and manual control', () => {
+    const flows = require('../flows.json');
+    const socket = flows.find(n => n.id === 'stua-tuya-01');
+    assert.equal(socket.d, true);
+    const { stuaAvailability } = require('../tools/rooms-topology');
+    const enabledSocket = { ...socket, d: false };
+    assert.equal(stuaAvailability([enabledSocket], true), 1);
+    assert.equal(enabledSocket.d, false);
+    assert.equal(stuaAvailability([enabledSocket]), 1);
+    assert.equal(stuaAvailability([enabledSocket]), 0);
+
+    const node = loadNode('73 Stua socket model.js');
+    const settings = { enabled: true, target: 23, coldEnabled: true, coldTarget: 24 };
+    node.context.set('settings', settings);
+    for (const [topic, payload] of [
+        ['stua-status', { state: 'CONNECTED' }],
+        ['stua-data', { data: { dps: { 1: true } } }],
+        ['stua-action', 'enable'], ['stua-action', 'cold-enable'],
+        ['stua-action', 'on'], ['stua-action', 'off'],
+        ['model', 19], ['tick', null]
+    ]) {
+        const { result: [view, command], sent } = node.run({ topic, payload });
+        assert.equal(command, null, topic);
+        assert.deepEqual(sent, [], topic);
+        assert.equal(view.payload.connection, 'DISABLED');
+        assert.equal(view.payload.on, null);
+        assert.equal(view.payload.coldActive, false);
+    }
+    assert.deepEqual(node.context.get('settings'), { enabled: true, target: 23, coldEnabled: true, coldTarget: 24 });
+});
 
 test('Stua requires opt-in, fresh temperatures, strict thresholds and ten minutes between transitions', () => {
     const { run, action, sample, report } = setup();

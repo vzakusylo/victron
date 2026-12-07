@@ -1,4 +1,4 @@
-name: Stua opts into a cold-weather target and respects its socket dwell
+name: Disabled Stua ignores cold mode and temperature crossings
 faketime: '@2026-12-03 12:01:00 x10'
 initial:
   inputs:
@@ -8,33 +8,22 @@ steps:
     stua: enable
     expect:
       writes: []
-  - when: 12m
-    stua: 21
-    expect:
-      writes: []
-  - when: 13m
+      stua:
+        - path: enabled
+          equals: false
+  - when: 2m
     stua: cold-enable
     expect:
-      writes:
-        - device: stua
-          operation: SET
-          dps: '1'
-          value: true
-          applied: true
-  - when: 14m
-    stua: 21
+      writes: []
+      stua:
+        - path: coldEnabled
+          equals: false
+  - when: 3m
+    stua: 20
     expect:
       writes: []
-  - when: 15m
-    stua: 23
-    expect:
-      writes: []
-  - when: 26m
-    stua: 23
-    expect:
-      writes:
-        - device: stua
-          operation: SET
-          dps: '1'
-          value: false
-          applied: true
+      stua:
+        - path: connection
+          equals: DISABLED
+        - path: coldActive
+          equals: false

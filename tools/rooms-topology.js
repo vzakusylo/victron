@@ -35,6 +35,18 @@ function installRooms(flows, z) {
     return nodes.length + 1;
 }
 
+function stuaAvailability(flows, check = false) {
+    const node = flows.find(n => n.id === 'stua-tuya-01' && n.type === 'tuya-smart-device');
+    if (!node) return 0;
+    const disabled = require('../lib/stua-device-policy').stuaDeviceDisabled();
+    if (Boolean(node.d) === disabled) return 0;
+    if (!check) {
+        if (disabled) node.d = true;
+        else delete node.d;
+    }
+    return 1;
+}
+
 function installStua(flows, z) {
     if (flows.some(n => n.id === 'stua-model')) return 0;
     flows.find(n => n.id === 'dv-fn-01').wires[0].push('stua-model');
@@ -62,4 +74,4 @@ function installStua(flows, z) {
     return nodes.length + 2;
 }
 
-module.exports = { installRooms, installStua };
+module.exports = { installRooms, installStua, stuaAvailability };
