@@ -12,6 +12,10 @@
         <button type="button" ng-click="send({topic: 'perf-reset'})">Reset node load and memory history</button>
         <p ng-if="!perf.enabled">Sampling is disabled.</p>
         <p>Event-loop stalls over 1 s since process start or reset: {{perf.stallCount}}</p>
+        <p ng-if="perf.cpu">
+            Host CPU {{perf.cpu.level}}: {{perf.cpu.idlePct}}% idle ({{perf.cpu.low}} of {{perf.cpu.samples}} samples below 10%).
+            <span ng-repeat="proc in perf.cpu.top track by $index">{{proc.name}} {{proc.pct}}%{{$last ? '' : ', '}}</span>
+        </p>
         <table>
             <thead><tr><th>Node</th><th>Calls</th><th>Total ms</th><th>Avg ms</th><th>Max ms</th><th>Share %</th></tr></thead>
             <tbody><tr ng-repeat="row in perf.rows track by row.name">

@@ -30,6 +30,7 @@ Updated 2026-12-07.
 
 | PR | Branch | Task | State / next step |
 |---|---|---|---|
+| — | `gx-cpu-urgent` | GX-CPU-URGENT | In progress; owner escalated ahead of HP-SCENARIOS and GX-LINK-HEALTH. |
 
 ## 2. Deploy
 
@@ -60,6 +61,7 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 | 7 | PERF-HEAVY-CONTROLLERS | Node 40 forecast work reduced; node 01 control unchanged. Synthetic results below; live timing not measured. |
 | 8 | MONITOR-24H (AI1) | Off-GX read-only digest, mail and timer provided; owner staging and activation remain in Priority 1 questions. |
 | 9 | TESTGX-HEAVY-LOAD | Replay the checked-in winter over-tier capture; retain B6 closed-loop FORCE-CHARGE timing. Additional captures remain in Priority 1 questions. |
+| Urgent | GX-CPU-URGENT | Remove per-file process creation and periodic Tuya Node process startup, back off failed Tuya reconnects, and warn on sustained host CPU pressure. |
 | 10 | HP-SCENARIOS | Extend T1 space-heating coverage: defrost, curve follow and restore, and kick. DHW scenarios are Priority 2. |
 | 11 | G2-SAFE | Design freshness before changing stale-grid behavior (see below). |
 | 12 | PERF-MEMORY-2 | Owner runs the documented 24-hour memory capture. |
@@ -81,6 +83,9 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 - **TESTGX-HEAVY-LOAD** — Can the owner provide sanitized additional over-tier hours and synchronized space
   heating/high-load and B6 traces (load, CT, controller outputs and relevant heat state)? Replay the checked-in
   winter hour and keep the existing B6 closed-loop test; do not substitute invented readings for missing captures.
+- **GX-CPU-URGENT** — Can the owner capture comparable pre/post host CPU and perf samples on the GX after this
+  change deploys? Compare the same dashboard/Tuya conditions against the reported d#300 snapshot; do not
+  infer live CPU improvement from fixture timings or access the live GX from this branch.
 
 #### Priority 2
 

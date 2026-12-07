@@ -1,6 +1,7 @@
 // #libs [{"var":"fs","module":"fs"}]
 // #include lib/storage-health.js
 // #include lib/perf-snapshot-log.js
+// #include lib/gx-cpu-health.js
 // Node load: sample runtime-only counters and bounded memory hints; never send context values.
 const now = Date.now();
 const enabled = env.get('PERF_NODES_ENABLED') !== 'false';
@@ -15,6 +16,19 @@ if (msg.socketid || msg.topic !== 'health') {
 }
 
 const state = __perfProcess.perfNodes ??= { since: now, nodes: Object.create(null) };
+const cpu = __perfProcess.gxCpuHealth ??= {};
+if (typeof fs.promises?.readdir === 'function' && !cpu.pending && (cpu.at === undefined || now - cpu.at >= 60000)) {
+    cpu.at = now;
+    cpu.pending = true;
+    readGxCpu(fs.promises).then(counters => {
+        cpu.result = recordGxCpu(cpu, counters, now);
+    }, error => {
+        cpu.result = null;
+        cpu.previous = undefined;
+        cpu.samples = [];
+        node.warn('CPU health sample unavailable: ' + (error.code || error.name));
+    }).finally(() => { cpu.pending = false; });
+}
 let storage = state.storage;
 if (!storage || now - storage.at >= 600000) {
     storage = state.storage = { at: now, rows: storageHealth(fs, '/data/home/nodered', text => node.warn(text)) };
@@ -76,7 +90,8 @@ const perf = {
     memory: memory.filter(point => point.at > now - 86400000),
     sizes: state.sizes || [],
     stallCount: __perfProcess.perfStalls?.count || 0,
-    stalls: __perfProcess.perfStalls?.recent || []
+    stalls: __perfProcess.perfStalls?.recent || [],
+    cpu: cpu.result && now - cpu.result.at <= 90000 ? cpu.result : null
 };
 logPerfSnapshot(fs, __perfProcess, '/data/home/nodered/grid-control-logs/perf', now, perf, text => node.warn(text));
 const gridUsage = flow.get('gridUsageSummary');
