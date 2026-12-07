@@ -79,6 +79,10 @@
                 </tr>
                 <tr ng-if="historyId === deploy.id"><td colspan="4">
                     <p ng-if="deploy.commit">Commit: <code>{{deploy.commit}}</code></p>
+                    <p ng-if="deploy.deployRunUrl || deploy.testRunUrl">
+                        <a ng-if="deploy.deployRunUrl" ng-href="{{deploy.deployRunUrl}}" target="_blank" rel="noopener">Deploy run</a>
+                        <a ng-if="deploy.testRunUrl" ng-href="{{deploy.testRunUrl}}" target="_blank" rel="noopener">Test GX run</a>
+                    </p>
                     <table>
                         <thead><tr><th>Check</th><th>Result</th><th>Detail</th></tr></thead>
                         <tbody><tr ng-repeat="check in deploy.checks track by check.id">

@@ -263,6 +263,8 @@ jobs:
           APPLY_STARTED: ${{ steps.deploy.outputs.apply_started }}
           HEALTH_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
           HEALTH_REPORT: ${{ runner.temp }}/gx-post-deploy-health.json
+          TEST_RUN_URL: ${{ github.event.workflow_run.html_url }}
+          DEPLOY_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           if [[ "$AUTO" == "true" ]]; then prefix=.gate/; else prefix=; fi

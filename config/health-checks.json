@@ -1,5 +1,6 @@
 {
   "intervalMin": 5,
+  "stableMin": 15,
   "durationMin": 60,
   "historyLimit": 10,
   "log": {
