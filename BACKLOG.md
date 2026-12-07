@@ -345,14 +345,13 @@ scenarios to the CI job.
 
   | Samples (UTC) | Observed owned errors | Replay |
   |---|---|---|
-  | 22:59:33, 23:04:34, 23:09:33, 23:14:33, 23:19:33, 23:24:34, 23:29:33, 23:34:35 | Three Stua timeout lines from 22:58:29 | FAIL: three Stua errors; three existing SA1 warnings |
-  | 23:39:34, 23:44:34, 23:49:33, 23:54:36, 23:59:34 | Same Stua timeout plus the two 4-433 short-frame lines from 23:38:20 | FAIL: three Stua errors; five warnings including the 4-433 pair |
+  | 22:59:33, 23:04:34, 23:09:33, 23:14:33, 23:19:33, 23:24:34, 23:29:33, 23:34:35 | Three Stua timeout lines from 22:58:29 | WARN: zero failures, six warnings (Stua and SA1) |
+  | 23:39:34, 23:44:34, 23:49:33, 23:54:36, 23:59:34 | Same Stua timeout plus the two 4-433 short-frame lines from 23:38:20 | WARN: zero failures, eight warnings (including the 4-433 pair) |
 
   BMS watchdog, SerialBattery, curve confirmation and GX notification were OK throughout. Curve and curve-offset
   skipped four samples during DHW/defrost or recovery; the SA1 meter warned on 12 samples. No other check failed.
-  Stua's startup TCP connect attempt timed out. The palette retries, but the Stua model clears relay feedback
-  on disconnect and cannot switch automatically or manually until it has connected and read the relay again.
-  The artifact does not establish recovery, so the Stua timeout remains FAIL.
+  Per the owner's 7 Dec decision, every error from `stua-tuya-01` is WARN by node ID, regardless of message or
+  repetition. Diagnostics are still reported; no Stua control changes are part of this policy.
   The 4-433 signature is consistent with a short Tuya packet reaching a parser header read. Reviewed palette
   5.4.0 (depends on TuyAPI `~7.7.0`) and fixture-pinned TuyAPI 7.7.1; the incident has no parser stack or
   installed-version inventory. The palette drops bad data and reports ERROR; Rooms clears the displayed switch

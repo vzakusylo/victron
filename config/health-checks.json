@@ -22,7 +22,7 @@
       { "node": "rooms-tuya-01", "pattern": "^TypeError: Key is missing or incorrect\\.\\s*$" },
       { "node": "rooms-tuya-01", "pattern": "^Error from tuyaDevice\\. shouldTryReconnect = true, error\\s*= \\{\"code\":\"ERR_OUT_OF_RANGE\"\\}\\s*$", "adjacentPattern": "^RangeError \\[ERR_OUT_OF_RANGE\\]: The value of \"offset\" is out of range\\. It must be >= 0 and <= 6\\. Received 8\\s*$", "singleOccurrence": true },
       { "node": "rooms-tuya-01", "pattern": "^RangeError \\[ERR_OUT_OF_RANGE\\]: The value of \"offset\" is out of range\\. It must be >= 0 and <= 6\\. Received 8\\s*$", "adjacentPattern": "^Error from tuyaDevice\\. shouldTryReconnect = true, error\\s*= \\{\"code\":\"ERR_OUT_OF_RANGE\"\\}\\s*$", "singleOccurrence": true },
-      { "node": "stua-tuya-01", "pattern": "^TypeError: Key is missing or incorrect\\.\\s*$" },
+      { "node": "stua-tuya-01", "pattern": "^" },
       { "node": "health-file-01", "pattern": "\\bENOENT\\b.*post-deploy-health\\.json" }
     ], "severity": "FAIL", "graceMin": 0 },
     { "id": "gx-notification", "name": "GX notification output", "source": "log", "condition": "ownedErrors", "pattern": "\\[error\\] \\[([^\\]]+)\\]\\s*(.*)", "node": "1a26cadbd6ae5765", "warningSources": [], "severity": "FAIL", "graceMin": 0 },
