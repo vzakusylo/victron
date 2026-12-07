@@ -30,7 +30,7 @@ Updated 2026-12-07.
 
 | PR | Branch | Task | State / next step |
 |---|---|---|---|
-| #275 | `health-d297` | HEALTH-D297, HERDR-LOOP-HELP and CI-FAST-2 | Draft while measuring full Test GX. See Done for the deploy replay. #191 and #242 are merged. |
+| #275 | `health-d297` | HEALTH-D297, HERDR-LOOP-HELP and CI-FAST-2 | Full cold-image Test GX passed under 10 min; verify warm cache and review before auto-merge. #191 and #242 are merged. |
 
 ## 2. Deploy
 
@@ -54,7 +54,7 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 |---:|---|---|
 | 1 | HEALTH-D297 | `Device not connected` warns for every managed Tuya node, at any time (#275). See Done for the archived replay. |
 | 2 | HERDR-LOOP-HELP | Delivered in #275 (`health-d297`); see Done. |
-| 3 | CI-FAST-2 | In progress in #275 (`health-d297`). Full Test GX target <10 min (20:03 measured in #273). Rebalance by measured shard time and reuse/reset one stack per file (old T1 step 4). Accelerate only long waits that do not affect timing assertions; restore 60-minute timeouts and measure cold and warm runs. |
+| 3 | CI-FAST-2 | Delivered in #275 (`health-d297`): full cold-image Test GX in 9:46. See Done. |
 | 4 | DEPLOY-FAST-FEEDBACK | Replace the fixed 60-minute window with an early stable PASS/WARN (e.g. 15 minutes) and fast FAIL. Include links and per-check results in deploy mail and the Health page; F1-DEPLOY-HEALTH persistence already shipped in #273. |
 | 5 | TIMER-AUDIT | Inventory every inject, `setInterval`, `setTimeout` and Victron input rate. Record calls/s and ms/call from the perf log in `docs/perf/`; slow down or combine non-control timers without altering decisions. |
 | 6 | NR1-CALL-RATE-VERIFY | Owner-run NR1 after d#297: compare node 01 calls/s, ms/call and CPU with the 5.2 h profile (6.8 calls/s, 7.9 ms/call). NR1-CALL-RATE routing shipped in #273. |
@@ -295,6 +295,12 @@ scenarios to the CI job.
 
 **HERDR-LOOP-HELP (#275, d#297 · i#134):** Prompt quiet working workers for status, surface new `NEED-CLAUDE:`
 lines and blocked screen excerpts, and keep the Herdr loop as a fallback for worker-driven auto-merge.
+
+- **CI-FAST-2** — #275, `d#297 · i#134`. Full Test GX passed in **9:46** with both image archive caches
+  missing ([run 47808516005](https://github.com/vzakusylo/victron/actions/runs/47808516005)), down from 20:03
+  in #273. The image job took 2:03; the slowest shard took 7:01. Split long files by measured runtime, reuse
+  isolated stacks with the existing reset, and omit unused UI/debug tools and the redundant FlashMQ bridge
+  from the synthetic CI image. All 105 scenarios retain their clocks and assertions; shard timeouts are 60 min.
 
 - **HEALTH-D297 / DEPLOY-HEALTH-D297** — #275, `d#297 · i#134`. Archived run 47780540374 had one WARN and
   twelve FAIL samples; `node-errors` was the only failing check. The boiler valve's `Device not connected`
