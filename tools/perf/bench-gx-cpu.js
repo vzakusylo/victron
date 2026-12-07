@@ -1,6 +1,6 @@
 'use strict';
 
-// Usage: node tools/perf/bench-gx-cpu.js <baseline-ref> (after flows.js sync).
+// Usage: node tools/perf/bench-gx-cpu.js <baseline-ref> [--controllers-only] (after flows.js sync).
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const { performance } = require('node:perf_hooks');
@@ -8,7 +8,10 @@ const { loadNode, ROOT } = require('../../tests/harness');
 const current = require('../../flows.json');
 
 const ref = process.argv[2];
-if (!ref) throw new Error('Pass the baseline ref to compare against');
+const mode = process.argv[3];
+if (!ref || (mode !== undefined && mode !== '--controllers-only') || process.argv.length > 4) {
+    throw new Error('Usage: bench-gx-cpu.js <baseline-ref> [--controllers-only]');
+}
 const baseline = JSON.parse(execFileSync('git', ['show', `${ref}:flows.json`], {
     cwd: ROOT, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024
 }));
@@ -41,7 +44,7 @@ function grid(flows) {
     return run;
 }
 
-function heat(flows) {
+function heat(flows, showerForce = false) {
     const node = from(flows, 'Heat pump automations');
     const device = { state: 'CONNECTED', dps: {
         1: true, 2: 'mute', 15: 0, 101: 30, 102: 35, 103: -5, 108: 44, 112: 4, 115: 45, 116: 590,
@@ -49,9 +52,11 @@ function heat(flows) {
     } };
     node.flow.set('heatPump', { hp: device, valve: { state: 'CONNECTED', dps: { 1: false } },
         bypass: { state: 'CONNECTED', dps: { 1: false } } });
-    node.context.set('settings', { master: false, modes: {}, showerHistory: Array.from({ length: 32 }, (_, i) => ({
-        at: start - (1 + Math.floor(i / 2)) * 86400000 + (i % 2) * 600000, cancelled: false, dropC: 3
-    })) });
+    node.context.set('settings', { master: false, modes: {}, dhw: { showerForce },
+        showerHistory: Array.from({ length: 32 }, (_, i) => {
+            const at = start - (1 + Math.floor(i / 2)) * 86400000 + (i % 2) * 600000;
+            return { at, motionAt: at - 60000, cancelled: false, dropC: 3 };
+        }) });
     return i => {
         const now = start + i * 10000;
         device.lastData = now;
@@ -98,12 +103,16 @@ for (const [i, [topic, payload]] of [
     const [before, after] = gridPair.map(run => run(topic, payload, start + i * 1000));
     assert.deepEqual(after, before);
 }
-const heatPair = [heat(baseline), heat(current)];
-for (let i = 0; i < 30; i++) assert.deepEqual(heatPair[0](i), heatPair[1](i));
-const [oldAnalytics, newAnalytics] = [analytics(baseline), analytics(current)];
-assert.equal(newAnalytics.tick(0), null);
-assert.deepEqual(newAnalytics.run({ name: 'Analytics', socketid: 'test-viewer', payload: 'change' }, 0), oldAnalytics.tick(0));
-for (const i of [0, 1]) assert.deepEqual(health(baseline)(i), health(current)(i));
+for (const showerForce of [false, true]) {
+    const heatPair = [heat(baseline, showerForce), heat(current, showerForce)];
+    for (let i = 0; i < 30; i++) assert.deepEqual(heatPair[0](i), heatPair[1](i));
+}
+if (!mode) {
+    const [oldAnalytics, newAnalytics] = [analytics(baseline), analytics(current)];
+    assert.equal(newAnalytics.tick(0), null);
+    assert.deepEqual(newAnalytics.run({ name: 'Analytics', socketid: 'test-viewer', payload: 'change' }, 0), oldAnalytics.tick(0));
+    for (const i of [0, 1]) assert.deepEqual(health(baseline)(i), health(current)(i));
+}
 
 console.log(`Baseline ${ref}; Node ${process.version}; median of five synthetic runs (ms/call).`);
 console.log('| Node / workload | Before | After |\n| --- | ---: | ---: |');
@@ -111,6 +120,14 @@ compare('01 repeated grid telemetry', flows => {
     const run = grid(flows);
     return i => run('grid-power', 4600, start + i * 100);
 });
-compare('40 heat-pump tick with 32 shower observations', heat);
-compare('66 unchanged deploy-health history', health);
-compare('02 analytics, no viewer', flows => analytics(flows).tick);
+compare('01 scheduled grid decisions (2 s cadence)', flows => {
+    const run = grid(flows);
+    return i => run('grid-control-tick', undefined, start + i * 2000);
+});
+compare('40 heat-pump tick with 32 observations (shower force off)', heat);
+if (!mode) {
+    compare('66 unchanged deploy-health history', health);
+    compare('02 analytics, no viewer', flows => analytics(flows).tick);
+} else {
+    compare('40 heat-pump tick with 32 observations (shower force on)', flows => heat(flows, true));
+}
