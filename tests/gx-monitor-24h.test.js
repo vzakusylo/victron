@@ -22,12 +22,14 @@ test('digest reports new groups without sending log bodies, source data or out-o
         log(START, '[error] [function:Battery + Grid Controller] ETIMEDOUT secret body'),
         log(START + 10, '[error] [private@example.invalid] TypeError secret body'),
         log(START + 20, '[info] quoted [error] EACCES'),
+        log(START + 30, '[error] [function:Create graph output] ReferenceError'),
         log(END, '[error] ENOENT')
     ];
     const text = report({ log: rows });
-    assert.match(text, /Node-RED errors: 2/);
+    assert.match(text, /Node-RED errors: 3/);
     assert.match(text, /Unrecognized source: TYPEERROR \(new\)/);
     assert.match(text, /Battery \+ Grid Controller: ETIMEDOUT \(also seen in previous window\)/);
+    assert.match(text, /Create graph output: REFERENCEERROR \(new\)/);
     assert.doesNotMatch(text, /private@|secret body|EACCES|ENOENT/);
     assert.match(report({ log: rows.slice(3, 4) }), /not seen in available prior log/);
 });
