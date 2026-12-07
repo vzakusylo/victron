@@ -8,7 +8,14 @@ const flows = require('../../flows.json');
 
 const HOUR = 3600000, DAY = 24 * HOUR;
 const labels = new Map(sourceLabels(flows).flatMap(node => node.labels.map(label => [label, node.name])));
-const nodes = new Set(flows.filter(node => node.type === 'function').map(node => node.name));
+const nodes = new Set();
+for (const { id, type, name } of flows) {
+    if (type !== 'function' || !name) continue;
+    nodes.add(name);
+    for (const label of [id, `function:${id}`, `function:${name}`]) {
+        if (!labels.has(label)) labels.set(label, name);
+    }
+}
 const checks = new Map(config.checks.map(check => [check.id, check.name]));
 const signature = /\b(EHOSTUNREACH|ENETUNREACH|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOENT|EACCES|ER03|TypeError|ReferenceError)\b|device not connected|connection timed out/i;
 const logLine = /\[(trace|debug|info|warn|error|fatal)\]\s*(?:\[([^\]]+)\]\s*)?(.*)/;
