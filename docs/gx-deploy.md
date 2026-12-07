@@ -392,9 +392,11 @@ redacted message, node ID/name, first and last UTC timestamps, and occurrence co
 compare earlier runs and the deployed commit diff before attributing a startup error to the deploy.
 `classified-warning` rows are diagnostic, not owned errors; a failed health check can also have no
 owned-error rows, so inspect the health samples and other checks in that case.
-Log counts cover the deploy and its monitoring window. `WAIT` means a grace or confirmation timer is still
-active and blocks early success, while `WARN` does not fail the job. A failed check or an unavailable sample after one retry
-fails the monitor step; it does not roll back the deployment.
+Log counts end at the last sample. A stable run can finish after about 15 minutes; its clean log count
+does not cover the rest of the hour. `WAIT` means a grace or confirmation timer is still active and blocks
+early success, while `WARN` does not fail the job. A failed check or a sample still unavailable after one
+retry fails the monitor step; it does not roll back the deployment. If the GX stays unreachable, the Actions
+report and deploy mail carry the failure even when the Health page could not record a final sample.
 
 After the monitor, the job sends one deployment mail, even if health failed. It builds the message with
 [`tools/gx/deploy-mail.js`](../tools/gx/deploy-mail.js) and uses the existing GX `tools/send-mail.js` path.
