@@ -279,7 +279,7 @@ function validateScenario(scenario, source = 'scenario') {
         parseDuration(step.settle === undefined ? '12s' : step.settle, `${source} step ${index + 1} settle`);
         if (!step.expect || typeof step.expect !== 'object' || Array.isArray(step.expect) ||
             (step.expect.writes === undefined ? !step.expect.outputs?.length && !step.expect.grid?.length &&
-                !step.expect.anenji?.length && !step.expect.rooms?.length : !Array.isArray(step.expect.writes))) {
+                !step.expect.anenji?.length && !step.expect.rooms?.length && !step.expect.stua?.length : !Array.isArray(step.expect.writes))) {
             throw new Error(`${source} step ${index + 1} requires an expect.writes sequence or nonempty expect.outputs or expect.grid`);
         }
         if (step.expect.outputs !== undefined && (!Array.isArray(step.expect.outputs) ||
@@ -323,10 +323,10 @@ function validateScenario(scenario, source = 'scenario') {
         if (step.rooms !== undefined && (!step.rooms || !Number.isInteger(step.rooms.switch) ||
             step.rooms.switch < 1 || step.rooms.switch > 4 || typeof step.rooms.on !== 'boolean' ||
             Object.keys(step.rooms).length !== 2)) throw new Error(`${source} step ${index + 1}: invalid Rooms action`);
-        if (step.stua !== undefined && !['enable', 'cold-enable'].includes(step.stua) && !Number.isFinite(step.stua)) {
+        if (step.stua !== undefined && !['on', 'off', 'enable', 'cold-enable'].includes(step.stua) && !Number.isFinite(step.stua)) {
             throw new Error(`${source} step ${index + 1}: invalid Stua action or temperature`);
         }
-        for (const key of ['view', 'bms', 'grid', 'anenji', 'rooms']) if (step.expect[key] !== undefined && (!Array.isArray(step.expect[key]) ||
+        for (const key of ['view', 'bms', 'grid', 'anenji', 'rooms', 'stua']) if (step.expect[key] !== undefined && (!Array.isArray(step.expect[key]) ||
             step.expect[key].some(item => !item || typeof item !== 'object' || Array.isArray(item) ||
                 Object.keys(item).some(field => !['path', 'equals', 'contains'].includes(field) &&
                     !(key === 'grid' && ['lessThan', 'greaterThan'].includes(field))) ||
@@ -655,7 +655,7 @@ function createAdmin(baseUrl = DEFAULT_ADMIN, fetchImpl = globalThis.fetch,
         // Node-RED returns a context value as a JSON string; a large value comes back cut off, which is an error here.
         async readContext(scope, id, key) {
             const encoded = await request('GET', `/context/${scope}/${id}/${key}`);
-            if (!encoded || typeof encoded.msg !== 'string') return undefined;
+            if (!encoded || encoded.format === 'undefined' || typeof encoded.msg !== 'string') return undefined;
             try { return JSON.parse(encoded.msg); } catch {
                 throw new Error(`Cannot read ${scope} context ${key}: value is not complete JSON (${encoded.format})`);
             }
@@ -903,6 +903,9 @@ async function runScenario(scenario, options = {}) {
             if (step.controller) await controller.apply(step.controller);
             if (step.heating) await heating.apply(step.heating);
             if (step.rooms) await admin.injectRoomAction('rooms-set', step.rooms, 'rooms-ui-input');
+            const readStuaSettings = step.expect.stua && typeof step.stua === 'string'
+                ? () => admin.readContext('node', 'stua-model', 'settings') : null;
+            const stuaSettingsBefore = readStuaSettings ? await readStuaSettings() : undefined;
             if (typeof step.stua === 'string') await admin.injectRoomAction('stua-action', step.stua, 'stua-ui');
             else if (step.stua !== undefined) await admin.injectRoomAction('model', step.stua, 'stua-model');
             const settle = parseDuration(step.settle === undefined ? '12s' : step.settle, 'settle');
@@ -955,6 +958,12 @@ async function runScenario(scenario, options = {}) {
                 const rooms = await admin.readContext('node', 'rooms-model', 'rooms');
                 const heater = await admin.readContext('node', 'rooms-model', 'heater');
                 assertView({ rooms, heater }, step.expect.rooms, scenario.name, index + 1);
+            }
+            if (step.expect.stua) {
+                assertView(await admin.readContext('node', 'stua-model', 'disabledView'), step.expect.stua, scenario.name, index + 1);
+                if (readStuaSettings && !isEqual(await readStuaSettings(), stuaSettingsBefore)) {
+                    throw new ScenarioAssertionError(`${scenario.name} step ${index + 1}: disabled Stua action changed saved settings`);
+                }
             }
             if (step.expect.bms) {
                 assertView(await admin.readContext('flow', AUTOMATIONS_FLOW, BMS_VIEW), step.expect.bms, scenario.name, index + 1);

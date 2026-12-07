@@ -1,25 +1,19 @@
-name: Stua temperature crossings switch the fake heat-pump socket
+name: Disabled Stua ignores manual switching and reports unknown relay state
 faketime: '@2026-12-03 12:01:00 x10'
 steps:
   - when: 1m
-    stua: enable
+    stua: 'on'
     expect:
       writes: []
-  - when: 13m
-    stua: 20
+      stua:
+        - path: disabled
+          equals: true
+        - path: 'on'
+          equals: null
+  - when: 2m
+    stua: 'off'
     expect:
-      writes:
-        - device: stua
-          operation: SET
-          dps: '1'
-          value: true
-          applied: true
-  - when: 25m
-    stua: 22
-    expect:
-      writes:
-        - device: stua
-          operation: SET
-          dps: '1'
-          value: false
-          applied: true
+      writes: []
+      stua:
+        - path: canSwitch
+          equals: false
