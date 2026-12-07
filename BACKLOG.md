@@ -37,7 +37,7 @@ Updated 2026-12-07.
 |---|---|
 | GX version | `d#297 · i#132` (`f573f04`), confirmed by 7 Dec run 47780540374. Apply succeeded; post-deploy health ended FAIL (see HEALTH-D297). |
 | master | `d#297 · i#133` (`4080d26`); #274 changed the Test GX artifact action, not the flow. |
-| Next | Watch the automatic deploy record and health results after a green master Test GX run. No manual deploy for this work. |
+| Next | Stua shutdown #283 (`d#301 · i#141`) merged, but automatic deploy run 47845024522 stopped before reading the live flow: SSH or the Node-RED API was unavailable. Stua shutdown is not confirmed live. Owner to restore access; no manual deploy attempted. |
 
 ## 3. Production backlog
 
