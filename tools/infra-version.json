@@ -832,7 +832,7 @@
     {
       "i": 139,
       "date": "2026-12-07",
-      "pr": null,
+      "pr": 280,
       "what": "Add a read-only daily GX telemetry digest"
     }
   ]
