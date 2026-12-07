@@ -1,6 +1,10 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const { mkdtempSync, rmSync, writeFileSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
 const test = require('node:test');
 const { compare } = require('../tools/gx/nr1-call-rate.js');
 
@@ -27,4 +31,20 @@ test('NR1 rejects an interior reset even when final totals exceed initial totals
         at, at + 20 * 60000), /Missing or invalid/);
     assert.throws(() => compare([point(0, 1000, 5000), point(20, 10000, 17000)],
         at, at + 20 * 60000), /gap exceeds/);
+});
+
+test('NR1 CLI combines two UTC daily files into one measurement across midnight', t => {
+    const dir = mkdtempSync(join(tmpdir(), 'nr1-call-rate-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const midnight = Date.UTC(2026, 11, 7);
+    const source = [join(dir, 'before.jsonl'), join(dir, 'after.jsonl')];
+    for (let i = 0; i < source.length; i++) {
+        const row = { ...point(0, 1000 + 1800 * i, 5000 + 9000 * i, midnight - 600000),
+            at: midnight + (i * 2 - 1) * 300000 };
+        writeFileSync(source[i], JSON.stringify(row) + '\n');
+    }
+    const output = JSON.parse(execFileSync(process.execPath, [require.resolve('../tools/gx/nr1-call-rate.js'),
+        '2026-12-06T23:50:00Z', '2026-12-07T00:10:00Z', ...source], { encoding: 'utf8' }));
+    assert.equal(output.samples, 2);
+    assert.deepEqual(output.measured, { callsPerSecond: 3, msPerCall: 5, functionCorePct: 1.5 });
 });
