@@ -63,6 +63,7 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 | 9 | TESTGX-HEAVY-LOAD | Replay sanitized real captures: over-tier `grid-live-1s` hours, the B6 FORCE-CHARGE spike, and space heating with high house load. Assert tier limits and reaction time. |
 | 10 | HP-SCENARIOS | Extend T1 space-heating coverage: defrost, curve follow and restore, and kick. DHW scenarios are Priority 2. |
 | 11 | G2-SAFE / PERF-MEMORY-2 | Design freshness before changing stale-grid behavior (see below); owner runs the documented 24-hour memory capture. |
+| 12 | F3-VOKSEN-RULE | Implement the owner-approved temperature rule for heater `4-433` (Voksen sover); see the rule and test plan below. |
 
 #### Priority 2
 
@@ -79,6 +80,7 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
   restore into a temporary container and verify the last 24 hours of data. Read the token from a private file
   outside the repo; never commit it. Put scripts in `tools/omarchy/` and installation steps in
   `docs/gx-omarchy-backup.md`; the owner installs.
+- **B3, B4, P-A1, P-H1, C1** — Priority 2; held until the open questions under Needs owner decision are resolved.
 - Remaining open items below and under Needs owner decision. **PIN-REVIEW-ACTION** still needs an owner-admin
   merge for the pin-only review workflow change, because Claude requires that workflow to match the default branch.
 
@@ -207,7 +209,7 @@ Use the order in the 7 Dec plan. Keep unit tests and Test GX green before each s
 
 | ID | Task | State | Notes |
 |---|---|---|---|
-| F3-VOKSEN-RULE | Voksen heater rule by temperature | open | Below -10 °C: Switch 3; -9 to 0 °C: Switch 2; above 0 °C: Switch 1 (one switch on at a time). To confirm before building: which temperature (outdoor or room), the gap between -10 and -9 °C, hysteresis, and what Switch 4 is for. |
+| F3-VOKSEN-RULE | Voksen heater rule by temperature | open | Owner decision 7 Dec: use the defrost-held outdoor average (DP 103), like the heating controller, not the raw reading that rises during defrost. For `4-433`, keep one switch on at a time: ≤ -9 °C uses Switch 3, > -9 through 0 °C uses Switch 2, and > 0 °C uses Switch 1. Use 1 °C hysteresis at each boundary and at least 10 minutes between changes, like Stua. Do not change switches during defrost or recovery. Never use Switch 4 (the old defrost flag). Cover with unit tests via `tests/harness.js` and a Test GX scenario. |
 
 ### F6-ENERGY storage inventory
 
@@ -249,9 +251,12 @@ Paths below are relative to `/data/home/nodered` unless absolute. Local Docker/T
 ### Needs owner decision (skipped by the Herdr loop, follow up later)
 
 - **VIRTUAL-DEVICES-HP-POWER** — Heat-pump power needs an owner-only GX palette upgrade from 1.6.31 to at least 1.6.65; defer the virtual meter until then.
-- **F3-VOKSEN-RULE** — Use outdoor or room temperature, what should happen in the -10 to -9 °C gap, what hysteresis should apply, and what is Switch 4 for?
+- **INFLUX-BACKUP off-site copy** — Local Omarchy backups are decided; whether and where to keep an off-site copy remains open.
+- **B3** — Confirm the scope of solar generation forecasting from historical data.
+- **B4** — Confirm the event and page-usage audit scope for the automation log page.
 - **P-A1** — Should the GX owner-approval page proceed to threat modeling, and which actions should it cover first?
 - **P-H1** — Should Herdr start through a hidden scheduled task, and when can logoff or reboot validation be done?
+- **C1** — Moving private hosts and IDs out of the flow sources is conditional on making the repository public; publication remains an owner decision.
 - **GRID-IMPORT-POLICY** — After a comparable GRID-LIVE-RECORD event, review load, discharge headroom and ESS/DVCC tracking before choosing a stricter import target or a lower VE.Bus current limit.
 - **H16 (4), DP 121** — Keep the current restart settings, lower DP 121, or raise the curve point to shorten the post-defrost wait?
 - **`HOUR_BUDGET_ENABLED`** — After reviewing the hour logs, switch on hourly control or keep the fixed controller in log mode?
