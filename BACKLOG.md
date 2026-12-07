@@ -30,7 +30,7 @@ Updated 2026-12-07.
 
 | PR | Branch | Task | State / next step |
 |---|---|---|---|
-| — | `perf-heavy-controllers` | PERF-HEAVY-CONTROLLERS | In progress; #278 merged. |
+| #279 | `perf-heavy-controllers` | PERF-HEAVY-CONTROLLERS | Awaiting CI and review. |
 
 ## 2. Deploy
 
@@ -304,7 +304,7 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
-- **PERF-HEAVY-CONTROLLERS** — `d#300 · i#138`. Node 40 skips the control-side forecast when it cannot request preheat and clusters each seed minute once. The dashboard still reports the forecast, including with shower force off. Node 01 required no change. `node tools/perf/bench-gx-cpu.js 2bd9014 --controllers-only` (Windows/Node 24.11.1, synthetic median ms/call): node 01 repeated CT telemetry 0.0072 → 0.0071 and scheduled decisions 0.0300 → 0.0298; node 40 with 32 observations 0.4011 → 0.1371 with shower force off and 0.4153 → 0.2011 with it on. These are harness timings, not live GX CPU measurements.
+- **PERF-HEAVY-CONTROLLERS** — #279, `d#300 · i#138`. Node 40 skips the control-side forecast when it cannot request preheat and clusters each seed minute once. The dashboard still reports the forecast, including with shower force off. Node 01 required no change. `node tools/perf/bench-gx-cpu.js 2bd9014 --controllers-only` (Windows/Node 24.11.1, synthetic median ms/call): node 01 repeated CT telemetry 0.0072 → 0.0071 and scheduled decisions 0.0300 → 0.0298; node 40 with 32 observations 0.4011 → 0.1371 with shower force off and 0.4153 → 0.2011 with it on. These are harness timings, not live GX CPU measurements.
 
 - **NR1-CALL-RATE-VERIFY (repo side)** — #278, `d#299 · i#137`. Offline counter-delta comparison against
   the 5.2 h profile plus the [owner-run procedure](docs/perf/nr1-call-rate-verify.md). No live GX run.
