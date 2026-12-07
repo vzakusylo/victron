@@ -359,6 +359,8 @@ test('remote samples persist early completion for stable health or a confirmed f
     };
     for (const minute of [5, 10, 15]) assert.equal((await sample(deploy, minute, true)).completion, null);
     assert.equal((await sample(deploy, 20, true)).completion, 'stable');
+    const repeated = await sampleRemote(tickOnly, deploy, owned, true, { file, unavailableAt: startedAt + 21 * MIN });
+    assert.deepEqual([repeated.status, repeated.at, repeated.completion], ['OK', startedAt + 20 * MIN, 'stable']);
     const failed = await sample({ ...deploy, id: '2-1' }, 5, false);
     assert.deepEqual([failed.status, failed.completion], ['FAIL', 'failure']);
     const [fault, stable] = JSON.parse(fs.readFileSync(file, 'utf8')).deploys;
@@ -408,22 +410,32 @@ test('changing healthy levels use the deadline without extending the configured 
     assert.equal(report.samples.length, 13);
 });
 
-test('monitor retries a transport failure once without retrying or exposing a health verdict', async () => {
+test('monitor retries transport once, then closes the GX entry without running checks again', async t => {
     for (const recovered of [false, true]) {
+        const file = path.join(temporary(t), 'health.json');
         let clock = startedAt, report, attempts = 0;
-        const status = await runWindow(config, deploy, async () => {
+        const status = await runWindow(config, deploy, async (final, unavailableAt) => {
             attempts++;
+            if (unavailableAt !== undefined) {
+                assert.equal(final, true);
+                return sampleRemote(config, deploy, owned, final, { file, unavailableAt });
+            }
             if (attempts === 1 || !recovered) throw new Error('private SSH diagnostic');
             return { at: clock, status: 'FAIL', completion: 'failure', checks: [
                 { id: 'tick', level: 'FAIL', detail: 'Confirmed stale' }
             ] };
         }, value => { report = value; }, () => clock, async ms => { clock += ms; });
         assert.equal(status, 'FAIL');
-        assert.equal(attempts, 2);
+        assert.equal(attempts, recovered ? 2 : 3);
         assert.equal(report.finishedAt, startedAt + 5000);
         assert.equal(report.samples.length, 1);
         assert.match(report.samples[0].checks[0].detail, recovered ? /Confirmed stale/ : /unavailable.*retry/);
         assert.doesNotMatch(JSON.stringify(report), /private SSH diagnostic/);
+        if (!recovered) {
+            const [saved] = JSON.parse(fs.readFileSync(file, 'utf8')).deploys;
+            assert.equal(saved.finishedAt, report.finishedAt);
+            assert.equal(saved.samples[0].status, 'FAIL');
+        }
     }
 });
 

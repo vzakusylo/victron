@@ -323,21 +323,37 @@ function completionFor(config, samples, latest, final) {
     return unchanged && latest.at - recent[0].at >= config.stableMin * HEALTH_MIN ? 'stable' : null;
 }
 
+function unavailableSample(config, at) {
+    return { at, status: 'FAIL', checks: config.checks.map(({ id, name }) => ({
+        id, name, level: 'FAIL', detail: 'GX sample unavailable or could not be saved after retry'
+    })) };
+}
+
+function publicSample(sample, completion) {
+    return { ...sample, completion, checks: sample.checks.map(({ key, ...check }) => check) };
+}
+
 async function sampleRemote(config, deploy, owned, final, options = {}) {
     const file = options.file || RESULT_FILE;
     const history = readHistory(file);
-    const samples = history.find(row => row.id === deploy.id)?.samples || [];
-    const prior = samples.at(-1)?.checks;
-    const { values, state } = await collect(config, deploy, owned, options);
-    const results = evaluate(config, values, state, prior).map(check => final && check.level === 'WAIT'
-        ? { ...check, level: 'FAIL', detail: `${check.detail}; still pending at monitor deadline` } : check);
+    const existing = history.find(row => row.id === deploy.id);
+    const samples = existing?.samples || [];
+    if (existing?.completion && existing.finishedAt) return publicSample(samples.at(-1), existing.completion);
+    let latest;
+    if (options.unavailableAt !== undefined) {
+        latest = unavailableSample(config, options.unavailableAt);
+    } else {
+        const { values, state } = await collect(config, deploy, owned, options);
+        const checks = evaluate(config, values, state, samples.at(-1)?.checks).map(check => final && check.level === 'WAIT'
+            ? { ...check, level: 'FAIL', detail: `${check.detail}; still pending at monitor deadline` } : check);
+        const recent = values.get('context/flow/dhwView')?.recentCurveChanges;
+        latest = { at: state.now, restartedAt: state.restartedAt, status: statusOf(checks), checks,
+            curveChanges: Array.isArray(recent) ? recent.slice(0, 5) : null };
+    }
     // Request IDs are for continuity on the GX only, never for public artifacts.
     const { tab, ...record } = deploy;
-    const recent = values.get('context/flow/dhwView')?.recentCurveChanges;
-    const latest = { at: state.now, restartedAt: state.restartedAt, status: statusOf(results), checks: results,
-        curveChanges: Array.isArray(recent) ? recent.slice(0, 5) : null };
     const completion = completionFor(config, samples, latest, final);
-    const current = { ...record, completion, finishedAt: completion ? state.now : null, samples: [...samples, latest] };
+    const current = { ...record, completion, finishedAt: completion ? latest.at : null, samples: [...samples, latest] };
     const tmp = `${file}.${process.pid}.tmp`;
     try {
         fs.writeFileSync(tmp, JSON.stringify({ deploys: [current, ...history.filter(row => row.id !== deploy.id)].slice(0, config.historyLimit) }),
@@ -346,7 +362,7 @@ async function sampleRemote(config, deploy, owned, final, options = {}) {
     } finally {
         fs.rmSync(tmp, { force: true });
     }
-    return { ...latest, completion, checks: results.map(({ key, ...check }) => check) };
+    return publicSample(latest, completion);
 }
 
 function validate(config) {
@@ -428,9 +444,12 @@ async function runWindow(config, deploy, takeSample, save, clock = Date.now, wai
             await wait(5000);
             try { sample = await takeSample(final); }
             catch {
-                sample = { at: clock(), status: 'FAIL', completion: 'failure', checks: config.checks.map(({ id, name }) => ({
-                    id, name, level: 'FAIL', detail: 'GX sample unavailable or could not be saved after retry'
-                })) };
+                const at = clock();
+                try { sample = await takeSample(true, at); }
+                catch {
+                    console.error('GX health: could not close the history entry on the GX');
+                    sample = { ...unavailableSample(config, at), completion: 'failure' };
+                }
             }
         }
         samples.push(sample);
@@ -492,8 +511,8 @@ async function main(env) {
         endsAt: windowStartedAt + config.durationMin * HEALTH_MIN,
         deployRunUrl: env.DEPLOY_RUN_URL, testRunUrl: env.TEST_RUN_URL };
     const code = fs.readFileSync(__filename, 'utf8') + '\n' + fs.readFileSync(path.join(__dirname, 'admin-api.js'), 'utf8');
-    const takeSample = final => sshSample(env.GX_SSH_HOST, path.join(env.HOME, '.ssh', 'key'),
-        `${code}\nsampleRemote(${[config, { ...deploy, tab: tab.id }, owned, final].map(JSON.stringify).join(',')})
+    const takeSample = (final, unavailableAt) => sshSample(env.GX_SSH_HOST, path.join(env.HOME, '.ssh', 'key'),
+        `${code}\nsampleRemote(${[config, { ...deploy, tab: tab.id }, owned, final, { unavailableAt }].map(JSON.stringify).join(',')})
         .then(result => console.log(JSON.stringify(result)))
         .catch(() => { console.error('GX health sample failed'); process.exitCode = 1; });\n`);
     const status = await runWindow(config, deploy, takeSample, report => {
