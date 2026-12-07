@@ -33,3 +33,26 @@
       expect:
         outputs: [{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":26}]
         grid: [{"path":"gridLiveView.forceChargeTierHold","equals":false},{"path":"gridLiveView.saveError","equals":null},{"path":"gridLiveView.savedHour.peakShaving","equals":true}]
+- name: Captured winter night CT excursion retains its short over-tier duration
+  # Staged plateaus from seconds 2147, 2155, and 2162 of the sanitized 2026-12-04 23:00 Oslo capture.
+  # Imported CT is prescribed, not an emulated response; the B6 case above tests the closed loop.
+  faketime: '@2026-12-04 23:34:55'
+  controller: {"hourBudget":false,"protection":{"exportGuardEnabled":false}}
+  observe: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint"}]
+  initial: {"inputs":{"batt_v":53,"consumed_ah":-105,"grid_w":4903,"grid_sample_dither_w":1,"load_w":4733,"pv_w":0}}
+  steps:
+    - when: 0s
+      settle: 45s
+      expect:
+        outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","value":6440}]
+        grid: [{"path":"gridLiveView.tierW","equals":5000},{"path":"gridLiveView.longestGridOverSeconds","equals":0}]
+    - when: 52s
+      inputs: {"grid_w":6113,"load_w":4691}
+      settle: 8s
+      expect:
+        grid: [{"path":"gridLiveView.tierW","equals":5000}]
+    - when: 66s
+      inputs: {"grid_w":4991,"load_w":4758}
+      settle: 55s
+      expect:
+        grid: [{"path":"gridLiveView.gridW","lessThan":5000},{"path":"gridLiveView.tierW","equals":5000},{"path":"gridLiveView.longestGridOverSeconds","greaterThan":10},{"path":"gridLiveView.longestGridOverSeconds","lessThan":18}]
