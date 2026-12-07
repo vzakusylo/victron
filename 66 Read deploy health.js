@@ -101,11 +101,14 @@ try {
 try {
     const { deploys } = JSON.parse(source);
     if (!Array.isArray(deploys) || !deploys.length) throw new Error('Empty or invalid history');
+    const runUrl = value => typeof value === 'string' &&
+        /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\/runs\/\d+$/.test(value) ? value : undefined;
     const summary = deploys.map(deploy => {
-        const { id, commit, version, startedAt, windowStartedAt, endsAt, finishedAt, samples } = deploy;
+        const { id, commit, version, startedAt, windowStartedAt, endsAt, finishedAt, samples, deployRunUrl, testRunUrl } = deploy;
         const { at, status, checks } = samples.at(-1);
         return { id, commit: /^[a-f0-9]{40}$/.test(commit) ? commit : undefined,
             version, startedAt, windowStartedAt, endsAt, finishedAt, at, status,
+            deployRunUrl: runUrl(deployRunUrl), testRunUrl: runUrl(testRunUrl),
             checks: checks.map(({ id, name, level, detail }) => ({ id, name, level, detail })) };
     });
     context.set('deployHealthHistory', { signature, deploys: summary });
