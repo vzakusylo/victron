@@ -1,0 +1,19 @@
+- name: charging HV full voltage scales scheduled current
+  faketime: '@2026-11-16 08:00:00'
+  controller: {"protection":{}}
+  observe: [{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent"}]
+  initial: {"inputs":{"batt_v":55.4,"consumed_ah":-40,"grid_w":1000}}
+  steps:
+    - when: 0s
+      settle: 20s
+      expect: {"outputs":[{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":5}]}
+
+- name: charging HV start threshold is exclusive
+  faketime: '@2026-11-16 08:00:00'
+  controller: {"protection":{"gridSupportW":500,"gridSupportMode":"hv-only"}}
+  observe: [{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent"}]
+  initial: {"inputs":{"batt_v":55.2,"consumed_ah":-40,"grid_w":1000}}
+  steps:
+    - when: 0s
+      settle: 20s
+      expect: {"if_changed":false,"writes":[],"outputs":[{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":25}]}

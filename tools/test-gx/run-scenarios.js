@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { isDockerUnavailable, runDocker } = require('./docker-command');
 const { randomBytes } = require('node:crypto');
-const { preserveSettings, ScenarioCleanupError, assertFunctionHashes, assertNoTemporaryFlows } = require('./scenario-state');
+const { preserveSettings, ScenarioCleanupError, assertFunctionHashes, assertNoTemporaryFlows, decodeContext } = require('./scenario-state');
 const { preserveController } = require('./scenario-controller');
 const { GATED_INJECTS, GATE_SUFFIX, DEPLOY_GATE, DEPLOY_KEY, TICK_COUNT_KEY } = require('./tick-gate');
 
@@ -625,17 +625,25 @@ function createAdmin(baseUrl = DEFAULT_ADMIN, fetchImpl = globalThis.fetch,
             }
         },
         async verifyControllerInputs(inputs) {
-            for (const [input, key, normalize] of [
+            const cached = [
                 ['batt_v', 'batteryVoltage', Number],
                 ['consumed_ah', 'batteryConsumedAh', value => Math.abs(value)],
-                ['grid_w', 'gridPowerW', Number],
-                ['load_w', 'acLoadPowerW', value => Math.max(0, value)],
                 ['pv_w', 'pvChargerPowerW', value => Math.max(0, value)]
+            ].filter(([input]) => Object.hasOwn(inputs, input));
+            const cache = cached.length ? decodeContext(
+                await request('GET', '/context/flow/995ac4ed6222a706/gridSensorCache'), 'gridSensorCache') : undefined;
+            for (const [input, key, normalize] of [
+                ...cached,
+                ['grid_w', 'gridPowerW', Number],
+                ['load_w', 'acLoadPowerW', value => Math.max(0, value)]
             ]) {
                 if (!Object.hasOwn(inputs, input)) continue;
-                const encoded = await request('GET', `/context/node/e4766632305fb432/${key}`);
-                assert.equal(encoded?.format, 'number', `Controller has not received ${input}`);
-                const actual = Number(encoded.msg);
+                let actual;
+                if (input === 'grid_w' || input === 'load_w') {
+                    const encoded = await request('GET', `/context/node/e4766632305fb432/${key}`);
+                    if (encoded?.format === 'number') actual = Number(encoded.msg);
+                } else actual = cache?.[key]?.value;
+                assert.ok(Number.isFinite(actual), `Controller has not received ${input}`);
                 const expected = normalize(inputs[input]);
                 const dither = input === 'grid_w' ? inputs.grid_sample_dither_w
                     : input === 'load_w' ? inputs.load_sample_dither_w : undefined;

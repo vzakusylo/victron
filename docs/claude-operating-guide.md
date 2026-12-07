@@ -121,7 +121,7 @@ or "Queued after #N (overlap: …)". The rule applies to docs PRs too: a PR whos
    changes both scopes bumps both counters. Pure docs and backlog changes need neither bump.
 7. **Test GX**: production sources are not changed in Test GX work; a found bug is `expected_fail` with a reference and
    gets its own PR. New scenario files go into the `files` matrix of `test-gx.yml`.
-8. **Deploys**: a green Test GX on a master push deploys automatically (env `victron-gx-auto`). Manual: dry run, then
+8. **Deploys**: a green Test GX on a master push deploys automatically (env `victron-gx-auto`), including a verified full pass reused for the identical Git tree. Manual: dry run, then
    apply, each approved by the owner in Actions (a chat "approve" is not a GitHub approval). A dry run that stops on
    Live drift from the recorded Git deployment is a safety stop. Review the `node-id field` report,
    keep wanted differences in Git, and use manual `overwrite_drift` only if replacement is approved.

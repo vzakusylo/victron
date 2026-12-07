@@ -195,7 +195,7 @@ after on the GX (NR1 table). Grid control (energy controller) is the top priorit
 | DHW-STOP-DIAGNOSTICS | Identify what triggered a forced DHW safety stop | open | The [d#210 incident](docs/backlog-pending.md#2026-11-22-dhw-forced-cycle-safety-stop-at-1616-gx-d210) stopped at 49 °C after loss of valid readings or device availability; the alert did not distinguish the two. Record the first bad tick's run ID, phase, unavailable devices and their state or age, invalid reading names, and defrost/recovery flags. Keep the stop policy; cover disconnect/reconnect, stale data, invalid fields, and valid fan-zero defrost. |
 | DHW-RESTORE-STATUS | Show safety stop separately from confirmed heating restoration | open | HEATING currently describes the controller mode, not confirmed valve, curve, or DP 2 restoration. Show the stop reason and pending, confirmed, or failed restore separately; reuse HP-M1 confirmation and HP-M2 ownership where applicable. Cover a stop below target, delayed or failed restore, reconnect, and preservation of the defrost bypass. |
 | ARCHIVE-TIMEOUT-COMPAT | Verify the timeout interface if dated archive packing still fails after F4 | superseded | B3-ARCHIVE-TIMEOUT-APPLET confirmed that the GX BusyBox has no `timeout` applet. |
-| F1-DEPLOY-HEALTH | Store every post-deploy health result on the GX, so clicking an item in Deployment history shows its Post-deploy health later | open | Today the health check result lives only in the Deploy GX code run. Persist each result (time, `d#`, commit, checks and outcome) on the GX next to the deployment history, keep a bounded number of entries, and show it in the item's details. |
+| F1-DEPLOY-HEALTH | Store each post-deploy health result and show it from Deployment history | implemented in #273 | Extend existing bounded history with the Git commit and expose each entry's saved checks. |
 | F2-LOAD-TELEMETRY | Record CPU / memory load over time, with enough detail to see which flow or node causes the load | done | Part 1 done in PERF-MEMORY-2. Part 2 done in PERF-NODE-LOAD (#239, d#280). |
 | B5-DHW-STUCK-STATE | Bug: DHW state shows HEATING for hours while DHW is blocked (Er03 abort) with no run | open | Live 3 Dec: state HEATING since 08:47, run null, live false, startAt 0, why = "blocked: last cycle aborted at 21:18 (Er03)". Misleads the page and restart checks. Related: DHW-RESTORE-STATUS. Fix in its own PR with a harness test. |
 | F3-ROOM-TEMPS | Rooms temperature control page: all room temperatures in one place, plus room heating control | Done in #241, d#282 | Manual **Voksen sover** heater controls (Tuya local v3.5, device "4-433", four switches); provision the private mapping and verify DPS before deployment. |
@@ -305,6 +305,21 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
+**PERF-CI-EFFICIENCY** — #273, `d#297 · i#132`, follow-up to #272:
+
+| Task | Change and verification |
+|---|---|
+| Rooms cleanup | Hide offline Smart Life entries without a temperature; keep real readings. |
+| Herdr auto-merge | Claude's Herdr loop owns auto-merge; workers do not enable it. |
+| T2 | Reuse a successful full Test GX run for the same master tree. |
+| T3 | Split six slow files; all 34 scenario bodies are unchanged. CI wall time is pending. |
+| T4 | Select affected scenario files on PRs; master still requires a full pass for its tree. |
+| T5 | Read approved Git sources once and overlap independent runner tests: local suite 113.4 s to 64.9 s. |
+| NR1-CALL-RATE | Route six cache-only inputs around node 01, leaving direct CT and AC-load paths intact. Live call-rate measurement is pending. |
+| GX-STALL-LOG | Persist bounded event-loop stall measurements in the perf log and display the count on Health. |
+| PERF-MEMORY-2 | Document the owner's 24-hour live capture; the capture itself is pending. |
+| F1-DEPLOY-HEALTH | Save the applied commit and show each deploy's saved checks in its Health history row. |
+
 - **DEPLOY-HEALTH-FAIL** — #272, `d#296 · i#131`: report SA1 Wi-Fi timeouts and their adjacent reconnect errors, and the exact room Tuya key error, as WARN without weakening the remaining health checks.
 
   `node-errors` was the only FAIL in all 13 samples of each archived run. Both room sockets
@@ -324,6 +339,27 @@ scenarios to the CI job.
   | 47644796150 | d#291 | None | WARN |
   | 47660318897 | d#293 | None | WARN |
   | 47678075585 | d#293 | Two SA1 timeout bursts | WARN |
+
+- **D296-DEPLOY-HEALTH** — draft #273, `d#297 · i#132`. Run 47713139156 applied d#296 at `2aa9df3`.
+  `node-errors` was the only FAIL in all 13 samples. Times below are UTC on 6 Dec; counts are cumulative.
+
+  | Samples (UTC) | Observed owned errors | Replay |
+  |---|---|---|
+  | 22:59:33, 23:04:34, 23:09:33, 23:14:33, 23:19:33, 23:24:34, 23:29:33, 23:34:35 | Three Stua timeout lines from 22:58:29 | WARN: zero failures, six warnings (Stua and SA1) |
+  | 23:39:34, 23:44:34, 23:49:33, 23:54:36, 23:59:34 | Same Stua timeout plus the two 4-433 short-frame lines from 23:38:20 | WARN: zero failures, eight warnings (including the 4-433 pair) |
+
+  BMS watchdog, SerialBattery, curve confirmation and GX notification were OK throughout. Curve and curve-offset
+  skipped four samples during DHW/defrost or recovery; the SA1 meter warned on 12 samples. No other check failed.
+  Per the owner's 7 Dec decision, every error from `stua-tuya-01` is WARN by node ID, regardless of message or
+  repetition. Diagnostics are still reported; no Stua control changes are part of this policy.
+  The 4-433 signature is consistent with a short Tuya packet reaching a parser header read. Reviewed palette
+  5.4.0 (depends on TuyAPI `~7.7.0`) and fixture-pinned TuyAPI 7.7.1; the incident has no parser stack or
+  installed-version inventory. The palette drops bad data and reports ERROR; Rooms clears the displayed switch
+  state and blocks manual writes until feedback returns. No failed Rooms command was logged. Only the exact
+  isolated, adjacent pair on 4-433 becomes WARN; another pair, an unmatched error or a command error still fails.
+  Replay of the nine #272 reports above was unchanged: eight WARN, d#289 still FAIL. An intervening d#294 report
+  (47702053417) contained no 4-433 errors; its grouped SA1 diagnostics lack interior timestamps for exact replay.
+  Run 47694417723 failed before health sampling. No live GX access or deployment.
 
 - **GRAFANA-PALETTE-FOLLOWUP** — #271, `d#296 · i#130`: fixed air temperature freshness, added `gx-palette-inventory.ps1` for read-only version reporting, and flagged incompatible live palettes without tying tests to the recorded version. Firmware upgrade and live verification remain owner-run.
 - **GRAFANA-FOLLOWUP** — #270, `d#295 · i#129`: owner-run Grafana env helper, Venus system battery telemetry, rate-limited Influx inputs, and WaterHeater boiler temperature.
