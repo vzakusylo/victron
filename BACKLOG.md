@@ -72,6 +72,13 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
   connectivity errors warn or are ignored. The `EHOSTUNREACH` neighbor rule is deferred from HEALTH-D297.
 - **DHW-SCENARIOS** — Cover DHW/defrost overlap, Er03 abort, valve offline at start, recovery after a safety
   stop, and DHW + space heating + high house load. Preserve the existing timing and tier assertions.
+- **INFLUX-BACKUP** — Owner decision 7 Dec: follow the [GX backup setup](docs/gx-omarchy-backup.md) on Omarchy.
+  As `user1`, run `influx backup` for bucket `gx` via a systemd user service and daily timer like `join-gx-parts`.
+  Write `SHA256SUMS` and `MANIFEST`, publish atomically to `~/gx-backups/influx/influx-YYYY-MM-DD/`, and retain
+  7 daily and 4 weekly copies. On failure, leave a `BACKUP-FAILED` marker and log to the journal. Monthly,
+  restore into a temporary container and verify the last 24 hours of data. Read the token from a private file
+  outside the repo; never commit it. Put scripts in `tools/omarchy/` and installation steps in
+  `docs/gx-omarchy-backup.md`; the owner installs.
 - Remaining open items below and under Needs owner decision. **PIN-REVIEW-ACTION** still needs an owner-admin
   merge for the pin-only review workflow change, because Claude requires that workflow to match the default branch.
 
@@ -242,7 +249,6 @@ Paths below are relative to `/data/home/nodered` unless absolute. Local Docker/T
 ### Needs owner decision (skipped by the Herdr loop, follow up later)
 
 - **VIRTUAL-DEVICES-HP-POWER** — Heat-pump power needs an owner-only GX palette upgrade from 1.6.31 to at least 1.6.65; defer the virtual meter until then.
-- **INFLUX-BACKUP** — Decide where to back up the owner-managed InfluxDB, how often to run backups, and how to verify restores.
 - **F3-VOKSEN-RULE** — Use outdoor or room temperature, what should happen in the -10 to -9 °C gap, what hysteresis should apply, and what is Switch 4 for?
 - **P-A1** — Should the GX owner-approval page proceed to threat modeling, and which actions should it cover first?
 - **P-H1** — Should Herdr start through a hidden scheduled task, and when can logoff or reboot validation be done?
