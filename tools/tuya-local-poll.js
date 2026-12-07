@@ -4,7 +4,7 @@
 // Not polled: battery sensors (they sleep; tools/tuya-local-sensors.js reads them on their beacon)
 // and the devices of the tuya-smart-device nodes in the flow (one local connection per device).
 //
-// Runs in the "Devices model" Function process; also usable as a one-shot CLI.
+// Runs in a single child of the "Devices model" Function process; also usable as a one-shot CLI.
 // Protocol version: tried 3.3, 3.4, 3.5 until one answers; the working one is remembered in
 //   grid-control-config/tuya-devices-ver.json (no keys).
 // IP: from the setup; a device without one (off at setup) is looked up by its MAC in the ARP table.
@@ -13,6 +13,7 @@
 //   then { kind: 'done', ms }. Never prints keys.
 'use strict';
 const fs = require('fs');
+const { fork } = require('child_process');
 
 const DIR = '/data/home/nodered/grid-control-config/';
 const LIB = process.env.TUYAPI || '/data/home/nodered/.node-red/node_modules/tuyapi';
@@ -136,8 +137,70 @@ function poll(options) {
     return inFlight ||= run(options).finally(() => { inFlight = undefined; });
 }
 
-module.exports = { poll };
+function createPollWorker(spawn = () => fork(__filename, ['--worker'], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] })) {
+    let child, pending;
+    function finish(error) {
+        if (!pending) return;
+        const { resolve, reject, timer } = pending;
+        pending = undefined;
+        clearTimeout(timer);
+        if (error) reject(error);
+        else resolve();
+    }
+    function requestPoll() {
+        if (pending) return pending.result;
+        if (child && !child.connected) return Promise.reject(new Error('Tuya poll worker is stopping'));
+        if (!child) {
+            const worker = spawn();
+            child = worker;
+            worker.on('message', reply => {
+                if (child === worker && reply?.type === 'poll-result') finish(reply.error ? new Error(reply.error) : undefined);
+            });
+            worker.on('error', error => {
+                if (child === worker) {
+                    if (!worker.pid) child = undefined;
+                    else worker.kill();
+                    finish(error);
+                }
+            });
+            worker.on('exit', (code, signal) => {
+                if (child !== worker) return;
+                child = undefined;
+                finish(new Error(`Tuya poll worker exited (${signal || code})`));
+            });
+            worker.unref();
+            worker.channel.unref();
+        }
+        const worker = child;
+        let resolve, reject;
+        const result = new Promise((ok, fail) => { resolve = ok; reject = fail; });
+        const timer = setTimeout(() => {
+            finish(new Error('Tuya poll worker timed out'));
+            worker.kill();
+        }, 40000);
+        timer.unref();
+        pending = { result, resolve, reject, timer };
+        worker.send('poll', error => { if (error && child === worker) finish(error); });
+        return result;
+    }
+    function stopWorker() {
+        if (child?.connected) child.disconnect();
+    }
+    return { requestPoll, stopWorker };
+}
+
+module.exports = { poll, createPollWorker, ...createPollWorker() };
 if (require.main === module) {
-    poll({ out: event => process.stdout.write(JSON.stringify({ t: Date.now(), ...event }) + '\n') })
-        .catch(error => { console.error('Tuya local poll failed: ' + (error.code || error.name)); process.exitCode = 1; });
+    if (process.argv[2] === '--worker' && process.send) {
+        process.on('disconnect', () => process.exit());
+        process.on('message', async message => {
+            if (message !== 'poll') return;
+            let error;
+            try { await poll(); } catch (cause) { error = cause.code || cause.name; }
+            if (process.connected) process.send({ type: 'poll-result', error });
+        });
+    } else {
+        poll({ out: event => process.stdout.write(JSON.stringify({ t: Date.now(), ...event }) + '\n') })
+            .catch(error => { console.error('Tuya local poll failed: ' + (error.code || error.name)); process.exitCode = 1; });
+    }
 }
