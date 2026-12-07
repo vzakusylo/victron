@@ -1,5 +1,12 @@
 # Test GX: a Cerbo copy in Docker for tests and deploy rehearsal
 
+On a push to `master`, CI can reuse a successful full Test GX pass from the last
+seven days if both runs tested the identical Git tree. Partial PR runs, runs
+without full-pass evidence, and runs that themselves reused a result cannot
+qualify. If no match can be verified, CI runs the full matrix. The required
+`scenarios` check links to the original run when it reuses a result. PR and
+manual runs retain their normal behavior.
+
 A Cerbo GX runs Venus OS (Linux, ARM) with Victron services on D-Bus and Node-RED. Victron publishes no Docker image of the whole Venus OS, so the copy is built from parts. It lives in `tools/test-gx/`.
 
 ## Repository-only synthetic fixture

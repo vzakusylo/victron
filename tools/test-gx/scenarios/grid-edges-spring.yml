@@ -1,0 +1,17 @@
+- name: Europe Oslo spring transition skips the nonexistent hour
+  faketime: '@2027-03-28 01:56:30 x3'
+  controller: {"protection":{}}
+  observe: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint"},{"service":"vebus","path":"/Ac/In/1/CurrentLimit"}]
+  initial: {"inputs":{"batt_v":53,"consumed_ah":0,"grid_w":1000,"load_w":1000,"pv_w":0}}
+  steps:
+    - when: 0s
+      settle: 100s
+      expect:
+        outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","value":6440},{"service":"vebus","path":"/Ac/In/1/CurrentLimit","value":31}]
+        grid: [{"path":"hourBudget.hourKey","equals":"2027-03-28 01"},{"path":"tariffDay.dayKey","equals":"2027-03-28"},{"path":"tariffMonth.monthKey","equals":"2027-03"}]
+    - when: 210s
+      settle: 110s
+      expect:
+        writes: []
+        outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","value":6440},{"service":"vebus","path":"/Ac/In/1/CurrentLimit","value":31}]
+        grid: [{"path":"hourBudget.hourKey","equals":"2027-03-28 03"},{"path":"tariffDay.dayKey","equals":"2027-03-28"},{"path":"tariffDay.peakHourKey","equals":"2027-03-28 01"},{"path":"tariffDay.gridWh","greaterThan":0},{"path":"tariffDay.gridWh","lessThan":70},{"path":"tariffMonth.monthKey","equals":"2027-03"}]

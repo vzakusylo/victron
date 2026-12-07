@@ -1,0 +1,31 @@
+- name: Er03 disconnected valve guard
+  faketime: '@2026-11-16 20:00:00 x60'
+  settings: {"master":true,"modes":{"dhw":"off","heat":"off","df_exchange_off":"off","df_exchange_on":"off","hp_er03_restart":"live"}}
+  initial:
+    inputs:
+      tuya.valve.dps.1: true
+    fail:
+      tuya.valve: offline
+  steps:
+    - when: 16m
+      inputs:
+        tuya.pump.dps.15: 1
+      settle: 4500s
+      expect:
+        writes: []
+
+- name: Er03 invalid valve guard
+  faketime: '@2026-11-16 20:00:00 x60'
+  settings: {"master":true,"modes":{"dhw":"off","heat":"off","df_exchange_off":"off","df_exchange_on":"off","hp_er03_restart":"live"}}
+  initial:
+    inputs:
+      tuya.valve.dps.1: true
+    fail:
+      tuya.valve: invalid
+  steps:
+    - when: 16m
+      inputs:
+        tuya.pump.dps.15: 1
+      settle: 4500s
+      expect:
+        writes: []

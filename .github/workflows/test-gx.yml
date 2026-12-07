@@ -21,7 +21,28 @@ env:
   TEST_GX_COMPOSE_OVERRIDE: ${{ github.workspace }}/tools/test-gx/docker-compose.fixture.yml
 
 jobs:
+  reuse:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      reused_run: ${{ steps.lookup.outputs.reused_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Find a full pass for this tree
+        id: lookup
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/test-gx/reuse-result.js
+
   build:
+    needs: reuse
+    if: ${{ !cancelled() && !needs.reuse.outputs.reused_run }}
     name: Build shared Test GX images
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -30,6 +51,8 @@ jobs:
     outputs:
       relevant: ${{ steps.changes.outputs.relevant }}
       selected-files: ${{ steps.changes.outputs.files }}
+      full: ${{ steps.changes.outputs.full }}
+      tested-tree: ${{ steps.changes.outputs.tested_tree }}
       image-artifact: ${{ steps.bundle.outputs.name }}
     env:
       UBUNTU_MIRROR: http://azure.archive.ubuntu.com/ubuntu
@@ -46,6 +69,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
+          echo "tested_tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
           if [[ "$EVENT" == "pull_request" && "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] &&
              git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
             git diff --no-renames --name-only -z "$BASE_SHA" HEAD > "$RUNNER_TEMP/test-gx-changes"
@@ -230,13 +254,22 @@ jobs:
   run:
     name: scenarios (${{ matrix.files }})
     needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         # Slow files stay parallel; the short fixtures below share the existing per-scenario reset/cleanup.
-        files: [grid-reaction.yml, grid-hour-budget.yml, grid-hour-budget-late.yml, grid-hour-budget-compat.yml, heat-pump-er03.yml, grid-edges.yml, charging-force.yml, charging-guards.yml, dhw-schedule.yml, charging-support.yml, heating-review.yml, heat-pump-deploy.yml, heating-curve-follow.yml, grid-stale-inputs.yml, charging.yml, dhw-defrost.yml, anenji-inverter.yml, charging-forecast.yml, heating-warmup.yml, force-charge-tier-spike.yml, heating-curve-monitor.yml, stua-socket.yml, stua-cold.yml, dhw-protection.yml, grid-tariff.yml, heating-defrost.yml, grid-feedback.yml, heating-kick.yml, heating-operator-controls.yml, heat-pump-idle.yml, heating-band.yml, 'bms-watchdog.yml,defrost-outdoor.yml,grid-heartbeat.yml,grid-isolation.yml,rooms.yml,trivial.yml']
+        files: [grid-reaction.yml, grid-reaction-peak.yml, grid-reaction-tracking.yml, grid-hour-budget.yml, grid-hour-budget-late.yml, grid-hour-budget-compat.yml,
+                heat-pump-er03.yml, heat-pump-er03-guards.yml, heat-pump-er03-valve-guards.yml,
+                grid-edges.yml, grid-edges-spring.yml, grid-edges-autumn.yml, grid-edges-stale-ct.yml,
+                charging-force.yml, charging-force-limiter.yml, charging-force-voltage.yml, charging-guards.yml, charging-guards-forecast.yml,
+                dhw-schedule.yml, charging-support.yml, charging-support-export.yml, heating-review.yml, heat-pump-deploy.yml, heating-curve-follow.yml,
+                grid-stale-inputs.yml, charging.yml, dhw-defrost.yml, anenji-inverter.yml, charging-forecast.yml, heating-warmup.yml, force-charge-tier-spike.yml,
+                heating-curve-monitor.yml, stua-socket.yml, stua-cold.yml, dhw-protection.yml, grid-tariff.yml, heating-defrost.yml, grid-feedback.yml,
+                heating-kick.yml, heating-operator-controls.yml, heat-pump-idle.yml, heating-band.yml,
+                'bms-watchdog.yml,defrost-outdoor.yml,grid-heartbeat.yml,grid-isolation.yml,rooms.yml,trivial.yml']
     permissions:
       contents: read
     steps:
@@ -396,7 +429,7 @@ jobs:
 
   scenarios:
     if: always()
-    needs: [build, run]
+    needs: [reuse, build, run]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -413,7 +446,18 @@ jobs:
         env:
           BUILD_RESULT: ${{ needs.build.result }}
           RESULT: ${{ needs.run.result }}
+          REUSED_RUN: ${{ needs.reuse.outputs.reused_run }}
+          REUSE_RESULT: ${{ needs.reuse.result }}
         run: |
+          if [[ "$REUSE_RESULT" == success && "$REUSED_RUN" =~ ^[0-9]+$ &&
+                "$BUILD_RESULT" == skipped && "$RESULT" == skipped ]]; then
+            printf '\nReused full Test GX pass: %s/%s/actions/runs/%s\n' \
+              "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$REUSED_RUN" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           echo "scenario jobs: $RESULT"
           [[ "$BUILD_RESULT" == success ]] || { echo "::error::Test GX image job: $BUILD_RESULT"; exit 1; }
           [[ "$RESULT" == success ]] || { echo "::error::Test GX scenario jobs: $RESULT"; exit 1; }
+      - name: Full Test GX pass for tree ${{ needs.build.outputs.tested-tree }}
+        if: needs.build.outputs.full == 'true' && needs.build.result == 'success' && needs.run.result == 'success'
+        run: echo "All scenario files ran successfully for this tree."

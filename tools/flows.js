@@ -110,6 +110,8 @@ function sourceLibs(source, node) {
     return [...(source.libs ?? node.libs ?? []).filter(lib => lib.var !== perfLib.var), perfLib];
 }
 
+const GRID_TELEMETRY_CACHE = 'grid-telemetry-cache-01';
+
 function gridLiveWiring(flows, check = false) {
     let changed = 0;
     function reconcile(source, properties) {
@@ -127,7 +129,7 @@ function gridLiveWiring(flows, check = false) {
     const path = '/Dc/0/Current';
     reconcile(flows.find(node => node.id === '07c74490cafdc55a'), {
         id: 'grid-live-current-01', path, name: 'Grid live battery current', x: 235, y: 172,
-        pathObj: { path, type: 'float', name: 'Battery current (A)' }, roundValues: '2'
+        pathObj: { path, type: 'float', name: 'Battery current (A)' }, roundValues: '2', wires: [[GRID_TELEMETRY_CACHE]]
     });
     reconcile(flows.find(node => node.id === 'grid-cadence-inject-01'), {
         id: 'grid-live-second-01', topic: 'grid-live-second', name: 'Grid live every 1 s',
@@ -140,7 +142,7 @@ function gridLiveWiring(flows, check = false) {
         id: 'grid-line-voltage-01', type: 'victron-input-vebus', name: 'Grid L1 voltage',
         service: writer.service, serviceObj: writer.serviceObj, path: voltagePath,
         pathObj: { path: voltagePath, type: 'float', name: 'Active AC input L1 voltage (V)' },
-        roundValues: '1', y: 256
+        roundValues: '1', y: 256, wires: [[GRID_TELEMETRY_CACHE]]
     });
     const dashboard = flows.find(node => node.id === 'grid-control-status-01');
     reconcile(dashboard && {
@@ -155,6 +157,25 @@ function gridLiveWiring(flows, check = false) {
             dashboard.wires = dashboardWires;
             dashboard.fwdInMessages = false;
         }
+    }
+    return changed;
+}
+
+function gridTelemetryWiring(flows, check = false) {
+    const controller = flows.find(node => node.id === 'e4766632305fb432');
+    if (!controller) return 0;
+    const cache = flows.find(node => node.id === GRID_TELEMETRY_CACHE);
+    const ids = new Set(['07c74490cafdc55a', '0ee582b64b26e2e7', 'dc7f2a1c3e8b09c4', 'pv-charger-input-01']);
+    let changed = Number(!cache);
+    if (!cache && !check) flows.push({
+        id: GRID_TELEMETRY_CACHE, type: 'function', z: controller.z, name: 'Grid telemetry cache',
+        func: '', outputs: 0, x: 510, y: 256, wires: []
+    });
+    for (const node of flows.filter(node => ids.has(node.id))) {
+        const wires = node.wires.map(row => row.map(id => id === controller.id ? GRID_TELEMETRY_CACHE : id));
+        if (isDeepStrictEqual(node.wires, wires)) continue;
+        changed++;
+        if (!check) node.wires = wires;
     }
     return changed;
 }
@@ -279,7 +300,7 @@ function cmdSync(args) {
     const only = args.filter((a) => /^\d\d$/.test(a));
     const { flows, eol } = readFlows();
     let changed = healthWiring(flows) + analyticsViewerWiring(flows) +
-        gridLiveWiring(flows) + gridTierGuardWiring(flows) + meterPollWiring(flows);
+        gridLiveWiring(flows) + gridTelemetryWiring(flows) + gridTierGuardWiring(flows) + meterPollWiring(flows);
     const installAnenji = args.includes('--install-anenji');
     let installedAnenji = false;
     for (const node of installAnenji ? anenjiTopology(versionTab(flows).id) : []) {
@@ -398,6 +419,7 @@ function cmdCheck() {
     if (analyticsViewerWiring(flows, true)) problems.push('Analytics viewer wiring differs - run: node tools/flows.js sync');
     if (meterPollWiring(flows, true)) problems.push('SA1 meter poll wiring differs - run: node tools/flows.js sync');
     if (gridLiveWiring(flows, true)) problems.push('Grid live current wiring differs - run: node tools/flows.js sync');
+    if (gridTelemetryWiring(flows, true)) problems.push('Grid telemetry wiring differs - run: node tools/flows.js sync');
     if (gridTierGuardWiring(flows, true)) problems.push('Grid tier guard wiring differs - run: node tools/flows.js sync');
 
     for (const source of listSources()) {
