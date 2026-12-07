@@ -340,8 +340,8 @@ async function sampleRemote(config, deploy, owned, final, options = {}) {
     const samples = existing?.samples || [];
     if (existing?.completion && existing.finishedAt) return publicSample(samples.at(-1), existing.completion);
     let latest;
-    if (options.unavailableAt !== undefined) {
-        latest = unavailableSample(config, options.unavailableAt);
+    if (options.unavailable) {
+        latest = unavailableSample(config, options.now ?? Date.now());
     } else {
         const { values, state } = await collect(config, deploy, owned, options);
         const checks = evaluate(config, values, state, samples.at(-1)?.checks).map(check => final && check.level === 'WAIT'
@@ -445,7 +445,7 @@ async function runWindow(config, deploy, takeSample, save, clock = Date.now, wai
             try { sample = await takeSample(final); }
             catch {
                 const at = clock();
-                try { sample = await takeSample(true, at); }
+                try { sample = await takeSample(true, true); }
                 catch {
                     console.error('GX health: could not close the history entry on the GX');
                     sample = { ...unavailableSample(config, at), completion: 'failure' };
@@ -511,8 +511,8 @@ async function main(env) {
         endsAt: windowStartedAt + config.durationMin * HEALTH_MIN,
         deployRunUrl: env.DEPLOY_RUN_URL, testRunUrl: env.TEST_RUN_URL };
     const code = fs.readFileSync(__filename, 'utf8') + '\n' + fs.readFileSync(path.join(__dirname, 'admin-api.js'), 'utf8');
-    const takeSample = (final, unavailableAt) => sshSample(env.GX_SSH_HOST, path.join(env.HOME, '.ssh', 'key'),
-        `${code}\nsampleRemote(${[config, { ...deploy, tab: tab.id }, owned, final, { unavailableAt }].map(JSON.stringify).join(',')})
+    const takeSample = (final, unavailable) => sshSample(env.GX_SSH_HOST, path.join(env.HOME, '.ssh', 'key'),
+        `${code}\nsampleRemote(${[config, { ...deploy, tab: tab.id }, owned, final, { unavailable }].map(JSON.stringify).join(',')})
         .then(result => console.log(JSON.stringify(result)))
         .catch(() => { console.error('GX health sample failed'); process.exitCode = 1; });\n`);
     const status = await runWindow(config, deploy, takeSample, report => {
