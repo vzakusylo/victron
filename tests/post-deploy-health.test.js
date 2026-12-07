@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { loadNode } = require('./harness.js');
-const { evaluate, logStats, readLog, runWindow, sampleRemote, sourceLabels, validate } = require('../tools/gx/post-deploy-health.js');
+const { evaluate, logStats, readLog, runWindow, sampleRemote, sourceLabels, completionFor, validate } = require('../tools/gx/post-deploy-health.js');
 
 const config = validate(require('../config/health-checks.json'));
 const flows = require('../flows.json');
@@ -329,13 +329,16 @@ test('remote samples collect configured GETs and D-Bus values, persist bounded h
     const first = await sampleRemote(config, deploy, owned, false, options);
     assert.equal(calls.length, 5);
     assert.equal(first.status, 'WAIT');
+    assert.equal(first.completion, null);
     assert.deepEqual(first.curveChanges, [change]);
     assert.equal(first.checks.some(c => c.level === 'FAIL' || c.key !== undefined), false);
     await sampleRemote(config, deploy, owned, true, options);
     const [completed] = JSON.parse(fs.readFileSync(file, 'utf8')).deploys;
     assert.equal(completed.commit, deploy.commit);
     assert.equal(completed.finishedAt, now);
-    assert.equal(completed.samples.at(-1).status, first.status);
+    assert.equal(completed.completion, 'failure');
+    assert.equal(completed.samples.at(-1).status, 'FAIL');
+    assert.match(completed.samples.at(-1).checks.find(c => c.id === 'curve-confirmation').detail, /deadline/);
     await sampleRemote({ ...config, historyLimit: 2 }, { ...deploy, id: '2-1' }, owned, false, options);
     await sampleRemote({ ...config, historyLimit: 2 }, { ...deploy, id: '3-1' }, owned, false, options);
     const history = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -344,25 +347,102 @@ test('remote samples collect configured GETs and D-Bus values, persist bounded h
     assert.doesNotMatch(JSON.stringify(history), /private-id|target-tab/);
 });
 
-test('monitor waits five minutes between samples, tolerates recovery, and fails on final unavailability', async () => {
-    for (const finalFails of [false, true]) {
-        let clock = startedAt;
-        const reports = [];
-        const status = await runWindow(config, deploy, async final => {
-            if (clock === startedAt || (final && finalFails)) throw new Error('private SSH diagnostic');
-            return { at: clock, status: 'WARN', checks: [] };
-        }, r => reports.push(structuredClone(r)), () => clock, async ms => { clock += ms; });
-        const report = reports.at(-1);
-        assert.deepEqual(report.samples.map(s => (s.at - startedAt) / MIN), Array.from({ length: 13 }, (_, i) => i * 5));
-        assert.equal(report.finishedAt, deploy.endsAt);
-        assert.equal(status, finalFails ? 'FAIL' : 'WARN');
+test('remote samples persist early completion for stable health or a confirmed failure', async t => {
+    const file = path.join(temporary(t), 'health.json');
+    const tickOnly = { ...config, checks: [getCheck('tick')] };
+    const sample = async (deploy, minute, fresh) => {
+        const at = startedAt + minute * MIN;
+        return sampleRemote(tickOnly, deploy, owned, false, {
+            file, now: at, readLog: () => [baseline],
+            api: async () => JSON.stringify({ msg: { tickAt: fresh ? at - 100 : startedAt } })
+        });
+    };
+    for (const minute of [5, 10, 15]) assert.equal((await sample(deploy, minute, true)).completion, null);
+    assert.equal((await sample(deploy, 20, true)).completion, 'stable');
+    const repeated = await sampleRemote(tickOnly, deploy, owned, true, { file, unavailable: true, now: startedAt + 21 * MIN });
+    assert.deepEqual([repeated.status, repeated.at, repeated.completion], ['OK', startedAt + 20 * MIN, 'stable']);
+    const failed = await sample({ ...deploy, id: '2-1' }, 5, false);
+    assert.deepEqual([failed.status, failed.completion], ['FAIL', 'failure']);
+    const [fault, stable] = JSON.parse(fs.readFileSync(file, 'utf8')).deploys;
+    assert.deepEqual([fault.finishedAt, stable.finishedAt], [startedAt + 5 * MIN, startedAt + 20 * MIN]);
+});
+
+test('monitor requires stable levels for each check, not just the overall WARN verdict', async () => {
+    const observed = [];
+    let clock = startedAt, report;
+    const status = await runWindow(config, deploy, async final => {
+        const minute = (clock - startedAt) / MIN;
+        const levels = minute < 5 ? ['WARN', 'WAIT'] : minute < 10 ? ['WARN', 'OK'] : ['OK', 'WARN'];
+        const latest = { at: clock, status: 'WARN', checks: levels.map((level, id) => ({ id, level })) };
+        const completion = completionFor(config, observed, latest, final);
+        observed.push(latest);
+        return { ...latest, completion };
+    }, value => { report = value; }, () => clock, async ms => { clock += ms; });
+    assert.equal(status, 'WARN');
+    assert.equal(report.completion, 'stable');
+    assert.deepEqual(report.samples.map(s => (s.at - startedAt) / MIN), [0, 5, 10, 15, 20, 25]);
+    assert.equal(report.finishedAt, startedAt + 25 * MIN);
+});
+
+test('a newer flow start resets the stable window even with the same check levels', () => {
+    const sample = (minute, restart = 0) => ({
+        at: startedAt + minute * MIN, restartedAt: startedAt + restart * MIN,
+        status: 'OK', checks: [{ id: 'tick', level: 'OK' }]
+    });
+    assert.equal(completionFor(config, [sample(0), sample(5), sample(10)], sample(15, 12), false), null);
+    assert.equal(completionFor(config, [sample(15, 12), sample(20, 12), sample(25, 12)], sample(30, 12), false), 'stable');
+});
+
+test('changing healthy levels use the deadline without extending the configured schedule', async () => {
+    assert.throws(() => validate({ ...config, stableMin: 16 }), /Invalid health monitor schedule/);
+    let clock = startedAt, report;
+    const observed = [];
+    const status = await runWindow(config, deploy, async final => {
+        const level = (clock - startedAt) / MIN % 10 ? 'OK' : 'WARN';
+        const latest = { at: clock, status: level, checks: [{ id: 'tick', level }] };
+        const completion = completionFor(config, observed, latest, final);
+        observed.push(latest);
+        return { ...latest, completion };
+    }, value => { report = value; }, () => clock, async ms => { clock += ms; });
+    assert.equal(status, 'WARN');
+    assert.equal(report.completion, 'deadline');
+    assert.equal(report.finishedAt, deploy.endsAt);
+    assert.equal(report.samples.length, 13);
+});
+
+test('monitor retries transport once, then closes the GX entry without running checks again', async t => {
+    for (const recovered of [false, true]) {
+        const file = path.join(temporary(t), 'health.json');
+        let clock = startedAt, report, attempts = 0;
+        const status = await runWindow(config, deploy, async (final, unavailable) => {
+            attempts++;
+            if (unavailable) {
+                assert.equal(final, true);
+                return sampleRemote(config, deploy, owned, final, { file, unavailable, now: clock + 300 });
+            }
+            if (attempts === 1 || !recovered) throw new Error('private SSH diagnostic');
+            return { at: clock, status: 'FAIL', completion: 'failure', checks: [
+                { id: 'tick', level: 'FAIL', detail: 'Confirmed stale' }
+            ] };
+        }, value => { report = value; }, () => clock, async ms => { clock += ms; });
+        assert.equal(status, 'FAIL');
+        assert.equal(attempts, recovered ? 2 : 3);
+        assert.equal(report.finishedAt, startedAt + (recovered ? 5000 : 5300));
+        assert.equal(report.samples.length, 1);
+        assert.match(report.samples[0].checks[0].detail, recovered ? /Confirmed stale/ : /unavailable.*retry/);
         assert.doesNotMatch(JSON.stringify(report), /private SSH diagnostic/);
+        if (!recovered) {
+            const [saved] = JSON.parse(fs.readFileSync(file, 'utf8')).deploys;
+            assert.equal(saved.finishedAt, report.finishedAt);
+            assert.equal(saved.samples[0].status, 'FAIL');
+        }
     }
 });
 
 test('Health page uses the latest saved checks and exposes neither raw file errors nor internal fields', () => {
     let mtimeMs = 1, reads = 0, code;
-    let source = JSON.stringify({ deploys: [{ ...deploy, finishedAt: now, samples: [
+    const deployRunUrl = 'https://github.com/vzakusylo/victron/actions/runs/123';
+    let source = JSON.stringify({ deploys: [{ ...deploy, deployRunUrl, testRunUrl: 'javascript:alert(1)', finishedAt: now, samples: [
         { at: now - MIN, status: 'FAIL', checks: [] },
         { at: now, status: 'OK', checks: [{ id: 'tick', name: 'Tick', level: 'OK', detail: 'Fresh', key: 'internal' }] }
     ] }, { ...deploy, id: 'old', commit: undefined, samples: [
@@ -382,6 +462,8 @@ test('Health page uses the latest saved checks and exposes neither raw file erro
     const r = poll();
     assert.equal(r.deploys[0].checks[0].level, 'OK');
     assert.equal(r.deploys[0].commit, deploy.commit);
+    assert.equal(r.deploys[0].deployRunUrl, deployRunUrl);
+    assert.equal(r.deploys[0].testRunUrl, undefined);
     assert.equal(r.deploys[0].checks[0].key, undefined);
     assert.equal(r.deploys[1].commit, undefined);
     assert.equal(r.deploys[1].checks[0].detail, 'Old result');
@@ -397,6 +479,7 @@ test('Health page uses the latest saved checks and exposes neither raw file erro
     assert.doesNotMatch(JSON.stringify(poll()), /private path/);
     const widget = flows.find(n => n.id === 'health-page-01');
     assert.match(widget.format, /ng-repeat="check in deploy\.checks track by check\.id"/);
+    assert.match(widget.format, /ng-href="{{deploy\.deployRunUrl}}".+>Deploy run/);
     assert.deepEqual(widget.wires, [['health-read-01']]);
     assert.equal(widget.fwdInMessages, false);
     assert.deepEqual(flows.find(n => n.id === 'health-poll-01').wires, [['health-read-01']]);

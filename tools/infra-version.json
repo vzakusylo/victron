@@ -1,5 +1,5 @@
 {
-  "i": 134,
+  "i": 135,
   "changes": [
     {
       "i": 1,
@@ -804,6 +804,12 @@
       "date": "2026-12-07",
       "pr": 275,
       "what": "Warn on Tuya disconnects, surface Herdr worker help, and parallelize Test GX"
+    },
+    {
+      "i": 135,
+      "date": "2026-12-07",
+      "pr": 276,
+      "what": "Finish deploy health on stable results or confirmed failures"
     }
   ]
 }

@@ -373,14 +373,17 @@ Automatic runs use the environment **`victron-gx-auto`**; manual runs keep `vict
 ## Post-deploy health and mail
 
 After a real **apply** in Deploy GX code (manual dispatch or automatic), the same job holds the deploy queue
-and samples every five minutes for an hour. Dry runs, no-ops, and applies that did not verify the target are
+and samples every five minutes. It ends as soon as every check has stayed at the same OK or WARN level
+for 15 minutes without another flow restart, or immediately on FAIL. The monitor is capped at an hour; a check still waiting at the
+deadline is a failure. Dry runs, no-ops, and applies that did not verify the target are
 not monitored. [`config/health-checks.json`](../config/health-checks.json) defines the sources, conditions,
 severity, thresholds, and per-restart grace. The curve check skips DHW and defrost/recovery and accepts an
 intentional heating override only when both reported coefficients match the controller's command.
 A separate check compares the actual pump and owner targets at the current outdoor average against
 the controller's configured total curve rise, even if the override was acknowledged.
 
-The read-only **Health** dashboard shows the latest sample, time remaining, and the last ten deploys from
+The read-only **Health** dashboard shows the latest sample, time remaining, and the last ten deploys with
+per-check details and run links when available, from
 `/data/home/nodered/post-deploy-health.json`. The run publishes a table and a timestamped sample artifact.
 
 **Post-deploy errors:** An applied deploy can show `DEPLOY_OUTCOME: success` while `HEALTH_OUTCOME: failure`.
@@ -389,10 +392,11 @@ redacted message, node ID/name, first and last UTC timestamps, and occurrence co
 compare earlier runs and the deployed commit diff before attributing a startup error to the deploy.
 `classified-warning` rows are diagnostic, not owned errors; a failed health check can also have no
 owned-error rows, so inspect the health samples and other checks in that case.
-Log counts cover the deploy and its monitoring window, so an owned error remains visible in the final verdict;
-live checks can recover during the hour. `WAIT` means a grace or confirmation timer is still active, and `WARN`
-does not fail the job. A final `FAIL` (including an unavailable final sample) fails the monitor step; it does not
-roll back the deployment.
+Log counts end at the last sample. A stable run can finish after about 15 minutes; its clean log count
+does not cover the rest of the hour. `WAIT` means a grace or confirmation timer is still active and blocks
+early success, while `WARN` does not fail the job. A failed check or a sample still unavailable after one
+retry fails the monitor step; it does not roll back the deployment. If the GX stays unreachable, the Actions
+report and deploy mail carry the failure even when the Health page could not record a final sample.
 
 After the monitor, the job sends one deployment mail, even if health failed. It builds the message with
 [`tools/gx/deploy-mail.js`](../tools/gx/deploy-mail.js) and uses the existing GX `tools/send-mail.js` path.
