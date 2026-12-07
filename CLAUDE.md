@@ -63,8 +63,9 @@ node tools/test-gx/run-scenarios.js --file heating-review.yml   # scenarios of o
 2. **A unit test for every new or changed decision.** Pure decisions (e.g. `heatDecide`) are tested directly; behaviour
    through `tests/harness.js` with ticks. A test must fail without the change.
 3. **Branches and PRs:** every change on its own branch from a fresh `origin/master`, in its own worktree, PR into
-   `master`. Workers address all review feedback and resolve every thread; Claude's Herdr loop handles
-   auto-merge. Workers never merge or enable auto-merge. `master` requires `check`, `tests`, `secret-files`, `review`,
+   `master`. Workers address all review feedback, resolve every thread, and enable auto-merge on the green,
+   ready PR with `gh pr merge <N> --auto --merge`. Claude's Herdr loop is a fallback; never merge manually.
+   `master` requires `check`, `tests`, `secret-files`, `review`,
    `scenarios`. Never push to `master` directly; merge commits. **One open PR at a time:**
    rebase the branch on `origin/master` right before opening its PR (force-with-lease only for that); see the
    operating guide §2a.
@@ -107,13 +108,16 @@ progress instead of the owner relaying text:
    permission prompt for every command and nobody can answer it through the harness (21 Nov: a worker waited 6 min on
    `git fetch`). Check the first `read` after `send`: a "Do you want to run this command?" box means it was started
    without it; close and start it again with the current script.
-3. Write `.copilot-brief-<branch>.md` in that worktree (goal, context, steps, tests, delivery: PR and review fixes).
+3. Write `.copilot-brief-<branch>.md` in that worktree (goal, context, steps, tests, delivery: PR, review fixes
+   and auto-merge). Include: "If you are stuck, unsure, or need a decision, print `NEED-CLAUDE: <question>`
+   on one line and wait. Answer status requests in one line."
 4. `herdr-task.ps1 send <branch> "Read .copilot-brief-<branch>.md and do all of it."`; later `send` for corrections /
    "progress?", `read <branch>` to look without interrupting, `wait <branch>` until idle / blocked.
 5. Right after `send`, Claude starts `pwsh -NoProfile -File tools/herdr/herdr-loop.ps1 -Workers <branch>` in the
-   background, without `-NoAutoMerge`. The loop enables auto-merge once the ready PR is green, all review threads
-   are resolved, and the worker is idle or done (or Herdr confirms it is absent). It exits on actionable events;
-   Claude handles the event and restarts the watcher while work remains. Workers never merge or enable auto-merge.
+   background, without `-NoAutoMerge`. It asks quiet working workers for status and exits on `HELP` and other
+   actionable events. Claude answers via `herdr-task.ps1 send` or asks the owner, then restarts the watcher
+   while work remains. The loop enables auto-merge as a fallback for green ready PRs with no unresolved
+   threads and an idle, done, or absent worker.
 6. After the PR merges: `herdr-task.ps1 close <branch>`.
 The owner's `herdr-worker` skill (`~\.claude\skills\herdr-worker\`) also provides the launcher. A plain
 `copilot --allow-all --model gpt-6.2-sol --reasoning-effort low -i 'Read <brief> and do it'` in a terminal is the

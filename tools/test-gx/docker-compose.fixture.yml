@@ -38,11 +38,11 @@ services:
       nodered: { condition: service_started }
       venus: { condition: service_healthy }
     ports:
-      - "127.0.0.1:1881:1881"
-      - "127.0.0.1:2222:2222"
-      - "127.0.0.1:8081:8081"
-      - "127.0.0.1:3000:3000"
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:${TEST_GX_ADMIN_PORT:-1881}:1881"
+      - "127.0.0.1:${TEST_GX_SSH_PORT:-2222}:2222"
+      - "127.0.0.1:${TEST_GX_API_PORT:-8081}:8081"
+      - "127.0.0.1:${TEST_GX_DBUS_PORT:-3000}:3000"
+      - "127.0.0.1:${TEST_GX_WEB_PORT:-8080}:8080"
     networks:
       default:
         interface_name: internal0

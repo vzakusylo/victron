@@ -25,7 +25,7 @@ Claude (in a separate chat) plans and reviews; you implement. The owner relays m
   - Don't open your PR while another PR is open: build and test locally, then wait until Claude releases it.
   - The next task waits in its branch (local commits only, no PR); after the active PR merges it is rebased on the latest origin/master and only then opened.
   - Right before opening it: `git fetch origin; git rebase origin/master`, run `sync` again (`d#`), bump `i#` once on top of master, run check and all tests.
-  - Push with `--force-with-lease` if the branch was pushed before, then open the PR. Enable auto-merge after review feedback is addressed and all threads are resolved.
+  - Push with `--force-with-lease` if the branch was pushed before, then open the PR. Once it is ready and green, review feedback is addressed, and all threads are resolved, run `gh pr merge <N> --auto --merge`. Never enable it on a draft; the Herdr loop is a fallback.
   - After the PR is open, merge `origin/master` in (no further rebase) if `master` moves. Merges use merge commits.
 - Every infrastructure change bumps `i#` once per PR: `node tools/infra-version.js bump "Short description"` then `node tools/infra-version.js check`. See `CLAUDE.md` for the covered paths. Production-only and pure docs changes do not bump `i#`; report both versions from `node tools/flows.js version`.
 - Do not change production `flows.json` or numbered `NN *.js` files in Test GX work. If a scenario exposes a production bug, mark it `expected_fail` with a reference; the fix goes in its own PR.
@@ -65,6 +65,7 @@ say so in the first line of the report. Standard-tier terminal fallback:
 
 # Herdr workers
 
-New tasks are started as Herdr workers (one worktree under `~\.herdr\worktrees\victron\<branch>`). Claude may type
-into your pane: a correction or `progress?`. Answer in 2–5 lines (done, now, next, blockers), then continue the task.
+New tasks are started as Herdr workers (one worktree under `~\.herdr\worktrees\victron\<branch>`). Answer status
+requests in one line. If stuck, unsure, or waiting for a decision, print `NEED-CLAUDE: <question>` on one line
+and wait, unless the brief explicitly allows continuing unrelated work.
 

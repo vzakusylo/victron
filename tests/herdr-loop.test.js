@@ -30,7 +30,7 @@ function gh {
             if ($_ -like 'state:*') { @{ state = $_.Substring(6) } }
             elseif ($_ -in 'QUEUED','IN_PROGRESS','PENDING','WAITING') { @{ status = $_ } }
             else { @{ conclusion = $_ } } })
-        return (@{ statusCheckRollup = $roll } | ConvertTo-Json -Depth 4 -Compress)
+        return (@{ statusCheckRollup = $roll; autoMergeRequest = $p.autoMergeRequest; reviewDecision = $p.reviewDecision } | ConvertTo-Json -Depth 4 -Compress)
     }
     if ($a -like 'api graphql*') {
         $q = $args[3]; $n = [int]([regex]::Match($q, 'pullRequest\\(number:(\\d+)').Groups[1].Value)
@@ -48,12 +48,26 @@ function gh {
 function herdr {
     if ($fx.agentListFails) { $global:LASTEXITCODE = 1; return }
     $global:LASTEXITCODE = 0
+    if (($args -join ' ') -like 'agent read*') {
+        if ($fx.screens) { return $fx.screens[[Math]::Min($global:poll, $fx.screens.Count - 1)] -split "\`n" }
+        return
+    }
+    if (($args -join ' ') -like 'agent prompt*') {
+        Write-Host "STATUS-PROMPT $($args[2]) at $global:poll"
+        if ($args -contains '--wait') { throw 'prompt must not wait' }
+        return
+    }
     (@{ result = @{ agents = @($fx.agents) } } | ConvertTo-Json -Depth 4 -Compress)
 }
-function git { $global:LASTEXITCODE = 0; $c = $fx.commits[[Math]::Min($global:poll, $fx.commits.Count - 1)]; 1..$c | ForEach-Object { "c$_ commit" } }
+function git { $global:LASTEXITCODE = 0; $c = $fx.commits[[Math]::Min($global:poll, $fx.commits.Count - 1)]; for ($i = 0; $i -lt $c; $i++) { "c$i commit" } }
+function Get-Date([string]$Format) {
+    $now = [datetime]::new(2026, 12, 7).AddSeconds($global:poll)
+    if ($Format) { return $now.ToString($Format) }
+    $now
+}
 function Start-Sleep { $global:poll++ }
 $extra = @{}; if ($env:LOOP_NOAUTO) { $extra.NoAutoMerge = $true }; if ($env:LOOP_ONCE) { $extra.Once = $true }
-& $env:LOOP_SCRIPT -Workers $fx.workers -StateDir $env:LOOP_STATE -WorktreeRoot $env:LOOP_ROOT -Seconds 1 -MaxHours 1 @extra
+& $env:LOOP_SCRIPT -Workers $fx.workers -StateDir $env:LOOP_STATE -WorktreeRoot $env:LOOP_ROOT -Seconds 1 -StatusEverySeconds 2 -MaxHours 1 @extra
 `;
 
 function run(fixture, { once = true, noAuto = false, state, mergeFails = false } = {}) {
@@ -134,6 +148,8 @@ test('open review threads, drafts, failures and pending checks never enable auto
         [{ number: 305, isDraft: false, rollup: ['SUCCESS', 'IN_PROGRESS'], threads: 0 }, /no events/],
         [{ number: 306, isDraft: false, rollup: green, threads: -1 }, /no events/],
         [{ number: 308, isDraft: false, rollup: green, threads: [0, 1] }, /1 open review thread/],
+        [{ number: 309, isDraft: false, rollup: green, threads: 0, autoMergeRequest: { enabled: true } }, /no events/],
+        [{ number: 314, isDraft: false, rollup: green, threads: 0, reviewDecision: 'CHANGES_REQUESTED' }, /no events/],
     ];
     for (const [pr, expected] of cases) {
         const { out, dir } = run({ prs: [pr] });
@@ -218,8 +234,8 @@ test('-NoAutoMerge reports instead of merging', { skip: !hasPwsh }, () => {
 });
 
 test('blocked worker is reported once; new commits wake the loop, idle/working flips do not', { skip: !hasPwsh }, () => {
-    const blocked = run({ workers: ['demo'], agents: [{ name: 'w-demo', agent_status: 'blocked' }], commits: [1] });
-    assert.match(blocked.out, /demo BLOCKED/);
+    const blocked = run({ workers: ['demo'], agents: [{ name: 'w-demo', agent_status: 'blocked' }], commits: [1], screens: ['Waiting for input'] });
+    assert.match(blocked.out, /demo BLOCKED[^\n]*\nWaiting for input/);
     const again = run({ workers: ['demo'], agents: [{ name: 'w-demo', agent_status: 'blocked' }], commits: [1] }, { state: blocked.dir });
     assert.match(again.out, /no events/);
     rmSync(blocked.dir, { recursive: true, force: true });
@@ -228,4 +244,19 @@ test('blocked worker is reported once; new commits wake the loop, idle/working f
     assert.match(commits.out, /demo new commit\(s\): working\|1 -> working\|3/);
     assert.ok(existsSync(join(commits.dir, 'herdr-loop.log')));
     rmSync(commits.dir, { recursive: true, force: true });
+});
+
+test('prompts only after an unchanged interval, and finds a new help request once across restarts', { skip: !hasPwsh }, t => {
+    const fx = { workers: ['demo'], agents: [{ name: 'w-demo', agent_status: 'working' }] };
+    const help = '  NEED-CLAUDE: Which threshold is approved?   ┃';
+    const first = run({ ...fx, screens: ['step one', 'step two', 'step two', 'step two', help] }, { once: false });
+    t.after(() => rmSync(first.dir, { recursive: true, force: true }));
+    assert.deepEqual(first.out.match(/STATUS-PROMPT.*$/gm), ['STATUS-PROMPT w-demo at 3']);
+    assert.match(first.out, /^HELP demo: Which threshold is approved\?\r?$/m);
+    assert.match(readFileSync(join(first.dir, 'herdr-loop.seen'), 'utf8'), /^status\|demo\|\d+\r?$/m);
+
+    const second = run({ ...fx, screens: [help, help, help, `${help}\nNEED-CLAUDE: Second question?`] },
+        { once: false, state: first.dir });
+    assert.doesNotMatch(second.out, /STATUS-PROMPT|Which threshold/);
+    assert.match(second.out, /^HELP demo: Second question\?/m);
 });
