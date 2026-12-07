@@ -30,7 +30,7 @@ Updated 2026-12-07.
 
 | PR | Branch | Task | State / next step |
 |---|---|---|---|
-| #277 | `timer-audit` | TIMER-AUDIT | Awaiting CI and review. #276 and #275 are merged. |
+| #278 | `nr1-call-rate-verify` | NR1-CALL-RATE-VERIFY | Awaiting CI and review; #277 merged. |
 
 ## 2. Deploy
 
@@ -57,7 +57,7 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 | 3 | CI-FAST-2 | Delivered in #275 (`health-d297`): full Test GX in 9:53 with both image caches cold, 9:02 warm. See Done. |
 | 4 | DEPLOY-FAST-FEEDBACK | Implemented in #276 (`deploy-fast-feedback`); see Done. |
 | 5 | TIMER-AUDIT | Implemented in #277 (`timer-audit`); see Done and Priority 1 questions. |
-| 6 | NR1-CALL-RATE-VERIFY | Owner-run NR1 after d#297: compare node 01 calls/s, ms/call and CPU with the 5.2 h profile (6.8 calls/s, 7.9 ms/call). NR1-CALL-RATE routing shipped in #273. |
+| 6 | NR1-CALL-RATE-VERIFY | Offline comparison and owner-run procedure in #278. Live measurement remains in Priority 1 questions; routing shipped in #273. |
 | 7 | PERF-HEAVY-CONTROLLERS | Profile nodes 01 and 40 per tick; continue [G0–G6 and NR3 onward](docs/node-red-refactoring-plan.md) on the heaviest paths, one measured split at a time. |
 | 8 | MONITOR-24H (AI1) | Keep AI off GX and read-only. Daily off-GX job reads the last 24 h of Node-RED logs, health samples, perf JSONL and stall records, then mails new errors, CPU/memory trends and slow nodes. Suggestions require owner approval and never write control settings. |
 | 9 | TESTGX-HEAVY-LOAD | Replay sanitized real captures: over-tier `grid-live-1s` hours, the B6 FORCE-CHARGE spike, and space heating with high house load. Assert tier limits and reaction time. |
@@ -73,6 +73,9 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 - **TIMER-AUDIT** — Can the owner provide a sanitized per-topic post-d#297 rate capture? The perf log
   only has aggregate calls and timings; keep D-Bus subscriptions unchanged and record exact per-input
   measured rates only when a capture is available.
+- **NR1-CALL-RATE-VERIFY** — Can the owner run the [NR1 comparison](docs/perf/nr1-call-rate-verify.md)
+  on the deployed GX and share the aggregates? Do the offline work now; do not connect to the GX or change
+  cadence pending those measurements.
 
 #### Priority 2
 
@@ -300,6 +303,9 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+- **NR1-CALL-RATE-VERIFY (repo side)** — #278, `d#299 · i#137`. Offline counter-delta comparison against
+  the 5.2 h profile plus the [owner-run procedure](docs/perf/nr1-call-rate-verify.md). No live GX run.
 
 - **TIMER-AUDIT** — #277, `d#299 · i#136`. The [audit](docs/perf/gx-timer-audit.md) inventories 33 injects,
   11 Victron subscriptions and embedded timers, distinguishing configured cadences from archived GX timings.
