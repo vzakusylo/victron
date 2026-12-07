@@ -22,8 +22,8 @@
 // 1. Initial version.
 // 2. Fixed the folder regex (`//+$/` was parsed as a comment, so the node never compiled).
 //    Exec commands are now single-quoted for `sh -c` (the exec nodes run `sh -c <payload>`).
-//    The list command reports disk usage, log file allocation and sizes. Opening the page or
-//    refreshing reuses the last scan for 30 minutes, including when requests arrive together.
+//    The list command reports disk usage, log file allocation and sizes. Page opens reuse the
+//    last scan for 30 minutes; explicit refresh bypasses the cache but not an active scan.
 // 3. `.gz` files are unpacked for the preview, a plain-file preview is cut at 512 KB, the file path is
 //    shell-quoted, and the state file stores only the selection (it used to hold a copy of the
 //    whole selected file and the file list, rewritten on every click).
@@ -35,7 +35,7 @@ const FOLDER_SECTIONS = [
     '/data/home/nodered/grid-control-logs'
 ];
 const LIST_INTERVAL_MS = 30 * 60000;
-const LIST_RETRY_MS = 60000;
+const LIST_EXEC_TIMEOUT_MS = 12000; // Slightly longer than the exec node's 10 s timeout.
 // #include lib/root-files/scan.js
 const LIST_SCRIPT = [
     'echo "@@DF"',
@@ -222,13 +222,13 @@ function buildOutputs(state, listMsg, readMsg, persistMsg) {
     ];
 }
 
-function startListReload(state) {
+function startListReload(state, force = false) {
     const now = Date.now();
     const last = context.get('rootFilesScanAt');
-    const interval = context.get('rootFilesScanFailed') ? LIST_RETRY_MS : LIST_INTERVAL_MS;
-    if (Number.isFinite(last) && now - last < interval) return buildOutputs(state);
-    context.set('rootFilesScanAt', now);
-    context.set('rootFilesScanFailed', false);
+    const started = context.get('rootFilesScanStarted');
+    if ((Number.isFinite(started) && now - started < LIST_EXEC_TIMEOUT_MS) ||
+        (!force && Number.isFinite(last) && now - last < LIST_INTERVAL_MS)) return buildOutputs(state);
+    context.set('rootFilesScanStarted', now);
     // Remember the selected file so the rescan re-selects it.
     const selectedFile = state.files[state.selectedIndex] || null;
     const keepPath = selectedFile ? selectedFile.path : (state.content && state.content.path) || ROOT_PATH;
@@ -295,14 +295,14 @@ if (msg.topic === 'load-root-files-ui-state' || msg.execNode === 'Read root file
 }
 
 if (msg.topic === 'files-refresh') {
-    return startListReload(state);
+    return startListReload(state, true);
 }
 
 if (msg.topic === 'root-files-nav') {
     const action = msg.payload && msg.payload.action;
 
     if (action === 'refresh' || !state.files.length) {
-        return startListReload(state);
+        return startListReload(state, action === 'refresh');
     }
 
     if (action === 'prev') {
@@ -342,16 +342,17 @@ if (msg.topic === 'root-files-nav') {
 
 if (msg.topic === 'root-files-list') {
     const rawText = String(msg.payload || '');
+    context.set('rootFilesScanStarted', undefined);
 
     // stdout always carries the markers; anything else (e.g. stderr) must not wipe the list.
     if (!/^@@FILES\r?$/m.test(rawText) || /^@@SCAN_ERROR /m.test(rawText)) {
         node.warn('Root files scan failed; retaining the previous file list');
-        context.set('rootFilesScanFailed', true);
+        context.set('rootFilesScanAt', undefined);
         state.content.status = 'scan-failed';
         saveState(state);
         return buildOutputs(state);
     }
-    context.set('rootFilesScanFailed', false);
+    context.set('rootFilesScanAt', Date.now());
 
     const parsed = parseListOutput(rawText);
     const files = parsed.files;

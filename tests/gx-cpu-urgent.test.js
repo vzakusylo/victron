@@ -54,25 +54,25 @@ test('generated Devices flow loads the Tuya poll module on a production tick', (
     assert.deepEqual(missing.run({ topic: 'tick' }, { now: at + MIN }).warnings, []);
 });
 
-test('file list coalesces page opens and preserves the cache until the 30-minute interval passes', () => {
+test('file list caches page opens, coalesces manual refreshes and allows retry after a failed scan', () => {
     const dashboard = loadNode('04 Manage root files dashboard.js');
     const run = (msg, minutes) => dashboard.run(msg, { now: at + minutes * MIN }).result;
     const refresh = minutes => run({ topic: 'files-refresh' }, minutes);
+    const open = minutes => run({ topic: 'load-root-files-ui-state-request' }, minutes);
     assert.match(refresh(0)[3].payload, /node -e/);
-    assert.equal(refresh(1)[3], null);
+    assert.equal(refresh(0)[3], null);
     const listed = run({ topic: 'root-files-list',
         payload: '@@FILES\n10\t/data/home/nodered/grid-control-logs/a.log\n' }, 1);
     assert.equal(listed[1].payload.count, 1);
+    assert.equal(open(29)[3], null);
+    assert.equal(open(29)[1].payload.count, 1);
+    assert.ok(refresh(29)[3]);
     assert.equal(refresh(29)[3], null);
-    assert.equal(refresh(29)[1].payload.count, 1);
-    assert.ok(refresh(30)[3]);
-    assert.equal(refresh(30)[3], null);
-    const failed = run({ topic: 'root-files-list', payload: '@@SCAN_ERROR timeout' }, 30);
+    const failed = run({ topic: 'root-files-list', payload: '@@SCAN_ERROR timeout' }, 29);
     assert.equal(failed[1].payload.status, 'scan-failed');
     assert.equal(failed[1].payload.count, 1);
-    assert.equal(refresh(30)[3], null);
-    assert.ok(refresh(31)[3]);
-    assert.equal(refresh(31)[3], null);
+    assert.ok(open(29)[3]);
+    assert.equal(refresh(29)[3], null);
 });
 
 test('bounded async scan walks real files without following symlinks or returning an incomplete list', async t => {
