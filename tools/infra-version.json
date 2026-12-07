@@ -1,5 +1,5 @@
 {
-  "i": 137,
+  "i": 138,
   "changes": [
     {
       "i": 1,
@@ -822,6 +822,12 @@
       "date": "2026-12-07",
       "pr": 278,
       "what": "Add offline NR1 grid call-rate comparison"
+    },
+    {
+      "i": 138,
+      "date": "2026-12-07",
+      "pr": 279,
+      "what": "Reduce heat-pump forecast work"
     }
   ]
 }

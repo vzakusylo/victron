@@ -30,7 +30,7 @@ Updated 2026-12-07.
 
 | PR | Branch | Task | State / next step |
 |---|---|---|---|
-| #278 | `nr1-call-rate-verify` | NR1-CALL-RATE-VERIFY | Awaiting CI and review; #277 merged. |
+| #279 | `perf-heavy-controllers` | PERF-HEAVY-CONTROLLERS | Awaiting CI and review. |
 
 ## 2. Deploy
 
@@ -58,7 +58,7 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 | 4 | DEPLOY-FAST-FEEDBACK | Implemented in #276 (`deploy-fast-feedback`); see Done. |
 | 5 | TIMER-AUDIT | Implemented in #277 (`timer-audit`); see Done and Priority 1 questions. |
 | 6 | NR1-CALL-RATE-VERIFY | Offline comparison and owner-run procedure in #278. Live measurement remains in Priority 1 questions; routing shipped in #273. |
-| 7 | PERF-HEAVY-CONTROLLERS | Profile nodes 01 and 40 per tick; continue [G0–G6 and NR3 onward](docs/node-red-refactoring-plan.md) on the heaviest paths, one measured split at a time. |
+| 7 | PERF-HEAVY-CONTROLLERS | Node 40 forecast work reduced; node 01 control unchanged. Synthetic results below; live timing not measured. |
 | 8 | MONITOR-24H (AI1) | Keep AI off GX and read-only. Daily off-GX job reads the last 24 h of Node-RED logs, health samples, perf JSONL and stall records, then mails new errors, CPU/memory trends and slow nodes. Suggestions require owner approval and never write control settings. |
 | 9 | TESTGX-HEAVY-LOAD | Replay sanitized real captures: over-tier `grid-live-1s` hours, the B6 FORCE-CHARGE spike, and space heating with high house load. Assert tier limits and reaction time. |
 | 10 | HP-SCENARIOS | Extend T1 space-heating coverage: defrost, curve follow and restore, and kick. DHW scenarios are Priority 2. |
@@ -303,6 +303,8 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+- **PERF-HEAVY-CONTROLLERS** — #279, `d#300 · i#138`. Node 40 skips the control-side forecast when it cannot request preheat and clusters each seed minute once. The dashboard still reports the forecast, including with shower force off. Node 01 required no change. `node tools/perf/bench-gx-cpu.js 2bd9014 --controllers-only` (Windows/Node 24.11.1, synthetic median ms/call): node 01 repeated CT telemetry 0.0072 → 0.0071 and scheduled decisions 0.0300 → 0.0298; node 40 with 32 observations 0.4011 → 0.1371 with shower force off and 0.4153 → 0.2011 with it on. These are harness timings, not live GX CPU measurements.
 
 - **NR1-CALL-RATE-VERIFY (repo side)** — #278, `d#299 · i#137`. Offline counter-delta comparison against
   the 5.2 h profile plus the [owner-run procedure](docs/perf/nr1-call-rate-verify.md). No live GX run.
