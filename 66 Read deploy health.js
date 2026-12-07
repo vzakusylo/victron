@@ -6,7 +6,8 @@ const now = Date.now();
 const enabled = env.get('PERF_NODES_ENABLED') !== 'false';
 if (msg.topic === 'perf-reset') {
     delete __perfProcess.perfNodes;
-    return { payload: { perf: { enabled, since: now, rows: [], memory: [], sizes: [] }, perfOnly: true } };
+    delete __perfProcess.perfStalls;
+    return { payload: { perf: { enabled, since: now, rows: [], memory: [], sizes: [], stallCount: 0 }, perfOnly: true } };
 }
 if (msg.socketid || msg.topic !== 'health') {
     node.warn('Ignoring unsupported Health command');
@@ -73,7 +74,9 @@ const perf = {
         name, ...entry, avgMs: entry.totalMs / entry.calls, share: total ? 100 * entry.totalMs / total : 0
     })),
     memory: memory.filter(point => point.at > now - 86400000),
-    sizes: state.sizes || []
+    sizes: state.sizes || [],
+    stallCount: __perfProcess.perfStalls?.count || 0,
+    stalls: __perfProcess.perfStalls?.recent || []
 };
 logPerfSnapshot(fs, __perfProcess, '/data/home/nodered/grid-control-logs/perf', now, perf, text => node.warn(text));
 const gridUsage = flow.get('gridUsageSummary');
@@ -99,9 +102,10 @@ try {
     const { deploys } = JSON.parse(source);
     if (!Array.isArray(deploys) || !deploys.length) throw new Error('Empty or invalid history');
     const summary = deploys.map(deploy => {
-        const { id, version, startedAt, windowStartedAt, endsAt, finishedAt, samples } = deploy;
+        const { id, commit, version, startedAt, windowStartedAt, endsAt, finishedAt, samples } = deploy;
         const { at, status, checks } = samples.at(-1);
-        return { id, version, startedAt, windowStartedAt, endsAt, finishedAt, at, status,
+        return { id, commit: /^[a-f0-9]{40}$/.test(commit) ? commit : undefined,
+            version, startedAt, windowStartedAt, endsAt, finishedAt, at, status,
             checks: checks.map(({ id, name, level, detail }) => ({ id, name, level, detail })) };
     });
     context.set('deployHealthHistory', { signature, deploys: summary });

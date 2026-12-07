@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { execFileSync } = require('node:child_process');
 const { buildFixture, fixtureFiles, FIXTURE: COMMITTED_FIXTURE, FAKE_PASSWORD_HASH, TOOLS, FIXTURE_TOOLS } = require('../tools/test-gx/build-fixture');
 const { verify } = require('../tools/test-gx/fixture/check');
 const { assertFunctionHashes } = require('../tools/test-gx/scenario-state');
@@ -73,18 +73,21 @@ function fake(value) {
         value === 'smtp.test.invalid';
 }
 
-function provenance(value, cache) {
+let approvedSources;
+function committedSources() {
+    if (approvedSources) return approvedSources;
+    const files = ['flows.json', 'tools/test-gx/transform-tuya.js', ...TOOLS.map(name => 'tools/' + name),
+        ...Object.values(FIXTURE_TOOLS).map(name => 'tools/test-gx/fixture/' + name)].sort();
+    approvedSources = files.map(file => [file, execFileSync('git', ['show', `HEAD:${file}`],
+        { cwd: ROOT, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, windowsHide: true })]);
+    return approvedSources;
+}
+
+function provenance(value, sources, cache) {
     if (fake(value)) return [];
     if (!cache.has(value)) {
-        const result = spawnSync('git', [
-            'grep', '-l', '-F', '-e', value, 'HEAD', '--',
-            'flows.json', 'tools/test-gx/transform-tuya.js', ...TOOLS.map(name => 'tools/' + name),
-            ...Object.values(FIXTURE_TOOLS).map(name => 'tools/test-gx/fixture/' + name)
-        ], { cwd: ROOT, encoding: 'utf8', windowsHide: true });
-        if (result.error) throw result.error;
-        if (result.status !== 0 && result.status !== 1) throw new Error(result.stderr || 'git grep failed');
-        cache.set(value, result.status === 0 ? result.stdout.trim().split(/\r?\n/).map(file =>
-            file.replace(/^HEAD:/, '')) : null);
+        const matches = sources.filter(([, text]) => text.includes(value)).map(([file]) => file);
+        cache.set(value, matches.length ? matches : null);
     }
     return cache.get(value);
 }
@@ -212,8 +215,9 @@ test('sensitive-string scanner detects hosts, node IDs and credentials, includin
         assert.ok(found.has(value), 'Scanner missed a required category');
     }
     const newSecret = 'never-' + require('node:crypto').randomBytes(16).toString('hex');
-    assert.equal(provenance(newSecret, new Map()), null);
-    assert.equal(provenance('unapproved-production-password', new Map()), null);
+    const sources = committedSources(), cache = new Map();
+    assert.equal(provenance(newSecret, sources, cache), null);
+    assert.equal(provenance('unapproved-production-password', sources, cache), null);
     assert.ok(fake('test-only-not-a-secret'));
 });
 
@@ -247,15 +251,16 @@ test('fixture startup payback defaults satisfy the unchanged statistics parser',
 
 test('fixture network identities, node IDs and credentials are fake or present in non-fixture HEAD', t => {
     const cache = new Map(), hits = new Set();
+    const sources = committedSources();
     let inspected = 0;
     for (const [file, content] of readTree(FIXTURE)) {
         for (const value of candidates(content.toString('utf8'), file)) {
             inspected++;
-            const sources = provenance(value, cache);
-            assert.notEqual(sources, null, 'Unapproved sensitive string in ' + file);
-            if (sources.length) {
+            const matches = provenance(value, sources, cache);
+            assert.notEqual(matches, null, 'Unapproved sensitive string in ' + file);
+            if (matches.length) {
                 const preferred = file.startsWith('nodered/tools/') ? file.slice('nodered/'.length) : 'flows.json';
-                hits.add(sources.includes(preferred) ? preferred : sources[0]);
+                hits.add(matches.includes(preferred) ? preferred : matches[0]);
             }
         }
     }

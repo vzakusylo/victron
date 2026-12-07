@@ -379,20 +379,25 @@ assert system[grid] == 1000
 });
 
 test('controller input checks reject accepted emulator values that never reached the function', async () => {
-    const values = { batteryVoltage: 54, batteryConsumedAh: 100, gridPowerW: -200,
-        acLoadPowerW: 0, pvChargerPowerW: 500 };
+    const cache = { batteryVoltage: { value: 54 }, batteryConsumedAh: { value: 100 }, pvChargerPowerW: { value: 500 } };
+    const direct = { gridPowerW: -200, acLoadPowerW: 0 };
     const admin = createAdmin(undefined, async url => {
-        const key = url.pathname.split('/').at(-1);
-        const value = values[key];
+        if (url.pathname === '/context/flow/995ac4ed6222a706/gridSensorCache') {
+            return { ok: true, text: async () => JSON.stringify({ format: 'Object', msg: JSON.stringify(cache) }) };
+        }
+        const key = url.pathname.match(/^\/context\/node\/e4766632305fb432\/(.+)$/)?.[1];
+        const value = direct[key];
         return { ok: true, text: async () => JSON.stringify(value === undefined
             ? { format: 'undefined', msg: '(undefined)' } : { format: 'number', msg: String(value) }) };
     });
     const inputs = { batt_v: 54, consumed_ah: -100, grid_w: -200, load_w: -10, pv_w: 500 };
     await admin.verifyControllerInputs(inputs);
-    values.batteryVoltage = 50;
+    cache.batteryVoltage.value = 50;
     await assert.rejects(admin.verifyControllerInputs(inputs), /stale batt_v/);
-    delete values.batteryVoltage;
+    delete cache.batteryVoltage;
     await assert.rejects(admin.verifyControllerInputs(inputs), /not received batt_v/);
+    direct.gridPowerW = 0;
+    await assert.rejects(admin.verifyControllerInputs({ grid_w: -200 }), /stale grid_w/);
 });
 
 test('raw forecast fixtures validate dates and watts and keep the real parser response shape', () => {
