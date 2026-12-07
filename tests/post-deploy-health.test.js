@@ -135,6 +135,29 @@ test('SA1 timeout and its adjacent reconnect errors warn, but ambiguous or unrel
     failure(sample(entry(62, reconnect), entry(1063, timeout)), 1);
     failure(sample(entry(62, reconnect), entry(75, timeout, pump)), 2);
     failure(sample(...burst, entry(82, 'Error: invalid session key')), 1);
+    const unreachable = 'Error: Error from socket: connect EHOSTUNREACH [redacted IP]';
+    const failedConnect = 'connectDevice(): An error had occurred with tuya API on connect method : ' +
+        '{"errno":-113,"code":"EHOSTUNREACH","syscall":"connect"}';
+    failure(sample(entry(62, reconnect), entry(63, unreachable), entry(66, failedConnect)), 1);
+});
+
+test('Device not connected is a warning at any time for every managed Tuya node, not other node types', () => {
+    const disconnected = "Device not connected. Can't send the GET commmand";
+    const valve = `[error] [tuya-smart-device:Boiler valve relay] ${disconnected}`;
+    const pump = '[error] [hp-tuya-pump-01] Device not connected';
+    const sample = (...rows) => check('node-errors', [logStats(config, [baseline, ...rows], startedAt, now)]);
+    const result = sample(event(2, valve), event(20, valve), event(25, pump));
+    assert.equal(result.level, 'WARN');
+    assert.equal(result.detail, '0 owned error(s), 3 classified warning(s)');
+    assert.deepEqual(result.diagnostics.map(({ nodeId, count }) => [nodeId, count]),
+        [['hp-tuya-valve-01', 2], ['hp-tuya-pump-01', 1]]);
+    assert.equal(sample(event(20, `[error] [function:Heat pump automations] ${disconnected}`)).level, 'FAIL');
+    assert.equal(sample(event(20, '[error] [hp-tuya-valve-01] Invalid session key')).level, 'FAIL');
+    for (const selector of [{}, { nodeType: '' }, { nodeType: 1 }, { node: 'node-id', nodeType: 'tuya-smart-device' }]) {
+        const invalid = structuredClone(config);
+        invalid.checks.find(c => c.id === 'node-errors').warningSources.push({ ...selector, pattern: disconnected });
+        assert.throws(() => validate(invalid), /Invalid warning source: node-errors/);
+    }
 });
 
 test('only an isolated, paired 4-433 short-frame error warns', () => {

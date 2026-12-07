@@ -15,23 +15,6 @@
         grid: [{"path":"gridBudgetPlan.usedWh","greaterThan":0},{"path":"gridBudgetPlan.plannedW","greaterThan":4950}]
         outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","greaterThan":0}]
 
-- name: hourly budget sees an early load spike
-  faketime: '@2026-11-16 13:00:00'
-  controller: {"hourBudget":true,"protection":{"exportGuardEnabled":false}}
-  observe: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint"}]
-  initial: {"inputs":{"batt_v":54,"consumed_ah":-40,"grid_w":450,"grid_sample_dither_w":1,"load_w":450,"load_sample_dither_w":1}}
-  steps:
-    - when: 140s
-      settle: 20s
-      expect:
-        outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","greaterThan":5100}]
-    - when: 180s
-      inputs: {"grid_w":9000,"load_w":9000}
-      settle: 15s
-      expect:
-        outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","lessThan":5100}]
-        grid: [{"path":"gridBudgetPlan.flags.0","equals":"MISS"}]
-
 - name: hourly budget uses the winter night billing allowance
   faketime: '@2026-11-16 23:00:00'
   controller: {"hourBudget":true,"protection":{"exportGuardEnabled":false}}

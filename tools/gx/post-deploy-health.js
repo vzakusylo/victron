@@ -81,7 +81,8 @@ function ownedErrors(entries, check, owned) {
     const diagnostics = new Map();
     for (const { at, text, nodes, sameSource, index } of errors) {
         // The palette's generic error wrappers carry no cause; only classify them alongside the actual error.
-        const warning = nodes.every(node => warningSources.some(rule => rule.node === node.id && rule.pattern.test(text) &&
+        const warning = nodes.every(node => warningSources.some(rule =>
+            (rule.node !== undefined ? rule.node === node.id : rule.nodeType === node.type) && rule.pattern.test(text) &&
             (!rule.singleOccurrence || !sameSource.some((other, i) => i !== index && rule.pattern.test(other.text))) &&
             (!rule.adjacentPattern || [sameSource[index - 1], sameSource[index + 1]].some(other =>
                 other && Math.abs(other.at - at) <= 1000 && rule.adjacentPattern.test(other.text)))));
@@ -242,7 +243,7 @@ function sourceLabels(flows) {
     const tab = flows.find(node => node.type === 'tab' && /d#\d+/.test(node.label || ''));
     if (!tab) throw new Error('No managed d# tab in repository flows');
     return flows.filter(node => node.z === tab.id).map(node => ({
-        id: node.id, name: node.name || node.deviceName || node.type,
+        id: node.id, type: node.type, name: node.name || node.deviceName || node.type,
         labels: [node.id, ...[node.id, node.name, node.deviceName].filter(Boolean).map(label => `${node.type}:${label}`)]
     }));
 }
@@ -361,7 +362,10 @@ function validate(config) {
         ids.add(check.id);
         if (check.pattern !== undefined) new RegExp(check.pattern);
         if (check.condition === 'ownedErrors') for (const rule of check.warningSources) {
-            if (typeof rule?.node !== 'string' || !/^[\w.-]+$/.test(rule.node) ||
+            const validSource = rule && (rule.nodeType === undefined
+                ? typeof rule.node === 'string' && /^[\w.-]+$/.test(rule.node)
+                : rule.node === undefined && typeof rule.nodeType === 'string' && rule.nodeType.trim());
+            if (!validSource ||
                 typeof rule.pattern !== 'string' || !rule.pattern ||
                 (rule.adjacentPattern !== undefined && (typeof rule.adjacentPattern !== 'string' || !rule.adjacentPattern)) ||
                 (rule.singleOccurrence !== undefined && typeof rule.singleOccurrence !== 'boolean')) {

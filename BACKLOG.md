@@ -3,7 +3,7 @@
 **The one file for tasks.** Every task, plan, open PR, deploy state, test plan (unit, Test GX, e2e) and progress note
 lives here. There are no other task or plan files (the former `docs/e2e-backlog.md` is section 7). Design documents
 (`docs/*.md`) explain how things work; they do not track tasks. `camera-ai/PLAN.md` is a separate project.
-Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
+Updated 2026-12-07.
 
 **Rules (owner, Claude, Copilot):**
 1. A new task goes into this file first (an ID, one line, notes), before any branch is made.
@@ -17,8 +17,8 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 - Claude plans, controls and reviews; Copilot implements (code, conflict fixes, pushes, PRs). See
   [docs/agent-workflow.md](docs/agent-workflow.md) and [.github/copilot-instructions.md](.github/copilot-instructions.md).
 - One Copilot per branch / worktree, never two on the same folder.
-- Every change on its own branch from a fresh `master`, PR into `master`, auto-merge (`gh pr merge N --auto --merge`).
-  `master` requires `check`, `tests`, `secret-files` and `review`. Several PRs may be open at once.
+- One open PR at a time, from a fresh `master`. Address review feedback and resolve threads before auto-merge.
+  `master` requires `check`, `tests`, `secret-files`, `review` and `scenarios`.
 - Production `flows.json` and `NN *.js` stay in sync (`node tools/flows.js sync`, `check`); every flow change bumps `d#`.
   When `master` moves, merge it into the branch, rebuild `flows.json` with `sync` and bump again.
 - Unit tests for every decision; e2e cases go to section 7 of this file.
@@ -30,45 +30,66 @@ Updated 2026-11-21 (master `8bf1d37`, flows `d#204`, GX `d#204`).
 
 | PR | Branch | Task | State / next step |
 |---|---|---|---|
-| #191 | `hp-l1-curve-change-log` | HP-L1, HP-P1, HP-R1, HP-G1, T1 heating/boiler, B1 | Await review and required checks; keep auto-merge paused until feedback is addressed. |
-| #242 | `grid-live-record` | GRID-LIVE-RECORD | Await review and Test GX; enable auto-merge only after resolving feedback. |
+| #275 | `health-d297` | HEALTH-D297, HERDR-LOOP-HELP and CI-FAST-2 | Full Test GX passed under 10 min with a Venus image rebuild; verify warm cache and review before auto-merge. #191 and #242 are merged. |
 
 ## 2. Deploy
 
 | Item | State |
 |---|---|
-| GX version | `d#204` (`8bf1d37`), applied 2026-11-21 by run 44891670764; Test GX on `8bf1d37` green (run 44889488209) |
-| master | `d#204`: #79–#80 simpler heating (d#201/203), #86 P1/P2 (d#204), #83/#87 auto-deploy + parallel Test GX |
-| Next | Automatic: every green Test GX on a master push deploys it. |
-| After deploy | Watch the Automation log for the first "step up blocked" / "not following the curve" (P1/P2). Count compressor starts per DHW cycle (startGap 7 vs gap 5, PR #62 review). Check `command -v flock` on the GX (P5g). |
+| GX version | `d#297 · i#132` (`f573f04`), confirmed by 7 Dec run 47780540374. Apply succeeded; post-deploy health ended FAIL (see HEALTH-D297). |
+| master | `d#297 · i#133` (`4080d26`); #274 changed the Test GX artifact action, not the flow. |
+| Next | Watch the automatic deploy record and health results after a green master Test GX run. No manual deploy for this work. |
 
 ## 3. Production backlog
 
-- PIN-REVIEW-ACTION (after #260): Open a follow-up PR pinning only `.github/workflows/claude-code-review.yml`. The owner merges it as admin because Claude requires the workflow to match the default branch and cannot review its own workflow change.
+### Plan 2026-12-07
 
+Speed up CI, Test GX and deploy feedback. Review the last 24 hours of logs daily; measure GX CPU, memory and slow
+timers; cover real heavy loads and heat-pump faults before refactoring. Prioritize **grid control, then heat pump,
+then the rest**. Keep the [test-first approach](docs/test-first-performance-plan.md) and measure changes before and after.
 
+#### Priority 1 — one PR at a time, in order
 
-### Plan 2026-12-05 (owner: "implement performance, grid control, Test GX speed-up")
-One PR at a time, in this order; each opens as a draft, Claude reviews before merge.
-1. **GRID-HOUR-BUDGET** — in progress, branch `grid-hour-budget` (Herdr worker). Hour-budget controller per
-   [docs/grid-hour-budget.md](docs/grid-hour-budget.md), new Grid dashboard tab (1 s recording moved there),
-   Grid live graph fixes (no fill/lines across gaps, time and W axes), per-second planner within the GX budget
-   (O(1) per tick, buffered 1 s writes, < 0.5 ms extra per node 01 tick). Capability inputs: BMS DCL and
-   AllowToDischarge, SOC, MultiPlus output and HighTemperature / Overload alarms; missing → no discharge assumed.
-4. **8p / T1 Test GX speed-up** — in progress, branch `t1-testgx-speed`. CI already 14–18 min (target < 20 met);
-   remaining: Docker layer cache, skip unchanged image builds, shard rebalance by time, hard timeouts on local
-   Docker calls (workers hung for hours on them).
+| Order | ID | Next work |
+|---:|---|---|
+| 1 | HEALTH-D297 | `Device not connected` warns for every managed Tuya node, at any time (#275). See Done for the archived replay. |
+| 2 | HERDR-LOOP-HELP | Delivered in #275 (`health-d297`); see Done. |
+| 3 | CI-FAST-2 | Delivered in #275 (`health-d297`): full Test GX in 9:46 with a Venus image rebuild. See Done. |
+| 4 | DEPLOY-FAST-FEEDBACK | Replace the fixed 60-minute window with an early stable PASS/WARN (e.g. 15 minutes) and fast FAIL. Include links and per-check results in deploy mail and the Health page; F1-DEPLOY-HEALTH persistence already shipped in #273. |
+| 5 | TIMER-AUDIT | Inventory every inject, `setInterval`, `setTimeout` and Victron input rate. Record calls/s and ms/call from the perf log in `docs/perf/`; slow down or combine non-control timers without altering decisions. |
+| 6 | NR1-CALL-RATE-VERIFY | Owner-run NR1 after d#297: compare node 01 calls/s, ms/call and CPU with the 5.2 h profile (6.8 calls/s, 7.9 ms/call). NR1-CALL-RATE routing shipped in #273. |
+| 7 | PERF-HEAVY-CONTROLLERS | Profile nodes 01 and 40 per tick; continue [G0–G6 and NR3 onward](docs/node-red-refactoring-plan.md) on the heaviest paths, one measured split at a time. |
+| 8 | MONITOR-24H (AI1) | Keep AI off GX and read-only. Daily off-GX job reads the last 24 h of Node-RED logs, health samples, perf JSONL and stall records, then mails new errors, CPU/memory trends and slow nodes. Suggestions require owner approval and never write control settings. |
+| 9 | TESTGX-HEAVY-LOAD | Replay sanitized real captures: over-tier `grid-live-1s` hours, the B6 FORCE-CHARGE spike, and space heating with high house load. Assert tier limits and reaction time. |
+| 10 | HP-SCENARIOS | Extend T1 space-heating coverage: defrost, curve follow and restore, and kick. DHW scenarios are Priority 2. |
+| 11 | G2-SAFE | Design freshness before changing stale-grid behavior (see below). |
+| 12 | PERF-MEMORY-2 | Owner runs the documented 24-hour memory capture. |
+| 13 | F3-VOKSEN-RULE | Implement the owner-approved temperature rule for heater `4-433` (Voksen sover); see the rule and test plan below. |
 
-- **GRID-D283-HEALTH** — #243. Deploy run 47418547935 applied d#283. The owner confirmed the SA1 meter logged a disconnected GET every 30 seconds; the two original owned errors rotated out and remain unidentified. The fix gates GETs on the connection output, backs off the Tuya node's native reconnect timer, and shows the outage time on the dashboard and health report. Future health reports and deploy summaries list redacted per-node diagnostics with counts and first/last timestamps. Live verification and `force-charge-tier-spike.yml` remain pending; no classification change.
+#### Priority 2
 
+- **TEMP-SENSOR-HEALTH** — Owner decision 7 Dec: temperature and room sensor errors (Tuya, Stua hun, air monitor,
+  virtual temperatures) must not fail deploy health. Keep useful warnings; Stua is already WARN by node ID.
+- **SA1-METER-HEALTH** — Review SA1 timeout, `EHOSTUNREACH` and reconnect-wrapper diagnostics so expected
+  connectivity errors warn or are ignored. The `EHOSTUNREACH` neighbor rule is deferred from HEALTH-D297.
+- **DHW-SCENARIOS** — Cover DHW/defrost overlap, Er03 abort, valve offline at start, recovery after a safety
+  stop, and DHW + space heating + high house load. Preserve the existing timing and tier assertions.
+- **INFLUX-BACKUP** — Owner decision 7 Dec: follow the [GX backup setup](docs/gx-omarchy-backup.md) on Omarchy.
+  As `user1`, run `influx backup` for bucket `gx` via a systemd user service and daily timer like `join-gx-parts`.
+  Write `SHA256SUMS` and `MANIFEST`, publish atomically to `~/gx-backups/influx/influx-YYYY-MM-DD/`, and retain
+  7 daily and 4 weekly copies. On failure, leave a `BACKUP-FAILED` marker and log to the journal. Monthly,
+  restore into a temporary container and verify the last 24 hours of data. Read the token from a private file
+  outside the repo; never commit it. Put scripts in `tools/omarchy/` and installation steps in
+  `docs/gx-omarchy-backup.md`; the owner installs.
+- **B3, B4, P-A1, P-H1, C1** — Priority 2; held until the open questions under Needs owner decision are resolved.
+- Remaining open items below and under Needs owner decision. **PIN-REVIEW-ACTION** still needs an owner-admin
+  merge for the pin-only review workflow change, because Claude requires that workflow to match the default branch.
 
-- **GRID-IMPORT-POLICY** — owner decision after GRID-LIVE-RECORD captures a comparable event: whether to trade charge recovery for a stricter import target or reduce the VE.Bus current limit. Review measured load, discharge headroom, and ESS/DVCC tracking first.
-
-### Priority plan: test first, then split (decision 2026-11-21, [docs/test-first-performance-plan.md](docs/test-first-performance-plan.md))
-
-Priority: **grid control → heating → boiler**. A module is covered by green Test GX scenarios on master before it is
-split or tuned; then safe splits and performance work, measured on the GX. Order: A1 → A2 → A3 → NR1 → G1…G6 →
-NR3 / NR4 / NR5 / NR8 / NR9 → T1b. I1, P-D1 and P-R1 are done; P-A1, P-H1 and T-R1a..c can run any time. The NR / G rows are in the next table.
+| DHW fix | Priority 2 scope |
+|---|---|
+| B5-DHW-STUCK-STATE | On 3 Dec the UI showed HEATING after Er03 although DHW had no active run. Distinguish the blocked/aborted state in the UI and restart checks; cover it with a harness test. |
+| DHW-STOP-DIAGNOSTICS | The [d#210 incident](docs/backlog-pending.md#2026-11-22-d210-dhw-forced-cycle-safety-stop-at-1616-gx-d210) stopped at 49 °C. Log the first bad tick's run ID, phase, device state/age and invalid fields. Preserve stop behavior; cover reconnect, stale data, invalid fields and valid fan-zero defrost. |
+| DHW-RESTORE-STATUS | Show pending, confirmed or failed valve/curve/DP 2 restore separately from the safety stop and HEATING state. Reuse HP-M1/HP-M2 ownership and preserve the defrost bypass. |
 
 | ID | Phase | Task | State |
 |---|---|---|---|
@@ -149,12 +170,10 @@ scenarios cover frequency/current separately; combined and actual field protecti
 | R4 | Project skills: `deploy-gx` (dry run, compare, apply), `test-gx-local`, `ship-pr` (sync, bump, test, PR, auto-merge) | Done: #92 | Phase 2. |
 | R5 | Split `40 Heat pump automations.js` (1.9k lines) and `01 Battery + Grid Controller.js` (1.2k): pure decisions into `lib/*.js` loaded by the node | Done: #93 | Build-time `#include`; 40 → 725 lines + 6 lib files, 01 → 900 + 2; flows.json byte-identical. |
 | AUTO1 | Autonomous dev loop on Omarchy (LangGraph + timer + CI/workflow + install path) | Done: #193 | `tools/dev-loop`, dry-run deploy workflow, blocker-only notifications, and test/CI coverage. |
-| HERDR-LOOP | Herdr loop: watch workers and open PRs every minute; enable auto-merge when a ready PR is fully green with no unresolved review thread | in progress: branch `herdr-loop-tool` (i#118) | `tools/herdr/herdr-loop.ps1` (`-Workers`, `-Once`, `-NoAutoMerge`, `-StateDir`); wakes Claude on new commits, blocked workers, finished or failing checks, green PRs with open threads. Reported events persist in `herdr-loop.seen`. Tests `tests/herdr-loop.test.js` (mocked gh / herdr / git). Replaces the session scratchpad loop of 5 Dec. |
 
 ### Node-RED refactoring, grid control first (plan: [docs/node-red-refactoring-plan.md](docs/node-red-refactoring-plan.md))
 
-Order: NR1 → G0 → G1 … G6 → NR3 … NR7. One PR each, unit tests and Test GX before each change, measured before and
-after on the GX (NR1 table). Grid control (energy controller) is the top priority and must never be delayed by the rest.
+Use the order in the 7 Dec plan. Keep unit tests and Test GX green before each split and measure before and after.
 
 | ID | Task | Depends on | State | Notes |
 |---|---|---|---|---|
@@ -179,36 +198,19 @@ after on the GX (NR1 table). Grid control (energy controller) is the top priorit
 |---|---|---|
 | H9 | Review that all data is stored | Every value the dashboard / controller uses must be in history (36 / 57 / 58); add what is missing, report gaps. |
 
-### Approved follow-up queue after HP-C1 (2026-11-24, in priority order)
+### Heat-pump follow-ups
 
 | ID | Task | State / notes |
 |---|---|---|
 | H16 | Heat pump idle follow-ups (found by H0) | (1) Done in #165. (2) Done in #187. (3) Diagnostics added in #222 (d#263); waiting for the next incident. (4) Most idle time (484 of 685 min in Nov 14–21) followed the pump's 3-min restart protection after defrost and waiting for the restart level (set − DP 121). Lowering DP 121 or raising the point would shorten the wait; owner decision. |
-| AI1 | Monitoring and curve control split by job: no AI model on the GX (owner question, 2026-11-25) | Open. The Cerbo GX (2-core Cortex-A7, ~1 GB RAM shared with Venus OS and Node-RED) cannot run even a ~0.5B model without starving the controller. **Spot problems:** GX, no AI; fixed rules in Node-RED (D-R14 health checks, #190). **Send email:** GX, no AI; existing deploy mail and alerts. **Control the curve:** GX, no AI; owner curve plus the heating controller within fixed limits (HP-B1 caps the uplift); an AI never writes P23/P24. **Explain issues / suggest changes:** off the GX; a scheduled job (PC, Pi or cloud) reads the D-R14 health results and the Node-RED log, mails a plain-language summary daily and after each deploy, and proposes curve changes for the owner to approve. Next: brief for that off-GX job once #190 is merged. |
 
 **H16(3), forced boiler stop:** `lib/heat-pump/dhw-tick.js` latches on one tick with an unavailable/stale HP, valve or bypass, or an invalid tank, cycle DP or relay reading. It cancels old-run writes immediately and waits for devices to become available before restoring heating. `lib/heat-pump/kick.js` yields to pending or active DHW and writes only DP 2, which this guard does not validate. A reported fan speed of zero is valid and does not by itself cause this stop. The first warning per latch now records the reason and a compact snapshot in the existing Automation log: event timestamp, each device's state and `lastData` age in milliseconds, raw HP DPs 15, 101–104, 108, 112, 115–116, 132–134, and valve/bypass DP 1. Missing DPs are omitted. No stop behavior changed.
 
-### Future tasks (owner, 2026-12-01; not started)
+### Remaining and deferred production work
 
 | ID | Task | State | Notes |
 |---|---|---|---|
-| DHW-STOP-DIAGNOSTICS | Identify what triggered a forced DHW safety stop | open | The [d#210 incident](docs/backlog-pending.md#2026-11-22-dhw-forced-cycle-safety-stop-at-1616-gx-d210) stopped at 49 °C after loss of valid readings or device availability; the alert did not distinguish the two. Record the first bad tick's run ID, phase, unavailable devices and their state or age, invalid reading names, and defrost/recovery flags. Keep the stop policy; cover disconnect/reconnect, stale data, invalid fields, and valid fan-zero defrost. |
-| DHW-RESTORE-STATUS | Show safety stop separately from confirmed heating restoration | open | HEATING currently describes the controller mode, not confirmed valve, curve, or DP 2 restoration. Show the stop reason and pending, confirmed, or failed restore separately; reuse HP-M1 confirmation and HP-M2 ownership where applicable. Cover a stop below target, delayed or failed restore, reconnect, and preservation of the defrost bypass. |
-| ARCHIVE-TIMEOUT-COMPAT | Verify the timeout interface if dated archive packing still fails after F4 | superseded | B3-ARCHIVE-TIMEOUT-APPLET confirmed that the GX BusyBox has no `timeout` applet. |
-| F1-DEPLOY-HEALTH | Store each post-deploy health result and show it from Deployment history | implemented in #273 | Extend existing bounded history with the Git commit and expose each entry's saved checks. |
-| F2-LOAD-TELEMETRY | Record CPU / memory load over time, with enough detail to see which flow or node causes the load | done | Part 1 done in PERF-MEMORY-2. Part 2 done in PERF-NODE-LOAD (#239, d#280). |
-| B5-DHW-STUCK-STATE | Bug: DHW state shows HEATING for hours while DHW is blocked (Er03 abort) with no run | open | Live 3 Dec: state HEATING since 08:47, run null, live false, startAt 0, why = "blocked: last cycle aborted at 21:18 (Er03)". Misleads the page and restart checks. Related: DHW-RESTORE-STATUS. Fix in its own PR with a harness test. |
-| F3-ROOM-TEMPS | Rooms temperature control page: all room temperatures in one place, plus room heating control | Done in #241, d#282 | Manual **Voksen sover** heater controls (Tuya local v3.5, device "4-433", four switches); provision the private mapping and verify DPS before deployment. |
-| B6-FC-TIER-SPIKE | Grid spiked to ~6.7 kW for 2–3 min above the 5 kW winter tier during FORCE-CHARGE (4 Dec ~18:57 Oslo). | Done in #242, d#283 | Utility Pulse: ~4.6 kW steady, dip to ~3.9 kW around 18:55 (ESS target 4919 → 4654 → 4950 W), then the spike. The intact hourly totals support whole-house GX coverage (GX ~3% above utility). Battery deficit ~105 Ah, `FC:1353W(LIM)`, earlier DVCC read-back warning at 17:24:59Z. Cut charging promptly on a visible overrun, keep ESS at or below tier, and allow discharge subject to hardware limits. Harness and Test GX regressions. |
-| B7-HOUR-LOST-RESTART | GX 07:00 hour recorded 0.09 kWh versus utility 2.49 kWh after the 07:53 deploy restart. | Done in #242, d#283 | Resume the same-hour energy and peak checkpoint without counting downtime. The historical row cannot be recovered from GX data. |
-| F3-TEMPS-CHART | Temperatures chart: hide Temp hp, retain Stair, connect readings | Done in #241, d#282 | Keep Temp hp outside the chart; join room readings up to 30 minutes apart. Stair follows the existing private Tuya room catalogue. |
-| F3-STUA-HUN | Stua heat-pump socket controls and opt-in thermostat | Done in #241, d#282 | Private Tuya mapping, confirmed state, stale-sensor and offline guards, and ten-minute minimum on/off time. |
-| F3-VOKSEN-RULE | Voksen heater rule by temperature | open | Below -10 °C: Switch 3; -9 to 0 °C: Switch 2; above 0 °C: Switch 1 (one switch on at a time). To confirm before building: which temperature (outdoor or room), the gap between -10 and -9 °C, hysteresis, and what Switch 4 is for. |
-| F6-AIR | Buffer and compress air history | Done (#253, d#289) | No day files existed Nov 29–Dec 5; five available Nov 13–22 files totaled 181,538 → 45,316 bytes (75% smaller). At one row/minute the synthetic writer fixture gives 41,440 → 9,603 bytes/day. Keep CSV, batch every 20 seconds, gzip closed days, retain 400 prior days; dashboard, sensor history, archives, offload, and fixture accept both formats. |
-| F6-EVENTS | Buffer and compress automation and sensor events | Done (#253, d#289) | GX Nov 29–Dec 5 (Dec 5 partial): automation JSONL 18,361–78,237 bytes/day, 351,610 → 30,654 bytes (91%); sensor JSONL 13,950–24,144 bytes/day, 124,387 → 12,800 bytes (90%). Synthetic compressed automations: 29,210 → 1,846 bytes/day; sensor events: 18,881 → 649. Batch automation and local sensor appends every 20 seconds; cloud batches after pagination. Preserve PIR transitions and other changed data; keep the cloud backfill window plain. Separate notification and curve files unchanged. |
-| F6-SNAPSHOTS | Evaluate snapshots, context and archive retention | Done (#250, d#288 at merge) | Health samples allowlisted snapshot, default file-context and completed backup sizes every ten minutes. It also exports performance JSONL under `grid-control-logs/perf/` on that cadence when enabled: 14 UTC dates, 2,000,000 bytes/day, no context key names or values. Snapshots overwrite; synthetic memory context adds 0 disk bytes by configuration; backups grow by one compressed payload per create/upload. Full offload does not confirm remote verification back to the GX; do not prune on upload success. Live sizes not measured. |
-| F8-INFRA-BADGE | Show the infrastructure version in the dashboard's top-right version badge | Done in #241, d#282 | Stamp `i#<n>` from the deployment commit's ledger; omit when unknown. Review pending; do not enable auto-merge. |
-| RPI-VENUS-4GB | Venus OS test Pi 4 (not the live GX): pre-partitioned image for a 4 GB microSD, plus setup scripts (MQTT Superuser / SSH, root key on `/data`, Wi-Fi) | in progress: branch `rpi-venus-4gb-image` | Stock first boot fails on a 4 GB card (`zzz-resize-sdcard` 33 % < Large rootfs, no `/data`). Handover: [docs/rpi-venus-pi4.md](docs/rpi-venus-pi4.md); scripts `tools/rpi-venus/`. Pi set up and working 5 Dec. |
+| F3-VOKSEN-RULE | Voksen heater rule by temperature | open | Owner decision 7 Dec: use the defrost-held outdoor average (DP 103), like the heating controller, not the raw reading that rises during defrost. For `4-433`, keep one switch on at a time: ≤ -9 °C uses Switch 3, > -9 through 0 °C uses Switch 2, and > 0 °C uses Switch 1. Use 1 °C hysteresis at each boundary and at least 10 minutes between changes, like Stua. Do not change switches during defrost or recovery. Never use Switch 4 (the old defrost flag). Cover with unit tests via `tests/harness.js` and a Test GX scenario. |
 
 ### F6-ENERGY storage inventory
 
@@ -250,11 +252,13 @@ Paths below are relative to `/data/home/nodered` unless absolute. Local Docker/T
 ### Needs owner decision (skipped by the Herdr loop, follow up later)
 
 - **VIRTUAL-DEVICES-HP-POWER** — Heat-pump power needs an owner-only GX palette upgrade from 1.6.31 to at least 1.6.65; defer the virtual meter until then.
-- **INFLUX-BACKUP** — Decide where to back up the owner-managed InfluxDB, how often to run backups, and how to verify restores.
-- **F3-VOKSEN-RULE** — Use outdoor or room temperature, what should happen in the -10 to -9 °C gap, what hysteresis should apply, and what is Switch 4 for?
+- **INFLUX-BACKUP off-site copy** — Local Omarchy backups are decided; whether and where to keep an off-site copy remains open.
+- **B3** — Confirm the scope of solar generation forecasting from historical data.
+- **B4** — Confirm the event and page-usage audit scope for the automation log page.
 - **P-A1** — Should the GX owner-approval page proceed to threat modeling, and which actions should it cover first?
 - **P-H1** — Should Herdr start through a hidden scheduled task, and when can logoff or reboot validation be done?
-- **GRID-IMPORT-POLICY** — After a comparable event is recorded, should the controller trade charge recovery for a stricter import target or reduce the VE.Bus current limit?
+- **C1** — Moving private hosts and IDs out of the flow sources is conditional on making the repository public; publication remains an owner decision.
+- **GRID-IMPORT-POLICY** — After a comparable GRID-LIVE-RECORD event, review load, discharge headroom and ESS/DVCC tracking before choosing a stricter import target or a lower VE.Bus current limit.
 - **H16 (4), DP 121** — Keep the current restart settings, lower DP 121, or raise the curve point to shorten the post-defrost wait?
 - **`HOUR_BUDGET_ENABLED`** — After reviewing the hour logs, switch on hourly control or keep the fixed controller in log mode?
 
@@ -274,36 +278,71 @@ Paths below are relative to `/data/home/nodered` unless absolute. Local Docker/T
 | 8 / 8g | Scenario CI job, green | Done (#54, #72); #74 / #75 timeout cleanup |
 | 2 | Charging scenarios | Done (#55); follow-ups in section 4 |
 | 9 | Dashboard UI checks (Playwright) | Done (#56); follow-ups in section 4 |
-| 8p / T1 | Speed up Test GX; target < 15 min | In progress: #253 (`d#289 · i#121`). Green cold run: 23:53 wall (target not met). Hourly-budget scenario execution fell from 29:17 to 7:11 and 1:38 in parallel; job totals were 8:10 and 2:39. Exact image caching, grouped short files, PR-only input selection, and bounded local Docker calls are in place; warm-cache timing pending. |
 | GX-CPU-100 / PERF-HOTSPOT-1 | Reduce GX CPU load without changing control timing; investigate the CPU warning | Done on `perf-grid-stua-cold`; combined PR and version pending. Owner's 5.2 h profile: node 01 126,475 calls, 998 s (6.8/s, 7.9 ms/call); heat pump 1,865 calls, 100 s; grid bookkeeping 9,391 calls, 67 s; analytics 3,131 calls, 46 s; deploy health 622 calls, 34 s. Node-RED used 37–58% of total CPU across three samples; load 4.75 / 2.75 / 2.50 on two cores, 78 MB free. Node 01 receives a 2 s control inject, a 1 s recorder inject, and Victron battery, grid, load, DC, PV, current and voltage reports; repeated samples retain freshness but skip redundant value/peak writes. The CPU warning now requires three high readings in its latest five, including the latest. Synthetic median ms/call against `bdd116a` (`node tools/perf/bench-gx-cpu.js bdd116a`): node 01 repeated CT 0.0135 → 0.0132; heat-pump tick with 32 shower samples 1.0297 → 0.3628; unchanged deploy health history 0.1300 → 0.0028; no-viewer analytics 0.0225 → 0.0014. No post-deploy measurement. |
-| P1/P2 | Test GX scenarios for the heating step-up and the curve monitor | In progress: #89 |
 | 3 | Boiler logic scenarios (DHW schedule, shower prep, forced-cycle stops, missing data, Tuya offline) | Done: #114 |
 | 5 | Edges: midnight, DST, month change, tariff tier change, sensor failures | Pending |
-| 6 | BMS watchdog: `battery.tty*`, `/ActiveBmsService`, `BmsInstance`, `send-mail.js` stub + scenarios | Pending |
 | 7 | Tuya cloud / local API stub where the logic reads it | Done: #115 |
 | — | Compare the Test GX with the live GX over SSH | Pending (needs GX access) |
 
-### T1. Speed up Test GX (merges 8p)
-
-Measure first: write per-step timings (image build, stack up, each scenario) to the job summary. Then, in order of
-expected gain:
-
-1. Matrix: one job per scenario file (charging, heating-review, heat-pump-deploy, trivial) in parallel; a final job named
-   `scenarios` that needs all of them, so the required check name stays `scenarios`.
-2. Fake time: scenarios wait real minutes for the quiet period, `stepMin` and the 15-min defrost recovery. Use faketime
-   (`tools/test-gx/test-faketime.ps1` exists) or a test-only time scale read from the fixture, so 15 min runs in ~1 min.
-   Real code paths stay unchanged; the scale exists only in the synthetic fixture.
-3. Docker layer cache — done in #214: Buildx imports/exports local layers backed by GitHub Actions cache on full-image cache misses. The workflow logs build time; a comparable warm-cache run is still needed. Stack reuse stays separate.
-4. Reuse one stack per scenario file; reset state between scenarios instead of restarting containers.
-5. Lower `timeout-minutes` back to 60 once runs are under 30 min.
-
-Target: whole Test GX < 20 min.
+CI speed work now lives under **CI-FAST-2**. Keep reporting image-build, stack startup and scenario timings
+separately, and keep the aggregate `scenarios` required check.
 
 Rule for logic branches: inventory every decision per function node first; done = every decision has a scenario;
 production code unchanged; a found bug is marked `expected_fail` and fixed in its own PR. Every Test GX branch adds its
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+**HERDR-LOOP-HELP (#275, d#297 · i#134):** Prompt quiet working workers for status, surface new `NEED-CLAUDE:`
+lines and blocked screen excerpts, and keep the Herdr loop as a fallback for worker-driven auto-merge.
+
+- **CI-FAST-2** — #275, `d#297 · i#134`. Full Test GX passed in **9:46** with a Venus image cache miss, a
+  Venus layer cache hit and a Node-RED image cache hit ([run 47808516005](https://github.com/vzakusylo/victron/actions/runs/47808516005)),
+  down from 20:03 in #273. The image job took 2:03; the slowest shard took 7:01. Split long files by measured runtime, reuse
+  isolated stacks with the existing reset, and omit unused UI/debug tools and the redundant FlashMQ bridge
+  from the synthetic CI image. All 105 scenarios retain their clocks and assertions; shard timeouts are 60 min.
+
+- **HEALTH-D297 / DEPLOY-HEALTH-D297** — #275, `d#297 · i#134`. Archived run 47780540374 had one WARN and
+  twelve FAIL samples; `node-errors` was the only failing check. The boiler valve's `Device not connected`
+  GET at 08:32:21.771 UTC now warns. Per the owner's 7 Dec correction, this message warns for any managed
+  Tuya node, regardless of timing or repetition; other node types and Tuya errors keep their existing rules.
+  The SA1 empty reconnect wrapper at 08:33:45.275 still fails beside `EHOSTUNREACH`; defer to SA1-METER-HEALTH.
+
+  | Run | Version | Replay on master → candidate |
+  |---|---|---|
+  | 47780540374 | d#297 | 1 WARN / 12 FAIL → 1 WARN / 12 FAIL. The failing samples drop from two owned errors to one (SA1). |
+  | 47713139156 | d#296 | 13 WARN → 13 WARN (Stua policy and isolated 4-433 pair unchanged). |
+  | 47702053417 | d#294 | 13 WARN → 13 WARN using first/last timestamps of grouped SA1 diagnostics; intermediate times were not archived. |
+  | 47678075585 | d#293 | 13 WARN → 13 WARN (two SA1 timeout bursts and room key errors). |
+  | 47601661205 | d#289 | 13 FAIL → 13 FAIL (unrelated writer errors). |
+
+- **RPI-VENUS-4GB** — #246, `i#114`: pre-partitioned 4 GB image and setup for the Venus OS test Pi, working
+  5 Dec. See the [handover](docs/rpi-venus-pi4.md) and `tools/rpi-venus/`.
+- **P1/P2 Test GX** — #89: heating step-up and off-curve monitor scenarios. **BMS watchdog Test GX**:
+  synthetic `bms-watchdog.yml` is in the required `scenarios` matrix.
+- **ARCHIVE-TIMEOUT-COMPAT** — Superseded by B3-ARCHIVE-TIMEOUT-APPLET (GX BusyBox has no `timeout`).
+- **F3-ROOM-TEMPS / F3-TEMPS-CHART / F3-STUA-HUN** — #241, `d#282`: manual Voksen sover heater
+  switches, room chart without Temp hp (Stair retained, readings joined up to 30 minutes apart), and opt-in
+  Stua thermostat with confirmed state, freshness/offline guards and a ten-minute minimum on/off time.
+- **B6-FC-TIER-SPIKE / B7-HOUR-LOST-RESTART** — #242, `d#283`: curtail FORCE-CHARGE on an above-tier
+  load and resume same-hour energy/peak checkpoints without counting downtime. The original spike was ~6.7 kW
+  for 2–3 minutes against a 5 kW tier, with ~105 Ah deficit and earlier DVCC read-back warning. The historical
+  07:00 hour (GX 0.09 kWh vs utility 2.49 kWh after the 07:53 restart) cannot be recovered from GX data.
+- **F6-AIR / F6-EVENTS** — #253, `d#289`: batch writes every 20 s and gzip closed days. Available GX examples
+  shrank from 181,538 to 45,316 bytes (air), 351,610 to 30,654 (automation), and 124,387 to 12,800 (sensors).
+  Keep 400 air days, preserve PIR transitions and the plain cloud backfill window, and leave notification and
+  curve files unchanged.
+- **F6-SNAPSHOTS** — #250, `d#288` at merge: sample allowlisted sizes every ten minutes and bound perf JSONL
+  to 14 UTC dates and 2,000,000 bytes/day. Live sizes not measured; don't prune archives on upload success alone.
+- **8p / T1 (CI speed)** — #214, #253 and #273: layer/exact-image caching, shared images, grouped short files,
+  fixture-only faketime, bounded Docker calls and scoped PR scenario selection. #253 cold run took 23:53;
+  #273 full run took 20:03. Remaining work moved to CI-FAST-2.
+- **HERDR-LOOP** — #251, `i#118`: watcher tracks workers and PRs, persists seen events, and hands off green PRs
+  with resolved threads. Follow-up: HERDR-LOOP-HELP.
+- **GRID-D283-HEALTH** — #243, `d#283`: gated SA1 GETs on connection, backed off native reconnects and surfaced
+  outage time and redacted diagnostics. Two original errors rotated out; no classification change in #243.
+- **F2-LOAD-TELEMETRY / F8-INFRA-BADGE** — #239 (`d#280`) added node CPU/memory attribution; #241 (`d#282`)
+  added the deployed `i#` badge. Live memory measurement remains PERF-MEMORY-2.
 
 - **TEST-GX-UPLOAD-ARTIFACT** — #274, `d#297 · i#133`: pin both Test GX uploads to
   `actions/upload-artifact` v7.0.2. Default ZIP uploads retain the existing artifact names and remain compatible
@@ -314,7 +353,7 @@ scenarios to the CI job.
 | Task | Change and verification |
 |---|---|
 | Rooms cleanup | Hide offline Smart Life entries without a temperature; keep real readings. |
-| Herdr auto-merge | Claude's Herdr loop owns auto-merge; workers do not enable it. |
+| Herdr auto-merge | Workers enable auto-merge on green ready PRs after addressing review and resolving every thread. Claude's Herdr loop is the fallback. |
 | T2 | Reuse a successful full Test GX run for the same master tree. |
 | T3 | Split six slow files; all 34 scenario bodies are unchanged. CI wall time is pending. |
 | T4 | Select affected scenario files on PRs; master still requires a full pass for its tree. |
@@ -405,7 +444,7 @@ No production fix justified; recommend seven uninterrupted days to investigate h
 - **DEPLOY-FORCE** — merged in #248 (`d#287`, `i#116`). The manual `unit-and-review` gate can skip Test GX verification without bypassing owner approval, drift checks, or deploy safety checks.
 - **DEPLOY-FORCE-REVIEW-RERUN** — implemented in #249 (`d#287`, `i#117`), awaiting review. Follow-up to the #248 review: accept successful Claude rerun checks attached to the exact merged PR head.
 
-- **GRID-HOUR-BUDGET** — #245 (draft, awaiting review), `grid-hour-budget`, d#286 / i#113. Added [hourly import planning and measured checks](docs/grid-hour-budget.md). First deploy keeps the fixed controller active while recording the hour log; the owner can opt in after reviewing it. Moved Grid control status and the 1 s recording to the Grid tab after Analytics, leaving Protection for HV settings, and repaired graph gaps, fill, axes, legend and empty summary. All ten plant cases and the recorded-hour replay pass. Expanded Test GX assertions and added budget-on companion cases; CI rerun pending. Do not auto-merge.
+- **GRID-HOUR-BUDGET** — #245, `d#286 · i#113`. Added [hourly import planning and measured checks](docs/grid-hour-budget.md). First deploy keeps the fixed controller active while recording the hour log; the owner can opt in after reviewing it. Moved Grid control status and the 1 s recording to the Grid tab after Analytics, leaving Protection for HV settings, and repaired graph gaps, fill, axes, legend and empty summary. All ten plant cases and the recorded-hour replay passed; added budget-on Test GX companion cases.
 
 - **GRID-LIVE-1S-GRAPH** — #243, d#284 / i#112. Select a saved Oslo hour or the current breached hour on Grid control status. Plot 1-second grid and AC load, tier, and recorded force-charge tier holds. Reads are capped at 1 MiB and 3,600 samples per hour; legacy files still display.
 
