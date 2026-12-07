@@ -903,6 +903,9 @@ async function runScenario(scenario, options = {}) {
             if (step.controller) await controller.apply(step.controller);
             if (step.heating) await heating.apply(step.heating);
             if (step.rooms) await admin.injectRoomAction('rooms-set', step.rooms, 'rooms-ui-input');
+            const readStuaSettings = step.expect.stua && typeof step.stua === 'string'
+                ? () => admin.readContext('node', 'stua-model', 'settings') : null;
+            const stuaSettingsBefore = readStuaSettings ? await readStuaSettings() : undefined;
             if (typeof step.stua === 'string') await admin.injectRoomAction('stua-action', step.stua, 'stua-ui');
             else if (step.stua !== undefined) await admin.injectRoomAction('model', step.stua, 'stua-model');
             const settle = parseDuration(step.settle === undefined ? '12s' : step.settle, 'settle');
@@ -958,6 +961,9 @@ async function runScenario(scenario, options = {}) {
             }
             if (step.expect.stua) {
                 assertView(await admin.readContext('node', 'stua-model', 'disabledView'), step.expect.stua, scenario.name, index + 1);
+                if (readStuaSettings && !isEqual(await readStuaSettings(), stuaSettingsBefore)) {
+                    throw new ScenarioAssertionError(`${scenario.name} step ${index + 1}: disabled Stua action changed saved settings`);
+                }
             }
             if (step.expect.bms) {
                 assertView(await admin.readContext('flow', AUTOMATIONS_FLOW, BMS_VIEW), step.expect.bms, scenario.name, index + 1);

@@ -8,6 +8,9 @@ steps:
     stua: enable
     expect:
       writes: []
+      stua:
+        - path: enabled
+          equals: false
   - when: 2m
     stua: cold-enable
     expect:
