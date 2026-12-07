@@ -194,6 +194,7 @@ test('CLI writes outputs, a warning and a job summary when skipping', () => {
 const root = path.join(__dirname, '..', '.github', 'workflows');
 const deploy = fs.readFileSync(path.join(root, 'deploy-gx-code.yml'), 'utf8').replace(/\r\n/g, '\n');
 const testGx = fs.readFileSync(path.join(root, 'test-gx.yml'), 'utf8');
+const testGxShard = fs.readFileSync(path.join(__dirname, '..', 'tools', 'test-gx', 'run-ci-shard.sh'), 'utf8');
 
 test('Test GX Venus prepare, cache and build steps parse in order', () => {
     const { parseYaml } = require('../tools/test-gx/run-scenarios.js');
@@ -213,8 +214,10 @@ test('Test GX only restores Venus build layers when the image cache misses', () 
     assert.ok(restore);
     assert.match(restore, /if:.*relevant == 'true'.*venus-cache.outputs.cache-hit != 'true'/);
     assert.match(restore, /key:.*runner\.arch.*env\.VENUS_DOCKER_REV/);
-    assert.match(testGx, /index\.json".*\]\]; then\s+cache_from=\(--cache-from "type=local,src=/);
-    assert.match(testGx, /docker buildx build .*--load[\s\S]*?--cache-to "type=local,[\s\S]*?docker save mqtt:latest/);
+    assert.match(testGx, /index\.json".*\]\]; then[\s\S]*?cache=\(--cache-from "type=local,src=[^\n]+\)\s+else\s+cache=\(--cache-to "type=local,dest=/);
+    assert.match(testGx, /docker buildx build .*--load[\s\S]*?"\$\{cache\[@\]\}"[\s\S]*?docker save mqtt:latest/);
+    const imageCache = testGx.split('- name: Restore Venus simulator cache')[1].split('\n      - name:')[0];
+    assert.match(imageCache, /key:.*VENUS_DOCKER_REV.*UBUNTU_MIRROR.*hashFiles\('tools\/test-gx\/prepare-ci-venus\.py'\)/);
 });
 
 test('deploy workflow: a sparse checkout never shares the full checkout path in the same job', () => {
@@ -288,11 +291,13 @@ test('test-gx workflow: shards cover every scenario file exactly once and feed t
   const m = testGx.match(/files: \[([^\]]+)\]/);
   assert.ok(m, 'matrix of scenario files');
   const shards = [...m[1].matchAll(/(?:^|,\s*)(?:'([^']+)'|([^,'\s]+))/g)]
-    .map(([, grouped, single]) => (grouped || single).split(','));
-  assert.ok(shards.some(shard => shard.length > 1), 'short files share a stack');
-  assert.deepEqual(shards.flat().sort(), files, 'every scenario file runs in exactly one shard');
+    .map(([, grouped, single]) => (grouped || single).split(';').map(lane => lane.split(',')));
+  assert.ok(shards.some(shard => shard.length > 1), 'independent lanes run on the same runner');
+  assert.ok(shards.flat().some(lane => lane.length > 1), 'short files share a stack');
+  assert.deepEqual(shards.flat(2).sort(), files, 'every scenario file runs in exactly one lane');
   assert.match(testGx, /fail-fast: false/);
-  assert.match(testGx, /run-scenarios\.js --file "\$FILES"/);
+  assert.match(testGx, /run-ci-shard\.sh "\$FILES"/);
+  assert.match(testGxShard, /run-scenarios\.js --file "\$files"/);
   const final = testGx.split(/^  scenarios:/m)[1];
   assert.match(final, /if: always\(\)/);
   assert.match(final, /needs: \[reuse, build, run\]/);
@@ -319,6 +324,7 @@ test('test-gx workflow: matrix uses the build job artifact without rebuilding im
   assert.match(run, /name: scenarios \(\$\{\{ matrix\.files \}\}\)\s+needs: build/);
   assert.match(run, /needs: build\s+if: \$\{\{ !cancelled\(\) && needs\.build\.result == 'success' \}\}/);
   assert.match(run, /uses: actions\/download-artifact@[a-f0-9]+\s+[^\n]+\s+with:\s+name: \$\{\{ needs\.build\.outputs\.image-artifact \}\}/);
-  assert.match(run, /docker load --input "\$RUNNER_TEMP\/test-gx-images\.tar\.zst"[\s\S]+docker compose .+ up -d --no-build/);
-  assert.doesNotMatch(run, /docker build|compose .+ build nodered|up .+ --build/);
+  assert.match(run, /docker load --input "\$RUNNER_TEMP\/test-gx-images\.tar\.zst"/);
+  assert.match(testGxShard, /"\$\{compose\[@\]\}" up -d --no-build/);
+  assert.doesNotMatch(run + testGxShard, /docker build|compose .+ build nodered|up .+ --build/);
 });

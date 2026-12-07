@@ -4,8 +4,9 @@
 
 .DESCRIPTION
   Every -Seconds it records each worker's state and commit count, and each open PR's check summary.
+  After -StatusEverySeconds of no commits or visible changes, ask a working worker for status without waiting.
   It exits with the events when:
-    - a worker has new commits, or is blocked on a question / prompt;
+    - a worker has new commits, emits NEED-CLAUDE:, or is blocked on a question / prompt;
     - a PR's checks finish, or a new failure appears;
     - a completed master deploy failed post-deploy health (read-only, once per run ID);
     - a ready PR is fully green with no unresolved review thread, and its worker is idle/done or absent: auto-merge is enabled;
@@ -17,6 +18,7 @@
 param(
     [string[]]$Workers = @(),
     [int]$Seconds = 60,
+    [ValidateRange(1, 2147483647)][int]$StatusEverySeconds = 900,
     [double]$MaxHours = 12,
     [string]$Repo = 'vzakusylo/victron',
     [string]$WorktreeRoot = (Join-Path $HOME '.herdr\worktrees\victron'),
@@ -37,6 +39,12 @@ function Test-NewEvent([string]$Key) {
     $script:seen[$Key] = 1
     Add-Content -Path $script:seenFile -Value $Key
     return $true
+}
+
+function Get-TextHash([string]$Text) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Text))).Replace('-', '') }
+    finally { $sha.Dispose() }
 }
 
 function Get-CheckSummary($Rollup) {
@@ -106,6 +114,15 @@ function Get-DeployHealthEvents {
 }
 
 $prev = @{}
+$workerActivity = @{}
+$lastPrompt = @{}
+foreach ($key in $seen.Keys) {
+    if ($key -match '^status\|([^|]+)\|(\d+)$') {
+        $name = $Matches[1]
+        $time = [long]$Matches[2]
+        if (!$lastPrompt.ContainsKey($name) -or $time -gt $lastPrompt[$name]) { $lastPrompt[$name] = $time }
+    }
+}
 $inspectedDeploys = [System.Collections.Generic.HashSet[string]]::new()
 $end = (Get-Date).AddHours($MaxHours)
 while ($true) {
@@ -128,12 +145,44 @@ while ($true) {
     foreach ($branch in $Workers) {
         $w = Get-WorkerState $branch $agents
         $key = "$($w.Status)|$($w.Commits)"
+        $screen = @()
+        if ($w.Status -ne 'missing') {
+            $visible = @(herdr agent read "w-$branch" --source visible 2>$null)
+            if ($LASTEXITCODE -eq 0) {
+                $screen = @($visible | ForEach-Object { ($_ -replace '\s*[│┃]\s*$', '').TrimEnd() })
+                foreach ($line in $screen) {
+                    if ($line -cmatch '^\s*NEED-CLAUDE:\s*(\S.*)$') {
+                        $question = $Matches[1]
+                        if (Test-NewEvent "help|$branch|$(Get-TextHash $question)") {
+                            $events += "HELP ${branch}: $question"
+                        }
+                    }
+                }
+            }
+        }
         if ($prev.ContainsKey($branch) -and $prev[$branch] -ne $key) {
             $oldCommits = ($prev[$branch] -split '\|')[1]
             if ("$($w.Commits)" -ne $oldCommits) { $events += "$branch new commit(s): $($prev[$branch]) -> $key" }
         }
         if ($w.Status -eq 'blocked' -and (Test-NewEvent "blocked-$branch-$($w.Commits)")) {
-            $events += "$branch BLOCKED (question or prompt)"
+            $tail = @($screen | Where-Object { $_ -match '\S' } | Select-Object -Last 8)
+            $events += (@("$branch BLOCKED (question or prompt)") + $tail) -join "`n"
+        }
+        if ($w.Status -eq 'working' -and $screen.Count) {
+            $now = ([DateTimeOffset](Get-Date)).ToUnixTimeSeconds()
+            $fingerprint = "$key|$(Get-TextHash ($screen -join "`n"))"
+            if (!$workerActivity.ContainsKey($branch) -or $workerActivity[$branch].Fingerprint -ne $fingerprint) {
+                $workerActivity[$branch] = @{ Fingerprint = $fingerprint; Since = $now }
+            }
+            if (!$events -and $now - $workerActivity[$branch].Since -ge $StatusEverySeconds -and
+                (!$lastPrompt.ContainsKey($branch) -or $now - $lastPrompt[$branch] -ge $StatusEverySeconds)) {
+                $lastPrompt[$branch] = $now
+                [void](Test-NewEvent "status|$branch|$now")
+                herdr agent prompt "w-$branch" 'Status? One line: step, blocker, ETA. If you need Claude, start the line with NEED-CLAUDE:' 2>$null | Out-Null
+                if ($LASTEXITCODE -ne 0) { Write-Warning "Could not request status from w-$branch (Herdr exit $LASTEXITCODE)." }
+            }
+        } else {
+            $workerActivity.Remove($branch)
         }
         $prev[$branch] = $key
     }
@@ -142,7 +191,7 @@ while ($true) {
     $listedPrs = gh pr list --repo $Repo --state open --json number,headRefName,isDraft 2>$null
     if ($LASTEXITCODE -eq 0 -and $listedPrs) { $prs = @($listedPrs | Out-String | ConvertFrom-Json) }
     foreach ($p in $prs) {
-        $view = gh pr view $p.number --repo $Repo --json statusCheckRollup 2>$null | Out-String | ConvertFrom-Json
+        $view = gh pr view $p.number --repo $Repo --json statusCheckRollup,autoMergeRequest,reviewDecision 2>$null | Out-String | ConvertFrom-Json
         $s = Get-CheckSummary $view.statusCheckRollup
         $sum = "fail=$($s.Fail) pending=$($s.Pending)"
         $k = "pr$($p.number)"
@@ -150,7 +199,8 @@ while ($true) {
         if ($prev.ContainsKey($k) -and $prev[$k] -notmatch 'fail=[1-9]' -and $s.Fail -gt 0) { $events += "PR #$($p.number) new failure: $sum" }
         $prev[$k] = $sum
 
-        if (-not $p.isDraft -and $s.Fail -eq 0 -and $s.Pending -eq 0 -and $s.Total -gt 0) {
+        if (-not $p.isDraft -and -not $view.autoMergeRequest -and $view.reviewDecision -ne 'CHANGES_REQUESTED' -and
+            $s.Fail -eq 0 -and $s.Pending -eq 0 -and $s.Total -gt 0) {
             $open = Get-OpenThreadCount $p.number
             if ($open -eq 0) {
                 if (-not $seen.ContainsKey("auto$($p.number)")) {

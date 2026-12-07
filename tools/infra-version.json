@@ -1,5 +1,5 @@
 {
-  "i": 133,
+  "i": 134,
   "changes": [
     {
       "i": 1,
@@ -798,6 +798,12 @@
       "date": "2026-12-07",
       "pr": 274,
       "what": "Upgrade actions/upload-artifact to 7.0.2"
+    },
+    {
+      "i": 134,
+      "date": "2026-12-07",
+      "pr": 275,
+      "what": "Warn on Tuya disconnects, surface Herdr worker help, and parallelize Test GX"
     }
   ]
 }

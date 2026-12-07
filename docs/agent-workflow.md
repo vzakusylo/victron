@@ -34,13 +34,16 @@ branch and worktree, so Claude talks to it directly:
 | Server up | `herdr status` → `running` (else start `herdr` in its own terminal; do not restart a running server without the owner) |
 | Start | From the main checkout: `new <branch> -Repo (Get-Location).Path -Base origin/master -Tier <tier>` (worktree `~\.herdr\worktrees\victron\<branch>`, agent `w-<branch>`, Copilot started with `--allow-all`; without it, a prompt blocks each command) |
 | Check | first `read <branch>` after the brief: if it shows "Do you want to run this command?", the worker lacks `--allow-all`: `close` and `new` again |
-| Task | write `.copilot-brief-<branch>.md` in the worktree, then `send <branch> "Read .copilot-brief-<branch>.md and do all of it."` |
+| Task | write `.copilot-brief-<branch>.md` in the worktree. Include the goal, steps, tests, PR delivery with auto-merge, and: "If stuck or unsure, or if you need a decision, print `NEED-CLAUDE: <question>` on one line and wait. Answer status requests in one line." Then `send <branch> "Read .copilot-brief-<branch>.md and do all of it."` |
 | Watch | After `send`, Claude starts `pwsh -NoProfile -File tools/herdr/herdr-loop.ps1 -Workers <branch>` in the background, without `-NoAutoMerge`. Restart the loop after handling an event if work remains. |
 | Corrections / progress | `send <branch> "<correction or: progress?>"` (waits for idle / blocked and prints the answer) |
 | Look | `read <branch> -Lines 150` (does not interrupt), `wait <branch>` |
 | Finish | after the PR merges: `close <branch>` (refuses with uncommitted changes) |
 
 [`herdr-loop.ps1`](../tools/herdr/herdr-loop.ps1) also watches recent master `Deploy GX code` runs.
+It asks working workers for a one-line status after 15 minutes without a new commit or visible screen
+change (`-StatusEverySeconds` overrides this). A new `NEED-CLAUDE:` line wakes Claude with a `HELP`
+event. Claude answers with `herdr-task.ps1 send` or takes the question to the owner.
 A failed post-deploy health step wakes the orchestrator with the deploy outcome, total owned-error count
 and up to three node diagnostics. It reads GitHub Actions logs without rerunning or cancelling runs and
 records `deploy<runId>` in `herdr-loop.seen` so a restart does not repeat the alert.
@@ -152,9 +155,10 @@ Branch: <where to work>, <where to commit>, <when to open the PR>, <next branch>
 4. **Fix every PR comment before merge:** Claude findings of every severity, Copilot reviewer comments,
    and owner comments. Give each fix its own commit, reply on the thread with the commit, and resolve it.
    If a comment is wrong, reply with the reason and ask Claude; never silently resolve it.
-   Workers never merge or enable auto-merge. Keep auto-merge paused while any review thread remains unresolved.
-   Claude's Herdr loop enables it only for a ready PR with all checks green, none pending, and no unresolved review
-   threads. It matches the PR's head branch to `w-<branch>` and waits until that worker is idle or done, or
+   Workers run `gh pr merge <N> --auto --merge` once the PR is ready, all checks are green, review feedback
+   is addressed, and every thread is resolved. Never merge manually or enable auto-merge on a draft.
+   Claude's Herdr loop is the fallback if the worker did not set it. It matches the PR's head branch
+   to `w-<branch>` and waits until that worker is idle or done, or
    Herdr confirms no matching worker exists. A working or blocked worker defers auto-merge; the loop reports
    the reason once and checks again on subsequent polls.
 5. Production `flows.json` and `NN *.js` are not changed in Test GX work. A bug found by a scenario is marked `expected_fail`; its fix gets its own PR.
