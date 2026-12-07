@@ -30,7 +30,7 @@ Updated 2026-12-07.
 
 | PR | Branch | Task | State / next step |
 |---|---|---|---|
-| — | `deploy-fast-feedback` | DEPLOY-FAST-FEEDBACK | In progress. #275, #191 and #242 are merged. |
+| #276 | `deploy-fast-feedback` | DEPLOY-FAST-FEEDBACK | Awaiting CI and review. #275, #191 and #242 are merged. |
 
 ## 2. Deploy
 
@@ -55,7 +55,7 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 | 1 | HEALTH-D297 | `Device not connected` warns for every managed Tuya node, at any time (#275). See Done for the archived replay. |
 | 2 | HERDR-LOOP-HELP | Delivered in #275 (`health-d297`); see Done. |
 | 3 | CI-FAST-2 | Delivered in #275 (`health-d297`): full Test GX in 9:53 with both image caches cold, 9:02 warm. See Done. |
-| 4 | DEPLOY-FAST-FEEDBACK | In progress: `deploy-fast-feedback`. Finish after 15 minutes of stable PASS/WARN; fail on a confirmed failing check without waiting an hour. Keep per-check results and include run links in mail and on the Health page. |
+| 4 | DEPLOY-FAST-FEEDBACK | Implemented in #276 (`deploy-fast-feedback`); see Done. |
 | 5 | TIMER-AUDIT | Inventory every inject, `setInterval`, `setTimeout` and Victron input rate. Record calls/s and ms/call from the perf log in `docs/perf/`; slow down or combine non-control timers without altering decisions. |
 | 6 | NR1-CALL-RATE-VERIFY | Owner-run NR1 after d#297: compare node 01 calls/s, ms/call and CPU with the 5.2 h profile (6.8 calls/s, 7.9 ms/call). NR1-CALL-RATE routing shipped in #273. |
 | 7 | PERF-HEAVY-CONTROLLERS | Profile nodes 01 and 40 per tick; continue [G0–G6 and NR3 onward](docs/node-red-refactoring-plan.md) on the heaviest paths, one measured split at a time. |
@@ -297,6 +297,10 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+- **DEPLOY-FAST-FEEDBACK** — #276, `d#298 · i#135`. Finish after 15 minutes of stable OK/WARN per check,
+  without crossing a flow restart. Stop on FAIL immediately and keep the 60-minute cap. Reuse the deploy
+  mail's per-check results and links; show the run links next to the saved checks on the Health page.
 
 **HERDR-LOOP-HELP (#275, d#297 · i#134):** Prompt quiet working workers for status, surface new `NEED-CLAUDE:`
 lines and blocked screen excerpts, and keep the Herdr loop as a fallback for worker-driven auto-merge.
