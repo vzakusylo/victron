@@ -5,7 +5,7 @@ const id = status?.source?.id;
 const index = ids.indexOf(id);
 if (index < 0) return null;
 
-const base = 5000, cap = 300000;
+const base = 5000, cap = id.startsWith('hp-tuya-') ? 60000 : 300000;
 const key = 'retry-' + id;
 const state = context.get(key) || { delay: base, failed: false, active: false };
 let next;
