@@ -711,8 +711,13 @@ took 16:40. Its warm image job took 1:01, and the last shard waited over eight
 minutes after the images were ready. The matrix now starts up to three isolated
 stacks per runner in 19 jobs. Each lane uses a separate Compose project, volume,
 and localhost ports; short files still share one lane and its per-scenario reset.
-No scenario assertions or faketime rates change. Compare cold and warm end-to-end
-time, image job time, and the slowest lane startup and scenario time in Actions.
+Long files are split at scenario boundaries, without changing assertions or faketime
+rates. The CI-only Venus image skips the HTML5 UI, `dbus-spy`, and the FlashMQ
+bridge: the emulator and the synthetic fixture already use the separate Mosquitto
+service. The pinned D-Bus and localsettings services are unchanged, and local Test GX
+still builds its usual Venus image. Cache keys depend on image inputs, not matrix
+edits. Compare cold and warm end-to-end time, image job time, and the slowest lane
+startup and scenario time in Actions.
 
 ## Fixture isolation and verification
 
