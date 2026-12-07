@@ -30,7 +30,7 @@ Updated 2026-12-07.
 
 | PR | Branch | Task | State / next step |
 |---|---|---|---|
-| — | `monitor-24h` | MONITOR-24H | In progress; #279 merged. |
+| #280 | `monitor-24h` | MONITOR-24H | Awaiting CI and review. |
 
 ## 2. Deploy
 
@@ -307,7 +307,7 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
-- **MONITOR-24H (repo side)** — `d#300 · i#139`. The read-only off-GX digest groups new Node-RED errors without
+- **MONITOR-24H (repo side)** — #280, `d#300 · i#139`. The read-only off-GX digest groups new Node-RED errors without
   sending raw log text, summarizes deploy health and stalls, and reports OS CPU, memory and node elapsed-time trends.
   Omarchy timer and [owner installation](docs/perf/gx-monitor-24h.md) provided; not enabled on any host.
 
