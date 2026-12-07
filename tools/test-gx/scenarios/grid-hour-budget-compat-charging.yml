@@ -1,0 +1,28 @@
+- name: charging-force with budget enabled allows charging from spare import
+  faketime: '@2026-11-16 13:00:00'
+  controller: {"hourBudget":true,"protection":{"forceChargeEnabled":true,"forceChargeGridW":1000}}
+  observe: [{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent"}]
+  initial: {"inputs":{"batt_v":53,"consumed_ah":-105,"grid_w":2000,"grid_sample_dither_w":1,"load_w":1000}}
+  steps:
+    - when: 0s
+      settle: 25s
+      expect:
+        outputs: [{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","greaterThan":0}]
+        grid: [{"path":"gridBudgetPlan.spareWh","greaterThan":0}]
+
+- name: force-charge-tier-spike with budget enabled cuts charging when projection breaches
+  faketime: '@2026-11-16 13:00:00'
+  controller: {"hourBudget":true,"protection":{"forceChargeEnabled":true,"forceChargeGridW":1000}}
+  observe: [{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent"}]
+  initial: {"inputs":{"batt_v":53,"consumed_ah":-105,"grid_w":2000,"grid_sample_dither_w":1,"load_w":1000}}
+  steps:
+    - when: 0s
+      settle: 25s
+      expect:
+        outputs: [{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","greaterThan":0}]
+    - when: 30s
+      inputs: {"grid_w":6700,"load_w":6700}
+      settle: 35s
+      expect:
+        grid: [{"path":"gridBudgetPlan.projectedEndWh","greaterThan":4950},{"path":"gridBudgetPlan.tight","equals":true}]
+        outputs: [{"service":"settings","path":"/Settings/SystemSetup/MaxChargeCurrent","value":0}]

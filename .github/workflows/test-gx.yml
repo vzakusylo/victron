@@ -103,7 +103,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/test-gx-venus.tar.zst
-          key: test-gx-venus-${{ runner.os }}-${{ runner.arch }}-${{ env.VENUS_DOCKER_REV }}-${{ hashFiles('.github/workflows/test-gx.yml') }}
+          key: test-gx-venus-${{ runner.os }}-${{ runner.arch }}-${{ env.VENUS_DOCKER_REV }}-${{ env.UBUNTU_MIRROR }}-${{ hashFiles('tools/test-gx/prepare-ci-venus.py') }}
       - name: Prepare pinned Venus simulator source
         if: steps.changes.outputs.relevant == 'true' && steps.venus-cache.outputs.cache-hit != 'true'
         run: |
@@ -117,41 +117,7 @@ jobs:
           fi
           git -C "$RUNNER_TEMP/venus-docker" -c core.autocrlf=false \
             submodule update --init --recursive --depth 1
-          python3 <<'PY'
-          import os
-          import pathlib
-          import re
-
-          dockerfile = pathlib.Path(os.environ['RUNNER_TEMP']) / 'venus-docker/dockerfile'
-          source = dockerfile.read_text()
-          source, html_count = re.subn(r'(?s)# Compile html5 app.*?RUN npm run build\s*', '', source, count=1)
-          html_copy = 'COPY --from=html5-app ./dist/ /var/www/venus_app/'
-          if html_count != 1 or source.count(html_copy) != 1:
-              raise SystemExit('Pinned Venus Dockerfile HTML5 pattern not found')
-          source = source.replace(html_copy, 'RUN mkdir -p /var/www/venus_app', 1)
-
-          mirror_setup = r'''ARG UBUNTU_MIRROR
-          RUN if [ -n "$UBUNTU_MIRROR" ]; then \
-                sources=/etc/apt/sources.list.d/ubuntu.sources; \
-                grep -Fq 'http://archive.ubuntu.com/ubuntu' "$sources" || { echo "Ubuntu archive source pattern missing" >&2; exit 1; }; \
-                grep -Fq 'http://security.ubuntu.com/ubuntu' "$sources" || { echo "Ubuntu security source pattern missing" >&2; exit 1; }; \
-                sed -i -e "s|http://archive.ubuntu.com/ubuntu|${UBUNTU_MIRROR%/}|g" \
-                  -e "s|http://security.ubuntu.com/ubuntu|${UBUNTU_MIRROR%/}|g" "$sources"; \
-              fi'''
-          source, stage_count = re.subn(
-              r'(?m)^FROM ubuntu:24\.04(?: AS [^\n]+)?$',
-              lambda match: match.group(0) + '\n' + mirror_setup,
-              source,
-          )
-          source, apt_count = re.subn(
-              r'\bapt-get (update|install)\b',
-              r'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 \1',
-              source,
-          )
-          if stage_count != 4 or apt_count < 4:
-              raise SystemExit('Pinned Venus Dockerfile Ubuntu stages or apt patterns not found')
-          dockerfile.write_text(source)
-          PY
+          python3 tools/test-gx/prepare-ci-venus.py "$RUNNER_TEMP/venus-docker/dockerfile"
       - name: Restore Venus build layers
         if: steps.changes.outputs.relevant == 'true' && steps.venus-cache.outputs.cache-hit != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -164,13 +130,16 @@ jobs:
           set -euo pipefail
           docker buildx create --name venus-ci --driver docker-container
           trap 'docker buildx rm venus-ci' EXIT
-          cache_from=()
+          cache=()
           if [[ -f "$RUNNER_TEMP/venus-layers/index.json" ]]; then
-            cache_from=(--cache-from "type=local,src=$RUNNER_TEMP/venus-layers")
+            # An exact Actions cache hit cannot be updated; skip the expensive unused export.
+            cache=(--cache-from "type=local,src=$RUNNER_TEMP/venus-layers")
+          else
+            cache=(--cache-to "type=local,dest=$RUNNER_TEMP/venus-layers,mode=max")
           fi
           build_venus() {
             time docker buildx build --builder venus-ci --load --progress plain \
-              "${cache_from[@]}" --cache-to "type=local,dest=$RUNNER_TEMP/venus-layers-next,mode=max" \
+              "${cache[@]}" \
               --build-arg "UBUNTU_MIRROR=$UBUNTU_MIRROR" -t mqtt "$RUNNER_TEMP/venus-docker"
           }
           if ! build_venus; then
@@ -178,9 +147,6 @@ jobs:
             build_venus
           fi
           docker save mqtt:latest | zstd -T2 -1 -o "$RUNNER_TEMP/test-gx-venus.tar.zst"
-          if [[ ! -d "$RUNNER_TEMP/venus-layers" ]]; then
-            mv "$RUNNER_TEMP/venus-layers-next" "$RUNNER_TEMP/venus-layers"
-          fi
       - name: Load cached Venus simulator image
         if: steps.changes.outputs.relevant == 'true' && steps.venus-cache.outputs.cache-hit == 'true'
         run: docker load --input "$RUNNER_TEMP/test-gx-venus.tar.zst"
@@ -198,7 +164,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/test-gx-nodered.tar.zst
-          key: test-gx-nodered-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/test-gx.yml', 'tools/test-gx/Dockerfile', 'tools/test-gx/entrypoint.sh', 'tools/test-gx/fixture-versions.json', 'tools/test-gx/**/package-lock.json') }}-${{ steps.nodered-input.outputs.fixture }}
+          key: test-gx-nodered-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/test-gx/Dockerfile', 'tools/test-gx/entrypoint.sh', 'tools/test-gx/fixture-versions.json', 'tools/test-gx/**/package-lock.json') }}-${{ steps.nodered-input.outputs.fixture }}
       - name: Load cached synthetic Node-RED image
         if: steps.nodered-cache.outputs.cache-hit == 'true'
         run: docker load --input "$RUNNER_TEMP/test-gx-nodered.tar.zst"
@@ -260,15 +226,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Measured against 47799414310: keep the longest jobs light and avoid a second runner wave.
+        # Measured against 47802752542: keep the longest lanes light and avoid a second runner wave.
         # Semicolons separate parallel stacks; commas share one stack and its existing scenario reset.
         files: ['charging.yml;charging-force-voltage.yml',
-                'dhw-schedule.yml;heating-band.yml',
-                'grid-hour-budget.yml;heat-pump-idle.yml',
-                'heating-review.yml;heating-kick.yml',
-                'heating-curve-follow.yml;heating-operator-controls.yml',
-                'heat-pump-deploy.yml;grid-reaction-peak.yml',
-                'grid-hour-budget-compat.yml;grid-hour-budget-late.yml',
+                'dhw-schedule.yml;dhw-schedule-forced.yml;heating-band.yml',
+                'grid-hour-budget.yml;grid-hour-budget-spike.yml;heat-pump-idle.yml',
+                'heating-review.yml;dhw-review.yml;heating-kick.yml',
+                'heating-curve-follow.yml;heating-curve-follow-guards.yml;heating-operator-controls.yml',
+                'heat-pump-deploy.yml;dhw-deploy.yml;grid-reaction-peak.yml',
+                'grid-hour-budget-compat.yml;grid-hour-budget-compat-charging.yml;grid-hour-budget-late.yml',
                 'grid-reaction-tracking.yml;grid-edges.yml',
                 'grid-stale-inputs.yml;grid-edges-spring.yml',
                 'grid-reaction.yml;grid-edges-stale-ct.yml',
