@@ -35,6 +35,7 @@ const FOLDER_SECTIONS = [
     '/data/home/nodered/grid-control-logs'
 ];
 const LIST_INTERVAL_MS = 30 * 60000;
+const LIST_RETRY_MS = 60000;
 // #include lib/root-files/scan.js
 const LIST_SCRIPT = [
     'echo "@@DF"',
@@ -224,8 +225,10 @@ function buildOutputs(state, listMsg, readMsg, persistMsg) {
 function startListReload(state) {
     const now = Date.now();
     const last = context.get('rootFilesScanAt');
-    if (Number.isFinite(last) && now - last < LIST_INTERVAL_MS) return buildOutputs(state);
+    const interval = context.get('rootFilesScanFailed') ? LIST_RETRY_MS : LIST_INTERVAL_MS;
+    if (Number.isFinite(last) && now - last < interval) return buildOutputs(state);
     context.set('rootFilesScanAt', now);
+    context.set('rootFilesScanFailed', false);
     // Remember the selected file so the rescan re-selects it.
     const selectedFile = state.files[state.selectedIndex] || null;
     const keepPath = selectedFile ? selectedFile.path : (state.content && state.content.path) || ROOT_PATH;
@@ -343,10 +346,12 @@ if (msg.topic === 'root-files-list') {
     // stdout always carries the markers; anything else (e.g. stderr) must not wipe the list.
     if (!/^@@FILES\r?$/m.test(rawText) || /^@@SCAN_ERROR /m.test(rawText)) {
         node.warn('Root files scan failed; retaining the previous file list');
+        context.set('rootFilesScanFailed', true);
         state.content.status = 'scan-failed';
         saveState(state);
         return buildOutputs(state);
     }
+    context.set('rootFilesScanFailed', false);
 
     const parsed = parseListOutput(rawText);
     const files = parsed.files;

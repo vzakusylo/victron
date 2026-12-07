@@ -43,6 +43,9 @@ test('file list coalesces page opens and preserves the cache until the 30-minute
     const failed = run({ topic: 'root-files-list', payload: '@@SCAN_ERROR timeout' }, 30);
     assert.equal(failed[1].payload.status, 'scan-failed');
     assert.equal(failed[1].payload.count, 1);
+    assert.equal(refresh(30)[3], null);
+    assert.ok(refresh(31)[3]);
+    assert.equal(refresh(31)[3], null);
 });
 
 test('bounded async scan walks real files without following symlinks or returning an incomplete list', async t => {
