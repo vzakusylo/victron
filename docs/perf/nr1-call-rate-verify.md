@@ -10,10 +10,10 @@ Node-RED process CPU percentage.
    hour budget is on, and major load changes. Pick a comparable operating window
    with no planned deploy, process restart, or perf-counter reset.
 2. From the checkout, with the existing private GX SSH environment configured, run
-   the sampler for at least 30 minutes. Keep all outputs outside the repository:
+   the sampler for at least 60 minutes. Keep all outputs outside the repository:
 
    ```powershell
-   node tools\gx\perf-baseline.js --minutes 30 --output "$env:TEMP\gx-nr1-cpu.jsonl" > "$env:TEMP\gx-nr1-summary.json"
+   node tools\gx\perf-baseline.js --minutes 60 --output "$env:TEMP\gx-nr1-cpu.jsonl" > "$env:TEMP\gx-nr1-summary.json"
    ```
 
 3. Use the actual start and end in UTC. Copy the overlapping
@@ -23,12 +23,13 @@ Node-RED process CPU percentage.
 
    ```powershell
    $from = '2026-12-07T10:00:00Z' # Replace with the actual UTC start.
-   $to = '2026-12-07T10:30:00Z'   # Replace with the actual UTC end.
+   $to = '2026-12-07T11:00:00Z'   # Replace with the actual UTC end.
    node tools\gx\nr1-call-rate.js $from $to "$env:TEMP\perf-2026-12-07.jsonl"
    ```
 
    Use ISO UTC seconds. The reported interval starts
-   and ends at actual snapshots **inside** the requested range. A gap, absent node
+   and ends at actual snapshots **inside** the requested range, normally about 50 minutes
+   for a 60-minute run with ten-minute snapshots. A gap, absent node
    row, deploy, or counter reset warrants a repeat or a separately reported window.
 4. Report only aggregate output, the deployed d#, relevant load conditions, and
    `summary.cpuPct` from the sampler (whole Node-RED process). Recheck the
