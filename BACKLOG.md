@@ -340,6 +340,28 @@ scenarios to the CI job.
   | 47660318897 | d#293 | None | WARN |
   | 47678075585 | d#293 | Two SA1 timeout bursts | WARN |
 
+- **D296-DEPLOY-HEALTH** — draft #273, `d#297 · i#132`. Run 47713139156 applied d#296 at `2aa9df3`.
+  `node-errors` was the only FAIL in all 13 samples. Times below are UTC on 6 Dec; counts are cumulative.
+
+  | Samples (UTC) | Observed owned errors | Replay |
+  |---|---|---|
+  | 22:59:33, 23:04:34, 23:09:33, 23:14:33, 23:19:33, 23:24:34, 23:29:33, 23:34:35 | Three Stua timeout lines from 22:58:29 | FAIL: three Stua errors; three existing SA1 warnings |
+  | 23:39:34, 23:44:34, 23:49:33, 23:54:36, 23:59:34 | Same Stua timeout plus the two 4-433 short-frame lines from 23:38:20 | FAIL: three Stua errors; five warnings including the 4-433 pair |
+
+  BMS watchdog, SerialBattery, curve confirmation and GX notification were OK throughout. Curve and curve-offset
+  skipped four samples during DHW/defrost or recovery; the SA1 meter warned on 12 samples. No other check failed.
+  Stua's startup TCP connect attempt timed out. The palette retries, but the Stua model clears relay feedback
+  on disconnect and cannot switch automatically or manually until it has connected and read the relay again.
+  The artifact does not establish recovery, so the Stua timeout remains FAIL.
+  The 4-433 signature is consistent with a short Tuya packet reaching a parser header read. Reviewed palette
+  5.4.0 (depends on TuyAPI `~7.7.0`) and fixture-pinned TuyAPI 7.7.1; the incident has no parser stack or
+  installed-version inventory. The palette drops bad data and reports ERROR; Rooms clears the displayed switch
+  state and blocks manual writes until feedback returns. No failed Rooms command was logged. Only the exact
+  isolated, adjacent pair on 4-433 becomes WARN; another pair, an unmatched error or a command error still fails.
+  Replay of the nine #272 reports above was unchanged: eight WARN, d#289 still FAIL. An intervening d#294 report
+  (47702053417) contained no 4-433 errors; its grouped SA1 diagnostics lack interior timestamps for exact replay.
+  Run 47694417723 failed before health sampling. No live GX access or deployment.
+
 - **GRAFANA-PALETTE-FOLLOWUP** — #271, `d#296 · i#130`: fixed air temperature freshness, added `gx-palette-inventory.ps1` for read-only version reporting, and flagged incompatible live palettes without tying tests to the recorded version. Firmware upgrade and live verification remain owner-run.
 - **GRAFANA-FOLLOWUP** — #270, `d#295 · i#129`: owner-run Grafana env helper, Venus system battery telemetry, rate-limited Influx inputs, and WaterHeater boiler temperature.
 - **VIRTUAL-DEVICES** — #268, `d#294 · i#128`: publish air-monitor room, outdoor and boiler temperatures on the GX.

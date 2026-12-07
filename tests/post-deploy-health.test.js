@@ -137,6 +137,33 @@ test('SA1 timeout and its adjacent reconnect errors warn, but ambiguous or unrel
     failure(sample(...burst, entry(82, 'Error: invalid session key')), 1);
 });
 
+test('only an isolated, paired 4-433 short-frame error warns; Stua connection loss still fails', () => {
+    const frame = 'RangeError [ERR_OUT_OF_RANGE]: The value of "offset" is out of range. It must be >= 0 and <= 6. Received 8';
+    const wrapper = 'Error from tuyaDevice. shouldTryReconnect = true, error = {"code":"ERR_OUT_OF_RANGE"}';
+    const entry = (ms, text, name = '4-433') => ({
+        at: startedAt + MIN + ms, line: `[error] [tuya-smart-device:${name}] ${text}`
+    });
+    const sample = (...rows) => check('node-errors', [logStats(config, [baseline, ...rows], startedAt, now)]);
+    const pair = [entry(0, wrapper), entry(3, frame)];
+    const stua = [
+        entry(100, 'Error from tuyaDevice. shouldTryReconnect = true, error = {}', 'Stua hun'),
+        entry(100, 'Error: connection timed out', 'Stua hun'),
+        entry(106, 'connectDevice(): An error had occurred with tuya API on connect method : {}', 'Stua hun')
+    ];
+    assert.equal(sample(...pair).detail, '0 owned error(s), 2 classified warning(s)');
+    assert.equal(sample(...pair, ...stua).detail, '3 owned error(s), 2 classified warning(s)');
+    assert.equal(sample(...stua).level, 'FAIL');
+    assert.equal(sample(...pair, entry(6000, wrapper), entry(6003, frame)).detail,
+        '4 owned error(s), 0 classified warning(s)');
+    assert.equal(sample(...pair, entry(6003, frame)).level, 'FAIL');
+    assert.equal(sample(entry(0, wrapper)).level, 'FAIL');
+    assert.equal(sample(entry(3, frame)).level, 'FAIL');
+    assert.equal(sample(entry(0, wrapper), entry(1001, frame)).level, 'FAIL');
+    assert.equal(sample(entry(0, wrapper), entry(3, frame, 'Stua hun')).level, 'FAIL');
+    assert.equal(sample(entry(0, wrapper), entry(3, frame.replace('Received 8', 'Received 9'))).level, 'FAIL');
+    assert.equal(sample(...pair, entry(100, 'Error: failed to set switch')).level, 'FAIL');
+});
+
 test('the known room Tuya key error warns, even when repeated, but is not global', () => {
     const keyError = 'TypeError: Key is missing or incorrect.';
     const sample = (...rows) => check('node-errors', [logStats(config, [baseline, ...rows], startedAt, now)]);

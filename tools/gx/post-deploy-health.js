@@ -82,6 +82,7 @@ function ownedErrors(entries, check, owned) {
     for (const { at, text, nodes, sameSource, index } of errors) {
         // The palette's generic error wrappers carry no cause; only classify them alongside the actual error.
         const warning = nodes.every(node => warningSources.some(rule => rule.node === node.id && rule.pattern.test(text) &&
+            (!rule.singleOccurrence || !sameSource.some((other, i) => i !== index && rule.pattern.test(other.text))) &&
             (!rule.adjacentPattern || [sameSource[index - 1], sameSource[index + 1]].some(other =>
                 other && Math.abs(other.at - at) <= 1000 && rule.adjacentPattern.test(other.text)))));
         if (warning) warnings++;
@@ -362,7 +363,8 @@ function validate(config) {
         if (check.condition === 'ownedErrors') for (const rule of check.warningSources) {
             if (typeof rule?.node !== 'string' || !/^[\w.-]+$/.test(rule.node) ||
                 typeof rule.pattern !== 'string' || !rule.pattern ||
-                (rule.adjacentPattern !== undefined && (typeof rule.adjacentPattern !== 'string' || !rule.adjacentPattern))) {
+                (rule.adjacentPattern !== undefined && (typeof rule.adjacentPattern !== 'string' || !rule.adjacentPattern)) ||
+                (rule.singleOccurrence !== undefined && typeof rule.singleOccurrence !== 'boolean')) {
                 throw new Error(`Invalid warning source: ${check.id}`);
             }
             new RegExp(rule.pattern);
