@@ -1,4 +1,5 @@
 // #no-template-replay ["Devices page"]
+// #libs [{"var":"deviceModule","module":"module"}]
 // ==========================
 // LOGIC SUMMARY / CHANGE NOTES
 // ==========================
@@ -26,7 +27,6 @@
 // Output (2):
 // - output 1 -> ui_template "Devices page", msg.payload = model
 // - output 2 -> exec node "Read devices" (`sh -c <payload>`)
-// #libs [{"var":"deviceModule","module":"module"}]
 // Change notes:
 // 1. Initial version (d#151).
 // 2. d#152: every device of the Smart Life account (owner: "find all sensors in Smart Life and
@@ -509,15 +509,18 @@ if (msg.topic === 'read') {
 
 // 'ui' / 'tick': show the cached model at once, then read again (not more often than MIN_READ_GAP_MS)
 const cached = context.get('model');
-if (msg.topic === 'tick' && env.get('VICTRON_LOCAL_TUYA_POLL') !== 'false' && typeof deviceModule !== 'undefined') {
+if (msg.topic === 'tick' && env.get('VICTRON_LOCAL_TUYA_POLL') !== 'false') {
     try {
+        if (typeof deviceModule === 'undefined') throw new Error('Node-RED module binding is missing');
         const requireTool = deviceModule.createRequire(TOOLS_DIR + '/tuya-local-poll.js');
         const { poll } = requireTool('./tuya-local-poll.js');
         if (typeof poll !== 'function') throw new Error('Tuya poll module does not export poll');
         poll().catch(error => node.warn('Local Tuya poll failed: ' + (error.code || error.name)));
         if (context.get('devicesLocalPollUnavailable')) context.set('devicesLocalPollUnavailable', false);
     } catch (error) {
-        if (!context.get('devicesLocalPollUnavailable')) node.warn('Local Tuya poll unavailable: ' + (error.code || error.name));
+        if (!context.get('devicesLocalPollUnavailable')) {
+            node.warn('Local Tuya poll unavailable: ' + (typeof deviceModule === 'undefined' ? 'module binding missing' : error.code || error.name));
+        }
         context.set('devicesLocalPollUnavailable', true);
     }
 }

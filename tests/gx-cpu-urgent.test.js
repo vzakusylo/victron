@@ -13,6 +13,20 @@ const at = Date.parse('2026-12-07T14:00:00Z');
 const helper = (file, names) => new Function(fs.readFileSync(path.join(ROOT, 'lib', file), 'utf8') +
     `\nreturn { ${names} };`)();
 
+test('generated Devices flow loads the Tuya poll module on a production tick', () => {
+    const devices = require('../flows.json').find(node => node.id === 'dv-fn-01');
+    assert.ok(devices.libs.some(lib => lib.var === 'deviceModule' && lib.module === 'module'));
+    let polled = 0;
+    const node = loadNode('50 Devices model.js', undefined, undefined, {
+        deviceModule: { createRequire: () => () => ({ async poll() { polled++; } }) }
+    });
+    node.run({ topic: 'tick' }, { now: at });
+    assert.equal(polled, 1);
+    const missing = loadNode('50 Devices model.js');
+    assert.match(missing.run({ topic: 'tick' }, { now: at }).warnings.join(), /module binding missing/);
+    assert.deepEqual(missing.run({ topic: 'tick' }, { now: at + MIN }).warnings, []);
+});
+
 test('file list coalesces page opens and preserves the cache until the 30-minute interval passes', () => {
     const dashboard = loadNode('04 Manage root files dashboard.js');
     const run = (msg, minutes) => dashboard.run(msg, { now: at + minutes * MIN }).result;
