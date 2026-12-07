@@ -1,5 +1,5 @@
 {
-  "i": 135,
+  "i": 136,
   "changes": [
     {
       "i": 1,
@@ -810,6 +810,12 @@
       "date": "2026-12-07",
       "pr": 276,
       "what": "Finish deploy health on stable results or confirmed failures"
+    },
+    {
+      "i": 136,
+      "date": "2026-12-07",
+      "pr": null,
+      "what": "Audit flow timers and avoid idle Health countdown wakeups"
     }
   ]
 }
