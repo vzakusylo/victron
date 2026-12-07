@@ -54,4 +54,4 @@
       inputs: {"grid_w":4991,"load_w":4758}
       settle: 55s
       expect:
-        grid: [{"path":"gridLiveView.gridW","lessThan":5000},{"path":"gridLiveView.tierW","equals":5000},{"path":"gridLiveView.longestGridOverSeconds","greaterThan":4},{"path":"gridLiveView.longestGridOverSeconds","lessThan":25}]
+        grid: [{"path":"gridLiveView.gridW","lessThan":5000},{"path":"gridLiveView.tierW","equals":5000},{"path":"gridLiveView.longestGridOverSeconds","greaterThan":10},{"path":"gridLiveView.longestGridOverSeconds","lessThan":18}]
