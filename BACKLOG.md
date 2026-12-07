@@ -30,7 +30,6 @@ Updated 2026-12-07.
 
 | PR | Branch | Task | State / next step |
 |---|---|---|---|
-| Pending | `gx-stua-disable` | GX-STUA-DISABLE | In progress: stop reconnects to the unreachable Stua socket before the remaining GX CPU work. |
 
 ## 2. Deploy
 
@@ -310,6 +309,8 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
+- **GX-STUA-DISABLE** — #283, `d#301 · i#141`. Disabled the unreachable Stua hun Tuya node and its manual,
+  automatic and cold-weather controls without changing the relay or erasing saved settings.
 - **TESTGX-HEAVY-LOAD (available capture)** — #281, `d#300 · i#140`. Replayed the checked-in winter hour second by
   second in the harness and replayed its excursion as plateaus in Test GX. The existing closed-loop B6
   scenario still bounds curtailment delay and over-tier duration. Additional source captures are owner-dependent.
