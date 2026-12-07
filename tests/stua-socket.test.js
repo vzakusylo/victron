@@ -35,6 +35,8 @@ test('Stua is disabled in the generated flow and ignores automatic, cold and man
     assert.equal(stuaAvailability([enabledSocket]), 0);
 
     const node = loadNode('73 Stua socket model.js');
+    const settings = { enabled: true, target: 23, coldEnabled: true, coldTarget: 24 };
+    node.context.set('settings', settings);
     for (const [topic, payload] of [
         ['stua-status', { state: 'CONNECTED' }],
         ['stua-data', { data: { dps: { 1: true } } }],
@@ -49,6 +51,7 @@ test('Stua is disabled in the generated flow and ignores automatic, cold and man
         assert.equal(view.payload.on, null);
         assert.equal(view.payload.coldActive, false);
     }
+    assert.deepEqual(node.context.get('settings'), { enabled: true, target: 23, coldEnabled: true, coldTarget: 24 });
 });
 
 test('Stua requires opt-in, fresh temperatures, strict thresholds and ten minutes between transitions', () => {
