@@ -46,7 +46,7 @@ test('flow node order is ignored', t => {
     assert.equal(checkDrift(hashes(nodes), hashes(nodes.reverse()), 'base'), true);
 });
 
-test('incident replay accepts twelve adopted fields and reports no work on the six inputs', t => {
+test('incident replay accepts twelve adopted fields and reports only intended input rewires', t => {
     const ref = '0c1b770';
     const git = (...args) => execFileSync('git', args, { cwd: ROOT, maxBuffer: 1 << 24 });
     if (git('rev-parse', '--is-shallow-repository').toString().trim() === 'true' &&
@@ -61,7 +61,9 @@ test('incident replay accepts twelve adopted fields and reports no work on the s
     assert.equal(checkDrift(hashes(base), hashes(live), ref, { target: targetHashes }), true);
     report(differences(hashes(live), targetHashes), [...base, ...target]);
     const lines = logLines(log);
-    assertAdoptedInputsReport(lines.join('\n'));
+    assertAdoptedInputsReport(lines.join('\n'), [
+        '07c74490cafdc55a', '0ee582b64b26e2e7', 'dc7f2a1c3e8b09c4', 'pv-charger-input-01'
+    ]);
     t.diagnostic(lines.filter(line => /^adopted drift|^nodes (added|removed|changed)/.test(line)).join('\n'));
 });
 

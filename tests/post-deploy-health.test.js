@@ -15,7 +15,8 @@ const startedAt = Date.UTC(2026, 10, 25);
 const now = startedAt + 30 * MIN;
 const view = { at: now - 1000, state: 'HEATING', outAvg: -10, outHeld: false, heatCurve: { p23: 30, p24: 4 } };
 const hp = { state: 'CONNECTED', lastData: now - 1000, dps: { 133: '30', 134: 4 } };
-const deploy = { id: '1-1', tab: 'target-tab', version: 'd#243', startedAt, windowStartedAt: startedAt, endsAt: startedAt + 60 * MIN };
+const deploy = { id: '1-1', tab: 'target-tab', commit: 'a'.repeat(40), version: 'd#243',
+    startedAt, windowStartedAt: startedAt, endsAt: startedAt + 60 * MIN };
 const baseline = { at: startedAt - 1000, line: '[info] Started flows' };
 const event = (min, line) => ({ at: startedAt + min * MIN, line });
 const lifecycle = (min, text) => event(min, `[info] ${text}`);
@@ -136,19 +137,57 @@ test('SA1 timeout and its adjacent reconnect errors warn, but ambiguous or unrel
     failure(sample(...burst, entry(82, 'Error: invalid session key')), 1);
 });
 
-test('the known room Tuya key error warns, even when repeated, but is not global', () => {
+test('only an isolated, paired 4-433 short-frame error warns', () => {
+    const frame = 'RangeError [ERR_OUT_OF_RANGE]: The value of "offset" is out of range. It must be >= 0 and <= 6. Received 8';
+    const wrapper = 'Error from tuyaDevice. shouldTryReconnect = true, error = {"code":"ERR_OUT_OF_RANGE"}';
+    const entry = (ms, text, name = '4-433') => ({
+        at: startedAt + MIN + ms, line: `[error] [tuya-smart-device:${name}] ${text}`
+    });
+    const sample = (...rows) => check('node-errors', [logStats(config, [baseline, ...rows], startedAt, now)]);
+    const pair = [entry(0, wrapper), entry(3, frame)];
+    assert.equal(sample(...pair).detail, '0 owned error(s), 2 classified warning(s)');
+    assert.equal(sample(...pair, entry(6000, wrapper), entry(6003, frame)).detail,
+        '4 owned error(s), 0 classified warning(s)');
+    assert.equal(sample(...pair, entry(6003, frame)).level, 'FAIL');
+    assert.equal(sample(entry(0, wrapper)).level, 'FAIL');
+    assert.equal(sample(entry(3, frame)).level, 'FAIL');
+    assert.equal(sample(entry(0, wrapper), entry(1001, frame)).level, 'FAIL');
+    assert.equal(sample(entry(0, wrapper), entry(3, frame, 'Stua hun')).detail,
+        '1 owned error(s), 1 classified warning(s)');
+    assert.equal(sample(entry(0, wrapper), entry(3, frame.replace('Received 8', 'Received 9'))).level, 'FAIL');
+    assert.equal(sample(...pair, entry(100, 'Error: failed to set switch')).level, 'FAIL');
+});
+
+test('all Stua errors warn based on node ID, including repeats and unexpected messages', () => {
+    const prefix = '[error] [tuya-smart-device:Stua hun] ';
+    const rows = [
+        event(1, prefix + 'Error from tuyaDevice. shouldTryReconnect = true, error = {}'),
+        event(1, prefix + 'Error: connection timed out'),
+        event(1, prefix + 'connectDevice(): An error had occurred with tuya API on connect method : {}'),
+        event(2, prefix + 'Unexpected authentication failure'),
+        event(3, prefix + 'Unexpected authentication failure')
+    ];
+    const stats = logStats(config, [baseline, ...rows], startedAt, now);
+    const result = check('node-errors', [stats]);
+    assert.equal(result.level, 'WARN');
+    assert.equal(result.detail, '0 owned error(s), 5 classified warning(s)');
+    assert.ok(result.diagnostics.every(row => row.nodeId === 'stua-tuya-01' && row.kind === 'classified-warning'));
+    const other = owned.find(node => node.id === 'stua-tuya-01');
+    const wrongId = owned.map(node => node === other ? { ...node, id: 'other-tuya' } : node);
+    assert.equal(check('node-errors', [stats], { owned: wrongId }).level, 'FAIL');
+});
+
+test('the known 4-433 key error warns, even when repeated, but is not global', () => {
     const keyError = 'TypeError: Key is missing or incorrect.';
     const sample = (...rows) => check('node-errors', [logStats(config, [baseline, ...rows], startedAt, now)]);
-    for (const name of ['4-433', 'Stua hun']) {
-        const prefix = `[error] [tuya-smart-device:${name}] `;
-        const first = event(0.11, prefix + keyError);
-        assert.equal(sample(first).level, 'WARN');
-        const repeated = sample(first, event(12, prefix + keyError));
-        assert.equal(repeated.level, 'WARN');
-        assert.equal(repeated.detail, '0 owned error(s), 2 classified warning(s)');
-        assert.equal(repeated.diagnostics[0].message, keyError);
-        assert.equal(sample(first, event(12, prefix + 'TypeError: unexpected error')).level, 'FAIL');
-    }
+    const prefix = '[error] [tuya-smart-device:4-433] ';
+    const first = event(0.11, prefix + keyError);
+    assert.equal(sample(first).level, 'WARN');
+    const repeated = sample(first, event(12, prefix + keyError));
+    assert.equal(repeated.level, 'WARN');
+    assert.equal(repeated.detail, '0 owned error(s), 2 classified warning(s)');
+    assert.equal(repeated.diagnostics[0].message, keyError);
+    assert.equal(sample(first, event(12, prefix + 'TypeError: unexpected error')).level, 'FAIL');
     assert.equal(sample(event(1, `[error] [tuya-smart-device:Heating pump] ${keyError}`)).level, 'FAIL');
 });
 
@@ -270,6 +309,10 @@ test('remote samples collect configured GETs and D-Bus values, persist bounded h
     assert.deepEqual(first.curveChanges, [change]);
     assert.equal(first.checks.some(c => c.level === 'FAIL' || c.key !== undefined), false);
     await sampleRemote(config, deploy, owned, true, options);
+    const [completed] = JSON.parse(fs.readFileSync(file, 'utf8')).deploys;
+    assert.equal(completed.commit, deploy.commit);
+    assert.equal(completed.finishedAt, now);
+    assert.equal(completed.samples.at(-1).status, first.status);
     await sampleRemote({ ...config, historyLimit: 2 }, { ...deploy, id: '2-1' }, owned, false, options);
     await sampleRemote({ ...config, historyLimit: 2 }, { ...deploy, id: '3-1' }, owned, false, options);
     const history = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -299,6 +342,8 @@ test('Health page uses the latest saved checks and exposes neither raw file erro
     let source = JSON.stringify({ deploys: [{ ...deploy, finishedAt: now, samples: [
         { at: now - MIN, status: 'FAIL', checks: [] },
         { at: now, status: 'OK', checks: [{ id: 'tick', name: 'Tick', level: 'OK', detail: 'Fresh', key: 'internal' }] }
+    ] }, { ...deploy, id: 'old', commit: undefined, samples: [
+        { at: startedAt, status: 'WARN', checks: [{ id: 'battery', name: 'Battery', level: 'WARN', detail: 'Old result' }] }
     ] }] });
     const node = loadNode('66 Read deploy health.js', undefined, undefined, {
         __perfProcess: {}, fs: {
@@ -313,7 +358,10 @@ test('Health page uses the latest saved checks and exposes neither raw file erro
     const poll = () => node.run({ topic: 'health' }).result.payload;
     const r = poll();
     assert.equal(r.deploys[0].checks[0].level, 'OK');
+    assert.equal(r.deploys[0].commit, deploy.commit);
     assert.equal(r.deploys[0].checks[0].key, undefined);
+    assert.equal(r.deploys[1].commit, undefined);
+    assert.equal(r.deploys[1].checks[0].detail, 'Old result');
     assert.deepEqual(poll().deploys, r.deploys);
     assert.equal(reads, 1);
     source = source.replace('Fresh', 'Aged!');
@@ -325,6 +373,7 @@ test('Health page uses the latest saved checks and exposes neither raw file erro
     code = 'EACCES';
     assert.doesNotMatch(JSON.stringify(poll()), /private path/);
     const widget = flows.find(n => n.id === 'health-page-01');
+    assert.match(widget.format, /ng-repeat="check in deploy\.checks track by check\.id"/);
     assert.deepEqual(widget.wires, [['health-read-01']]);
     assert.equal(widget.fwdInMessages, false);
     assert.deepEqual(flows.find(n => n.id === 'health-poll-01').wires, [['health-read-01']]);

@@ -36,12 +36,18 @@ function incidentLive(base) {
     return flows.reverse();
 }
 
-function assertAdoptedInputsReport(output) {
+function assertAdoptedInputsReport(output, rewiredInputs = []) {
     const lines = output.split(/\r?\n/);
     const adopted = inputs.flatMap(([id]) => [`${id} name`, `${id} onlyChanges`]).sort();
     assert.deepEqual(lines.filter(line => line.startsWith('adopted drift'))
         .map(line => line.replace(/^adopted drift +: /, '')).sort(), adopted);
-    for (const [id] of inputs) assert.ok(!lines.some(line => line.trimStart().startsWith(`${id} (`)), id);
+    for (const [id] of inputs) {
+        const changes = lines.filter(line => line.trimStart().startsWith(`${id} (`));
+        if (rewiredInputs.includes(id)) {
+            assert.equal(changes.length, 1, id);
+            assert.match(changes[0], /\): wires$/, id);
+        } else assert.deepEqual(changes, [], id);
+    }
 }
 
 module.exports = { adoptInputs, incidentLive, assertAdoptedInputsReport };

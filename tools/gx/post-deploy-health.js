@@ -82,6 +82,7 @@ function ownedErrors(entries, check, owned) {
     for (const { at, text, nodes, sameSource, index } of errors) {
         // The palette's generic error wrappers carry no cause; only classify them alongside the actual error.
         const warning = nodes.every(node => warningSources.some(rule => rule.node === node.id && rule.pattern.test(text) &&
+            (!rule.singleOccurrence || !sameSource.some((other, i) => i !== index && rule.pattern.test(other.text))) &&
             (!rule.adjacentPattern || [sameSource[index - 1], sameSource[index + 1]].some(other =>
                 other && Math.abs(other.at - at) <= 1000 && rule.adjacentPattern.test(other.text)))));
         if (warning) warnings++;
@@ -362,7 +363,8 @@ function validate(config) {
         if (check.condition === 'ownedErrors') for (const rule of check.warningSources) {
             if (typeof rule?.node !== 'string' || !/^[\w.-]+$/.test(rule.node) ||
                 typeof rule.pattern !== 'string' || !rule.pattern ||
-                (rule.adjacentPattern !== undefined && (typeof rule.adjacentPattern !== 'string' || !rule.adjacentPattern))) {
+                (rule.adjacentPattern !== undefined && (typeof rule.adjacentPattern !== 'string' || !rule.adjacentPattern)) ||
+                (rule.singleOccurrence !== undefined && typeof rule.singleOccurrence !== 'boolean')) {
                 throw new Error(`Invalid warning source: ${check.id}`);
             }
             new RegExp(rule.pattern);
@@ -455,11 +457,12 @@ async function main(env) {
     const tab = flows.find(node => node.type === 'tab' && /d#\d+/.test(node.label || ''));
     const owned = sourceLabels(flows);
     const startedAt = Number(env.APPLY_STARTED);
-    if (!Number.isSafeInteger(startedAt) || startedAt <= 0 || !/^\d+-\d+$/.test(env.HEALTH_RUN_ID || '')) {
+    if (!Number.isSafeInteger(startedAt) || startedAt <= 0 || !/^\d+-\d+$/.test(env.HEALTH_RUN_ID || '') ||
+        !/^[0-9a-f]{40}$/.test(env.DEPLOY_SHA || '')) {
         throw new Error('Missing deploy identity or timestamp');
     }
     const windowStartedAt = Date.now();
-    const deploy = { id: env.HEALTH_RUN_ID, version: /d#\d+/.exec(tab.label)[0], startedAt, windowStartedAt,
+    const deploy = { id: env.HEALTH_RUN_ID, commit: env.DEPLOY_SHA, version: /d#\d+/.exec(tab.label)[0], startedAt, windowStartedAt,
         endsAt: windowStartedAt + config.durationMin * HEALTH_MIN };
     const code = fs.readFileSync(__filename, 'utf8') + '\n' + fs.readFileSync(path.join(__dirname, 'admin-api.js'), 'utf8');
     const takeSample = final => sshSample(env.GX_SSH_HOST, path.join(env.HOME, '.ssh', 'key'),

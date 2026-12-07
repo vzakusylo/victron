@@ -27,6 +27,25 @@ test('Rooms orders sensors, attaches humidity, and ages real samples', () => {
     assert.equal(stale.trend, null);
 });
 
+test('Rooms skips offline Smart Life catalogue entries without a temperature but keeps real readings', () => {
+    const devices = loadNode('50 Devices model.js');
+    const rooms = loadNode('71 Rooms model.js');
+    const names = ['EV Charger', 'In inverter', 'Leaf', 'MakeSkyBlue-MPPT', 'Out inverter', 'Temp hp', 'Bedroom'];
+    const meta = Object.fromEntries(names.map((name, i) => [`device-${i}`, {
+        name, cloudOnline: name === 'Bedroom', dps: { 1: { code: 'temp_current', scale: 1 } }
+    }]));
+    const poll = { 'device-5': { t: now - 60 * minute, dps: { 1: 240 } } };
+    const { result: [model] } = devices.run({ topic: 'read', payload:
+        `@@META\n${JSON.stringify(meta)}\n@@ROOM_EXCLUSIONS\n[]\n@@POLL\n${JSON.stringify(poll)}`
+    }, { now });
+    assert.equal(model.payload.devices.filter(d => d.group === 'smartlife-off').length, 6);
+    assert.equal(model.payload.temperatureSensors.filter(s => s.key.startsWith('device-')).length, names.length);
+    const { result: [{ payload }] } = rooms.run(model, { now });
+    assert.deepEqual(payload.rooms.filter(r => r.id.startsWith('device-')).map(r => [r.name, r.value]), [
+        ['Bedroom', null], ['Temp hp', 24]
+    ]);
+});
+
 test('Rooms only writes allowed, observed switches and confirms from device feedback', () => {
     const node = loadNode('71 Rooms model.js');
     const run = (topic, payload, offset = 0) => node.run({ topic, payload }, {

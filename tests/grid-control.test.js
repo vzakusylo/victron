@@ -178,7 +178,7 @@ test('cadence coalesces sensor bursts, but a CT step over 1 kW runs immediately'
     assert.deepEqual(run(1), run(100));
 });
 
-test('independent control and recording cadence and eight periodic Victron inputs feed the controller', () => {
+test('cache-only Victron samples bypass the controller but the cadence and immediate CT response remain', () => {
     const flows = require('../flows.json');
     const id = 'e4766632305fb432';
     const upstream = flows.filter(node => node.wires?.flat().includes(id));
@@ -186,7 +186,11 @@ test('independent control and recording cadence and eight periodic Victron input
     assert.deepEqual(injects.filter(node => node.repeat || node.crontab).map(node => [node.topic, node.repeat]), [
         ['grid-control-tick', '2'], ['grid-live-second', '1']
     ]);
-    const inputs = upstream.filter(node => node.type.startsWith('victron-input-'));
+    const cacheId = 'grid-telemetry-cache-01';
+    const direct = upstream.filter(node => node.type.startsWith('victron-input-'));
+    assert.deepEqual(direct.map(node => node.name).sort(), ['AC Loads power', 'GRID CT import power']);
+    const cached = flows.filter(node => node.wires?.flat().includes(cacheId));
+    const inputs = [...direct, ...cached];
     assert.deepEqual(inputs.map(node => node.name).sort(), [
         '', 'AC Loads power', 'Battery SmartShunt consumed Ah', 'DC System Power', 'GRID CT import power',
         'Grid L1 voltage', 'Grid live battery current', 'PV Charger Power'
@@ -201,6 +205,7 @@ test('independent control and recording cadence and eight periodic Victron input
         'pv-charger-input-01': ['pvChargerPowerW', 450, 450]
     };
     const { control } = loadGrid();
+    const cache = loadNode('75 Grid telemetry cache.js', undefined, control.flow);
     const now = new Date('2026-11-12T23:00:00+01:00');
     const emittedTopic = node => node.name || `${node.serviceObj.name} - ${node.pathObj.name}`;
     const currentInput = inputs.find(node => node.name === 'Grid live battery current');
@@ -211,17 +216,61 @@ test('independent control and recording cadence and eight periodic Victron input
     assert.equal(voltageInput.service, flows.find(node => node.id === '66951950bfa6d862').service);
     for (const node of inputs.filter(node => node !== currentInput && node !== voltageInput)) {
         const [key, payload, expected] = readings[node.id];
-        control.run({ topic: emittedTopic(node), payload }, { now });
-        assert.equal(control.context.get(key), expected, `${node.id} (${emittedTopic(node)})`);
+        if (cached.includes(node)) {
+            assert.equal(cache.run({ topic: emittedTopic(node), payload }, { now }).result, null);
+            assert.deepEqual(control.flow.get('gridSensorCache')[key], { value: expected, at: +now });
+            assert.equal(control.context.get(key), undefined);
+        } else {
+            control.run({ topic: emittedTopic(node), payload }, { now });
+            assert.equal(control.context.get(key), expected);
+        }
     }
     const voltage = inputs.find(node => node.id === '07c74490cafdc55a');
-    control.run({ topic: emittedTopic({ ...voltage, serviceObj: { name: 'Renamed SmartShunt' } }), payload: 54 }, { now });
-    assert.equal(control.context.get('batteryVoltage'), 54);
-    assert.ok(control.run({ topic: 'grid-control-tick' }, { now }).result[7].tick.decision);
+    const voltageTopic = emittedTopic({ ...voltage, serviceObj: { name: 'Renamed SmartShunt' } });
+    cache.run({ topic: voltageTopic, payload: 54 }, { now });
+    cache.run({ topic: voltageTopic, payload: 54 }, { now: +now + 1 });
+    cache.run({ topic: voltageTopic, payload: 'invalid' }, { now: +now + 2 });
+    assert.deepEqual(control.flow.get('gridSensorCache').batteryVoltage, { value: 54, at: +now + 1 });
+    cache.run({ topic: emittedTopic(currentInput), payload: '-3' }, { now });
+    cache.run({ topic: emittedTopic(voltageInput), payload: 245 }, { now });
+    assert.equal(control.flow.get('gridLiveCurrent').value, 3);
+    assert.equal(control.flow.get('gridLineVoltage')[0].voltage, 245);
+    const decision = control.run({ topic: 'grid-control-tick' }, { now: +now + 5 }).result[7].tick.decision;
+    assert.equal(decision.lineVoltage.volts, 245);
     const ct = inputs.find(node => node.id === '751d13b6d943e5e5');
     const { result } = control.run({ topic: emittedTopic(ct), payload: 2001 }, { now });
     assert.equal(result[7].topic, 'grid-power');
     assert.equal(result[7].tick.gridPowerSignedW, 2001);
+});
+
+test('cached arrivals preserve cadence, CT-spike, manual and recorder outputs from the direct path', () => {
+    const direct = loadGrid().control;
+    const routed = loadGrid().control;
+    const cache = loadNode('75 Grid telemetry cache.js', undefined, routed.flow);
+    const now = Date.parse('2026-11-12T22:00:00Z');
+    const replay = (topic, payload, offset, cached = false) => {
+        const msg = { topic, payload };
+        const opts = { now: now + offset, env: { TEST_GX_HOUR_BUDGET: '0' } };
+        const oldCall = direct.run({ ...msg }, opts);
+        const newCall = (cached ? cache : routed).run({ ...msg }, opts);
+        assert.deepEqual(newCall.result, oldCall.result, topic);
+    };
+    replay('SmartShunt - Battery voltage (V)', 54, 0, true);
+    replay('Battery SmartShunt consumed Ah', -42, 0, true);
+    replay('DC System Power', -260, 100, true);
+    replay('PV Charger Power', 375, 200, true);
+    replay('Grid live battery current', -5, 300, true);
+    replay('Grid L1 voltage', 241, 400, true);
+    replay('AC Loads power', 1550, 500);
+    replay('GRID CT import power', 1200, 600);
+    replay('grid-control-tick', undefined, 2000);
+    replay('AC Loads power', 3200, 2500);
+    replay('GRID CT import power', 2500, 2600);
+    replay('manual-discharge', true, 2800);
+    replay('grid-live-second', undefined, 3000);
+    replay('grid-control-tick', undefined, 64000);
+    replay('grid-live-second', undefined, 65000);
+    assert.deepEqual(routed.context.get('gridLiveSeconds'), direct.context.get('gridLiveSeconds'));
 });
 
 test('the split is an additive deployment, preserving old wires and consumer destinations', () => {
