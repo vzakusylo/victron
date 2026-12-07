@@ -1,5 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const vm = require('node:vm');
 const { loadNode, readSource } = require('./harness');
 
 test('Health Storage template binds directly to the node output', () => {
@@ -18,6 +19,43 @@ test('Health Storage template binds directly to the node output', () => {
     assert.equal(resolve(block[1]), scope.msg.payload.storage);
     assert.equal(resolve(at), 123);
     assert.deepEqual(resolve(rows)?.map(row => Object.keys(row)), Array(3).fill(['label', 'count', 'bytes', 'partial']));
+});
+
+test('Health countdown wakes only at displayed minute changes and stops on finish or teardown', () => {
+    let watch, destroy, sequence = 0, now = 1000;
+    const timers = new Map();
+    const scope = {
+        $watch: (_, callback) => { watch = callback; },
+        $on: (_, callback) => { destroy = callback; },
+        $evalAsync: callback => callback()
+    };
+    vm.runInNewContext(readSource('67 Health page.html').match(/<script>([\s\S]*?)<\/script>/)[1], {
+        scope, Date: { now: () => now },
+        setTimeout: (callback, delay) => {
+            const id = ++sequence;
+            timers.set(id, { callback, delay });
+            return id;
+        },
+        clearTimeout: id => timers.delete(id)
+    });
+    const show = fields => {
+        const old = scope.msg;
+        scope.msg = { payload: { deploys: [{ endsAt: 70000, ...fields }] } };
+        watch(scope.msg, old);
+    };
+    show({});
+    assert.equal(scope.remaining, 2);
+    const [{ callback, delay }] = timers.values();
+    assert.equal(delay, 9000);
+    now += delay;
+    callback();
+    assert.equal(scope.remaining, 1);
+    assert.deepEqual([...timers.values()].map(timer => timer.delay), [60000]);
+    show({ finishedAt: now });
+    assert.equal(timers.size, 0);
+    show({});
+    destroy();
+    assert.equal(timers.size, 0);
 });
 
 test('Health samples only allowlisted files and caps directory work until the next refresh', () => {

@@ -30,7 +30,7 @@ Updated 2026-12-07.
 
 | PR | Branch | Task | State / next step |
 |---|---|---|---|
-| #276 | `deploy-fast-feedback` | DEPLOY-FAST-FEEDBACK | Awaiting CI and review. #275, #191 and #242 are merged. |
+| #277 | `timer-audit` | TIMER-AUDIT | Awaiting CI and review. #276 and #275 are merged. |
 
 ## 2. Deploy
 
@@ -56,7 +56,7 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 | 2 | HERDR-LOOP-HELP | Delivered in #275 (`health-d297`); see Done. |
 | 3 | CI-FAST-2 | Delivered in #275 (`health-d297`): full Test GX in 9:53 with both image caches cold, 9:02 warm. See Done. |
 | 4 | DEPLOY-FAST-FEEDBACK | Implemented in #276 (`deploy-fast-feedback`); see Done. |
-| 5 | TIMER-AUDIT | Inventory every inject, `setInterval`, `setTimeout` and Victron input rate. Record calls/s and ms/call from the perf log in `docs/perf/`; slow down or combine non-control timers without altering decisions. |
+| 5 | TIMER-AUDIT | Implemented in #277 (`timer-audit`); see Done and Priority 1 questions. |
 | 6 | NR1-CALL-RATE-VERIFY | Owner-run NR1 after d#297: compare node 01 calls/s, ms/call and CPU with the 5.2 h profile (6.8 calls/s, 7.9 ms/call). NR1-CALL-RATE routing shipped in #273. |
 | 7 | PERF-HEAVY-CONTROLLERS | Profile nodes 01 and 40 per tick; continue [G0–G6 and NR3 onward](docs/node-red-refactoring-plan.md) on the heaviest paths, one measured split at a time. |
 | 8 | MONITOR-24H (AI1) | Keep AI off GX and read-only. Daily off-GX job reads the last 24 h of Node-RED logs, health samples, perf JSONL and stall records, then mails new errors, CPU/memory trends and slow nodes. Suggestions require owner approval and never write control settings. |
@@ -70,6 +70,9 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 
 - **CI-FAST-2** — Should the recipe-keyed layer-cache fix (`1db34ce`) get a follow-up PR? #275 merged
   before the review-fix push updated its head; leave the fix on `health-d297` rather than mix it into item 4.
+- **TIMER-AUDIT** — Can the owner provide a sanitized per-topic post-d#297 rate capture? The perf log
+  only has aggregate calls and timings; keep D-Bus subscriptions unchanged and record exact per-input
+  measured rates only when a capture is available.
 
 #### Priority 2
 
@@ -297,6 +300,11 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+- **TIMER-AUDIT** — #277, `d#299 · i#136`. The [audit](docs/perf/gx-timer-audit.md) inventories 33 injects,
+  11 Victron subscriptions and embedded timers, distinguishing configured cadences from archived GX timings.
+  The Health countdown wakes only at displayed minute changes and stops when complete. Control cadence and
+  D-Bus routing are unchanged; exact per-input rates still need an owner capture.
 
 - **DEPLOY-FAST-FEEDBACK** — #276, `d#298 · i#135`. Finish after 15 minutes of stable OK/WARN per check,
   without crossing a flow restart. Stop on FAIL immediately and keep the 60-minute cap. Reuse the deploy

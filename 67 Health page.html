@@ -101,9 +101,15 @@
 </style>
 <script>
 (function (scope) {
+    var timer;
     function update() {
+        clearTimeout(timer);
         var current = scope.msg && scope.msg.payload && scope.msg.payload.deploys && scope.msg.payload.deploys[0];
-        scope.remaining = current ? Math.max(0, Math.ceil((current.endsAt - Date.now()) / 60000)) : null;
+        var left = current && !current.finishedAt ? current.endsAt - Date.now() : 0;
+        scope.remaining = current ? Math.max(0, Math.ceil(left / 60000)) : null;
+        if (left > 0) {
+            timer = setTimeout(function () { scope.$evalAsync(update); }, left % 60000 || 60000);
+        }
     }
     scope.$watch('msg', function (msg, previous) {
         if (msg && msg.payload) {
@@ -114,7 +120,6 @@
         }
         update();
     });
-    var timer = setInterval(function () { scope.$evalAsync(update); }, 10000);
-    scope.$on('$destroy', function () { clearInterval(timer); });
+    scope.$on('$destroy', function () { clearTimeout(timer); });
 })(scope);
 </script>
