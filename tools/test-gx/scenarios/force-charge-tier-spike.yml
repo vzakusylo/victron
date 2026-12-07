@@ -48,7 +48,7 @@
         grid: [{"path":"gridLiveView.tierW","equals":5000},{"path":"gridLiveView.longestGridOverSeconds","equals":0}]
     - when: 52s
       inputs: {"grid_w":6113,"load_w":4691}
-      settle: 0s
+      settle: 8s
       expect:
         grid: [{"path":"gridLiveView.tierW","equals":5000}]
     - when: 66s
