@@ -359,7 +359,7 @@ test('remote samples persist early completion for stable health or a confirmed f
     };
     for (const minute of [5, 10, 15]) assert.equal((await sample(deploy, minute, true)).completion, null);
     assert.equal((await sample(deploy, 20, true)).completion, 'stable');
-    const repeated = await sampleRemote(tickOnly, deploy, owned, true, { file, unavailableAt: startedAt + 21 * MIN });
+    const repeated = await sampleRemote(tickOnly, deploy, owned, true, { file, unavailable: true, now: startedAt + 21 * MIN });
     assert.deepEqual([repeated.status, repeated.at, repeated.completion], ['OK', startedAt + 20 * MIN, 'stable']);
     const failed = await sample({ ...deploy, id: '2-1' }, 5, false);
     assert.deepEqual([failed.status, failed.completion], ['FAIL', 'failure']);
@@ -414,11 +414,11 @@ test('monitor retries transport once, then closes the GX entry without running c
     for (const recovered of [false, true]) {
         const file = path.join(temporary(t), 'health.json');
         let clock = startedAt, report, attempts = 0;
-        const status = await runWindow(config, deploy, async (final, unavailableAt) => {
+        const status = await runWindow(config, deploy, async (final, unavailable) => {
             attempts++;
-            if (unavailableAt !== undefined) {
+            if (unavailable) {
                 assert.equal(final, true);
-                return sampleRemote(config, deploy, owned, final, { file, unavailableAt });
+                return sampleRemote(config, deploy, owned, final, { file, unavailable, now: clock + 300 });
             }
             if (attempts === 1 || !recovered) throw new Error('private SSH diagnostic');
             return { at: clock, status: 'FAIL', completion: 'failure', checks: [
@@ -427,7 +427,7 @@ test('monitor retries transport once, then closes the GX entry without running c
         }, value => { report = value; }, () => clock, async ms => { clock += ms; });
         assert.equal(status, 'FAIL');
         assert.equal(attempts, recovered ? 2 : 3);
-        assert.equal(report.finishedAt, startedAt + 5000);
+        assert.equal(report.finishedAt, startedAt + (recovered ? 5000 : 5300));
         assert.equal(report.samples.length, 1);
         assert.match(report.samples[0].checks[0].detail, recovered ? /Confirmed stale/ : /unavailable.*retry/);
         assert.doesNotMatch(JSON.stringify(report), /private SSH diagnostic/);
