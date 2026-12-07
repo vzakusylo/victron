@@ -22,10 +22,8 @@
 // 1. Initial version.
 // 2. Fixed the folder regex (`//+$/` was parsed as a comment, so the node never compiled).
 //    Exec commands are now single-quoted for `sh -c` (the exec nodes run `sh -c <payload>`).
-//    The list command also reports disk usage (`df -Pk`), the logs folder size (`du -sk`) and
-//    each file's size; the panel shows used / free space. Output that lacks the `@@FILES`
-//    marker (e.g. stray stderr) is ignored. Opening the dashboard always rescans the folder
-//    and keeps the selected file. Removed the duplicate folder section.
+//    The list command reports disk usage, log file allocation and sizes. Page opens reuse the
+//    last scan for 30 minutes; explicit refresh bypasses the cache but not an active scan.
 // 3. `.gz` files are unpacked for the preview, a plain-file preview is cut at 512 KB, the file path is
 //    shell-quoted, and the state file stores only the selection (it used to hold a copy of the
 //    whole selected file and the file list, rewritten on every click).
@@ -36,13 +34,16 @@ const MAX_PREVIEW_KB = 512;
 const FOLDER_SECTIONS = [
     '/data/home/nodered/grid-control-logs'
 ];
+const LIST_INTERVAL_MS = 30 * 60000;
+const LIST_EXEC_TIMEOUT_MS = 12000; // Slightly longer than the exec node's 10 s timeout.
+// #include lib/root-files/scan.js
 const LIST_SCRIPT = [
     'echo "@@DF"',
     'df -Pk "' + ROOT_PATH + '" 2>/dev/null | tail -n 1',
-    'echo "@@DU"',
-    'du -sk "' + ROOT_PATH + '" 2>/dev/null',
-    'echo "@@FILES"',
-    'find "' + ROOT_PATH + '" -type f 2>/dev/null | sort | while IFS= read -r f; do printf "%s\\t%s\\n" "$(wc -c < "$f")" "$f"; done'
+    'node -e ' + shellQuote('setTimeout(() => { console.log("@@SCAN_ERROR timeout"); process.exitCode = 1; ' +
+        'setTimeout(() => process.exit(1), 100); }, 8500).unref(); (' + scanRootFiles.toString() + ')(require("fs").promises,process.argv[1]).then(' +
+        'scan => console.log(scan), error => console.log("@@SCAN_ERROR " + (error.code || error.name)))') +
+        ' ' + shellQuote(ROOT_PATH)
 ].join('; ');
 
 // The exec nodes run `sh -c <payload>`, so the whole script must be one shell word.
@@ -152,7 +153,7 @@ function buildPersistMsg(state) {
     const selectedFile = state.files[state.selectedIndex] || null;
     return {
         filename: CONFIG_PATH,
-        // Only the selection: the file list is rescanned and the content re-read on every open.
+        // Only the selection is written to disk; the list is cached in flow context.
         payload: JSON.stringify({
             selectedPath: selectedFile ? selectedFile.path : '',
             content: { path: state.content.path, name: state.content.name },
@@ -221,13 +222,17 @@ function buildOutputs(state, listMsg, readMsg, persistMsg) {
     ];
 }
 
-function startListReload(state) {
+function startListReload(state, force = false) {
+    const now = Date.now();
+    const last = context.get('rootFilesScanAt');
+    const started = context.get('rootFilesScanStarted');
+    if ((Number.isFinite(started) && now - started < LIST_EXEC_TIMEOUT_MS) ||
+        (!force && Number.isFinite(last) && now - last < LIST_INTERVAL_MS)) return buildOutputs(state);
+    context.set('rootFilesScanStarted', now);
     // Remember the selected file so the rescan re-selects it.
     const selectedFile = state.files[state.selectedIndex] || null;
     const keepPath = selectedFile ? selectedFile.path : (state.content && state.content.path) || ROOT_PATH;
 
-    state.files = [];
-    state.selectedIndex = 0;
     state.content = {
         path: keepPath,
         name: '',
@@ -262,11 +267,11 @@ function buildReadMsg(selectedFile) {
 let state = getState();
 
 if (msg.topic === 'load-root-files-ui-state-request') {
-    // Dashboard opened: always rescan so the list and disk usage are current.
     return startListReload(state);
 }
 
 if (msg.topic === 'load-root-files-ui-state' || msg.execNode === 'Read root files UI state file') {
+    if (Number.isFinite(context.get('rootFilesScanAt'))) return startListReload(state);
     const rawText = typeof msg.payload === 'string' ? msg.payload.trim() : '';
 
     if (!rawText) {
@@ -277,7 +282,8 @@ if (msg.topic === 'load-root-files-ui-state' || msg.execNode === 'Read root file
         const parsed = JSON.parse(rawText);
         const loadedState = normalizeLoadedState(parsed);
         if (loadedState) {
-            // Keep the persisted selection, but rescan: the stored list may be stale.
+            loadedState.files = state.files;
+            loadedState.selectedIndex = Math.max(0, state.files.findIndex(file => file.path === loadedState.content.path));
             loadedState.disk = state.disk;
             return startListReload(loadedState);
         }
@@ -289,14 +295,14 @@ if (msg.topic === 'load-root-files-ui-state' || msg.execNode === 'Read root file
 }
 
 if (msg.topic === 'files-refresh') {
-    return startListReload(state);
+    return startListReload(state, true);
 }
 
 if (msg.topic === 'root-files-nav') {
     const action = msg.payload && msg.payload.action;
 
     if (action === 'refresh' || !state.files.length) {
-        return startListReload(state);
+        return startListReload(state, action === 'refresh');
     }
 
     if (action === 'prev') {
@@ -336,11 +342,17 @@ if (msg.topic === 'root-files-nav') {
 
 if (msg.topic === 'root-files-list') {
     const rawText = String(msg.payload || '');
+    context.set('rootFilesScanStarted', undefined);
 
     // stdout always carries the markers; anything else (e.g. stderr) must not wipe the list.
-    if (rawText.indexOf('@@FILES') < 0) {
-        return null;
+    if (!/^@@FILES\r?$/m.test(rawText) || /^@@SCAN_ERROR /m.test(rawText)) {
+        node.warn('Root files scan failed; retaining the previous file list');
+        context.set('rootFilesScanAt', undefined);
+        state.content.status = 'scan-failed';
+        saveState(state);
+        return buildOutputs(state);
     }
+    context.set('rootFilesScanAt', Date.now());
 
     const parsed = parseListOutput(rawText);
     const files = parsed.files;
