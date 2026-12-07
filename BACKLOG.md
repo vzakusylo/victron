@@ -30,7 +30,7 @@ Updated 2026-12-07.
 
 | PR | Branch | Task | State / next step |
 |---|---|---|---|
-| — | `hp-scenarios` | HP-SCENARIOS | In progress; #281 merged. |
+| #282 | `hp-scenarios` | HP-SCENARIOS | Awaiting CI and review. |
 
 ## 2. Deploy
 
@@ -310,7 +310,7 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
-- **HP-SCENARIOS (space heating)** — `d#300 · i#141`. Test GX checks that lag-driven boost restores the owner
+- **HP-SCENARIOS (space heating)** — #282, `d#300 · i#141`. Test GX checks that lag-driven boost restores the owner
   curve before the mode returns to Silent, and that the flat-supply kick leaves the pump in Silent during cooldown.
   Existing defrost and recovery coverage is unchanged; no production or DHW changes.
 
