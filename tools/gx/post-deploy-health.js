@@ -425,9 +425,13 @@ async function runWindow(config, deploy, takeSample, save, clock = Date.now, wai
         let sample;
         try { sample = await takeSample(final); }
         catch {
-            sample = { at: clock(), status: 'FAIL', completion: 'failure', checks: config.checks.map(({ id, name }) => ({
-                id, name, level: 'FAIL', detail: 'GX sample unavailable or could not be saved'
-            })) };
+            await wait(5000);
+            try { sample = await takeSample(final); }
+            catch {
+                sample = { at: clock(), status: 'FAIL', completion: 'failure', checks: config.checks.map(({ id, name }) => ({
+                    id, name, level: 'FAIL', detail: 'GX sample unavailable or could not be saved after retry'
+                })) };
+            }
         }
         samples.push(sample);
         save({ ...deploy, status: sample.status, completion: sample.completion,
