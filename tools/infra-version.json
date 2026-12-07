@@ -844,7 +844,7 @@
     {
       "i": 141,
       "date": "2026-12-07",
-      "pr": null,
+      "pr": 283,
       "what": "Disable unreachable Stua socket"
     }
   ]
