@@ -1,4 +1,4 @@
-"""Trim unused UI/debug tools from the pinned Venus Dockerfile for emulator CI."""
+"""Trim services and tools unused by synthetic CI from the pinned Venus Dockerfile."""
 import pathlib
 import re
 import sys
@@ -18,6 +18,14 @@ def prepare(source):
         raise ValueError('Pinned Venus Dockerfile HTML5 pattern not found')
     source = source.replace(html_copy, 'RUN mkdir -p /var/www/venus_app', 1)
 
+    # The synthetic stack uses its own Mosquitto, and Victron traffic uses D-Bus over TCP.
+    source, stages = re.subn(r'(?s)# Build flashmq\n.*?(?=# Venus-docker build\n)', '', source, count=1)
+    source, copies = re.subn(r'(?m)^COPY (?:--from=(?:dbus-)?flashmq .*|flashmq\.conf .*)\n', '', source)
+    service_copy = 'COPY service /service\n'
+    if stages != 1 or copies != 3 or source.count(service_copy) != 1:
+        raise ValueError('Pinned Venus Dockerfile FlashMQ patterns not found')
+    source = source.replace(service_copy, service_copy + 'RUN rm -r /service/flashmq\n', 1)
+
     mirror_setup = r'''ARG UBUNTU_MIRROR
 RUN if [ -n "$UBUNTU_MIRROR" ]; then \
       sources=/etc/apt/sources.list.d/ubuntu.sources; \
@@ -30,7 +38,7 @@ RUN if [ -n "$UBUNTU_MIRROR" ]; then \
         r'(?m)^FROM ubuntu:24\.04(?: AS [^\n]+)?$', lambda match: match[0] + '\n' + mirror_setup, source
     )
     source, apt = re.subn(r'\bapt-get (update|install)\b', r'apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 \1', source)
-    if stages != 3 or apt < 4:
+    if stages != 1 or apt < 4:
         raise ValueError('Pinned Venus Dockerfile Ubuntu stages or apt patterns not found')
     return source
 
