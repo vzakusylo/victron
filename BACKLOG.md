@@ -30,7 +30,7 @@ Updated 2026-12-07.
 
 | PR | Branch | Task | State / next step |
 |---|---|---|---|
-| #275 | `health-d297` | HEALTH-D297 and backlog refresh | See Done for the deploy replay. #191 and #242 are merged. |
+| #275 | `health-d297` | HEALTH-D297, HERDR-LOOP-HELP and CI-FAST-2 | Draft while measuring full Test GX. See Done for the deploy replay. #191 and #242 are merged. |
 
 ## 2. Deploy
 
@@ -62,8 +62,9 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 | 8 | MONITOR-24H (AI1) | Keep AI off GX and read-only. Daily off-GX job reads the last 24 h of Node-RED logs, health samples, perf JSONL and stall records, then mails new errors, CPU/memory trends and slow nodes. Suggestions require owner approval and never write control settings. |
 | 9 | TESTGX-HEAVY-LOAD | Replay sanitized real captures: over-tier `grid-live-1s` hours, the B6 FORCE-CHARGE spike, and space heating with high house load. Assert tier limits and reaction time. |
 | 10 | HP-SCENARIOS | Extend T1 space-heating coverage: defrost, curve follow and restore, and kick. DHW scenarios are Priority 2. |
-| 11 | G2-SAFE / PERF-MEMORY-2 | Design freshness before changing stale-grid behavior (see below); owner runs the documented 24-hour memory capture. |
-| 12 | F3-VOKSEN-RULE | Implement the owner-approved temperature rule for heater `4-433` (Voksen sover); see the rule and test plan below. |
+| 11 | G2-SAFE | Design freshness before changing stale-grid behavior (see below). |
+| 12 | PERF-MEMORY-2 | Owner runs the documented 24-hour memory capture. |
+| 13 | F3-VOKSEN-RULE | Implement the owner-approved temperature rule for heater `4-433` (Voksen sover); see the rule and test plan below. |
 
 #### Priority 2
 
@@ -346,7 +347,7 @@ lines and blocked screen excerpts, and keep the Herdr loop as a fallback for wor
 | Task | Change and verification |
 |---|---|
 | Rooms cleanup | Hide offline Smart Life entries without a temperature; keep real readings. |
-| Herdr auto-merge | Claude's Herdr loop owns auto-merge; workers do not enable it. |
+| Herdr auto-merge | Workers enable auto-merge on green ready PRs after addressing review and resolving every thread. Claude's Herdr loop is the fallback. |
 | T2 | Reuse a successful full Test GX run for the same master tree. |
 | T3 | Split six slow files; all 34 scenario bodies are unchanged. CI wall time is pending. |
 | T4 | Select affected scenario files on PRs; master still requires a full pass for its tree. |

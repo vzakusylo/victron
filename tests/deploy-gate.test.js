@@ -214,8 +214,10 @@ test('Test GX only restores Venus build layers when the image cache misses', () 
     assert.ok(restore);
     assert.match(restore, /if:.*relevant == 'true'.*venus-cache.outputs.cache-hit != 'true'/);
     assert.match(restore, /key:.*runner\.arch.*env\.VENUS_DOCKER_REV/);
-    assert.match(testGx, /index\.json".*\]\]; then\s+cache_from=\(--cache-from "type=local,src=/);
-    assert.match(testGx, /docker buildx build .*--load[\s\S]*?--cache-to "type=local,[\s\S]*?docker save mqtt:latest/);
+    assert.match(testGx, /index\.json".*\]\]; then[\s\S]*?cache=\(--cache-from "type=local,src=[^\n]+\)\s+else\s+cache=\(--cache-to "type=local,dest=/);
+    assert.match(testGx, /docker buildx build .*--load[\s\S]*?"\$\{cache\[@\]\}"[\s\S]*?docker save mqtt:latest/);
+    const imageCache = testGx.split('- name: Restore Venus simulator cache')[1].split('\n      - name:')[0];
+    assert.match(imageCache, /key:.*VENUS_DOCKER_REV.*UBUNTU_MIRROR.*hashFiles\('tools\/test-gx\/prepare-ci-venus\.py'\)/);
 });
 
 test('deploy workflow: a sparse checkout never shares the full checkout path in the same job', () => {
