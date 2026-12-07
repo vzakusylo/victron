@@ -29,6 +29,8 @@
   </svg>
   <section ng-if="socket">
     <h4>Stua hun heat-pump socket</h4>
+    <p ng-if="socket.disabled">{{socket.reason}}</p>
+    <div ng-if="!socket.disabled">
     <p>{{socket.connection}} · {{socket.on === null ? 'Unknown' : (socket.on ? 'On' : 'Off')}}</p>
     <button ng-click="stua('on')" ng-disabled="!socket.canSwitch || socket.gridHold">On</button>
     <button ng-click="stua('off')" ng-disabled="!socket.canSwitch">Off</button>
@@ -50,6 +52,7 @@
       <button ng-click="stua('cold-target-up')" aria-label="Raise the cold weather target">+</button>
     </div>
     <p>{{socket.reason}} {{socket.result}}</p>
+    </div>
   </section>
   <h4>Motion in front of the toilet</h4>
   <p class="note" ng-if="s.day && !s.motion.available">No sensor event archive for this day.</p>

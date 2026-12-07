@@ -30,7 +30,7 @@ Updated 2026-12-07.
 
 | PR | Branch | Task | State / next step |
 |---|---|---|---|
-| #281 | `testgx-heavy-load` | TESTGX-HEAVY-LOAD | Awaiting CI and review. |
+| Pending | `gx-stua-disable` | GX-STUA-DISABLE | In progress: stop reconnects to the unreachable Stua socket before the remaining GX CPU work. |
 
 ## 2. Deploy
 

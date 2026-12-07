@@ -321,6 +321,7 @@ function cmdSync(args) {
     const installedStua = args.includes('--install-stua') ?
         require('./rooms-topology').installStua(flows, versionTab(flows).id) : 0;
     changed += installedStua;
+    changed += require('./rooms-topology').stuaAvailability(flows);
     const installedVirtualDevices = args.includes('--install-virtual-devices') ?
         require('./virtual-devices-topology').installVirtualDevices(flows, versionTab(flows).id) : 0;
     changed += installedVirtualDevices;
@@ -418,6 +419,7 @@ function cmdCheck() {
     if (healthWiring(flows, true)) problems.push('Health wiring differs - run: node tools/flows.js sync');
     if (analyticsViewerWiring(flows, true)) problems.push('Analytics viewer wiring differs - run: node tools/flows.js sync');
     if (meterPollWiring(flows, true)) problems.push('SA1 meter poll wiring differs - run: node tools/flows.js sync');
+    if (require('./rooms-topology').stuaAvailability(flows, true)) problems.push('Stua availability differs - run: node tools/flows.js sync');
     if (gridLiveWiring(flows, true)) problems.push('Grid live current wiring differs - run: node tools/flows.js sync');
     if (gridTelemetryWiring(flows, true)) problems.push('Grid telemetry wiring differs - run: node tools/flows.js sync');
     if (gridTierGuardWiring(flows, true)) problems.push('Grid tier guard wiring differs - run: node tools/flows.js sync');
