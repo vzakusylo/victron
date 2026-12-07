@@ -1,5 +1,5 @@
 {
-  "i": 138,
+  "i": 139,
   "changes": [
     {
       "i": 1,
@@ -828,6 +828,12 @@
       "date": "2026-12-07",
       "pr": 279,
       "what": "Reduce heat-pump forecast work"
+    },
+    {
+      "i": 139,
+      "date": "2026-12-07",
+      "pr": 280,
+      "what": "Add a read-only daily GX telemetry digest"
     }
   ]
 }
