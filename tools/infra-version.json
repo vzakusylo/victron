@@ -1,5 +1,5 @@
 {
-  "i": 141,
+  "i": 142,
   "changes": [
     {
       "i": 1,
@@ -846,6 +846,12 @@
       "date": "2026-12-07",
       "pr": 283,
       "what": "Disable unreachable Stua socket"
+    },
+    {
+      "i": 142,
+      "date": "2026-12-07",
+      "pr": 284,
+      "what": "Reduce GX storage and Tuya load; report sustained CPU pressure"
     }
   ]
 }

@@ -241,6 +241,28 @@ function meterPollWiring(flows, check = false) {
     return Number(changed);
 }
 
+function tuyaRetryWiring(flows, check = false) {
+    const scope = ['hp-tuya-pump-01', 'hp-tuya-valve-01', 'hp-tuya-bypass-01', 'rooms-tuya-01', 'stua-tuya-01'];
+    const devices = scope.map(id => flows.find(node => node.id === id && node.type === 'tuya-smart-device'));
+    if (devices.some(node => !node)) return 0;
+    const z = devices[0].z;
+    const handler = { id: 'tuya-retry-fn', type: 'function', z, name: 'Back off Tuya reconnects',
+        outputs: scope.length, x: 570, y: 4780, wires: scope.map(id => [id]) };
+    const listener = { id: 'tuya-retry-status', type: 'status', z, name: 'Tuya connection status',
+        scope, x: 340, y: 4780, wires: [[handler.id]] };
+    let changed = 0;
+    for (const desired of [listener, handler]) {
+        const existing = flows.find(node => node.id === desired.id);
+        if (existing && Object.entries(desired).every(([key, value]) => isDeepStrictEqual(existing[key], value))) continue;
+        changed++;
+        if (!check) {
+            if (existing) Object.assign(existing, desired);
+            else flows.push(desired);
+        }
+    }
+    return changed;
+}
+
 function readFlows() {
     const raw = fs.readFileSync(FLOWS, 'utf8');
     return { raw, flows: JSON.parse(raw), eol: raw.includes('\r\n') ? '\r\n' : '\n' };
@@ -300,7 +322,8 @@ function cmdSync(args) {
     const only = args.filter((a) => /^\d\d$/.test(a));
     const { flows, eol } = readFlows();
     let changed = healthWiring(flows) + analyticsViewerWiring(flows) +
-        gridLiveWiring(flows) + gridTelemetryWiring(flows) + gridTierGuardWiring(flows) + meterPollWiring(flows);
+        gridLiveWiring(flows) + gridTelemetryWiring(flows) + gridTierGuardWiring(flows) + meterPollWiring(flows) +
+        tuyaRetryWiring(flows);
     const installAnenji = args.includes('--install-anenji');
     let installedAnenji = false;
     for (const node of installAnenji ? anenjiTopology(versionTab(flows).id) : []) {
@@ -420,6 +443,7 @@ function cmdCheck() {
     if (analyticsViewerWiring(flows, true)) problems.push('Analytics viewer wiring differs - run: node tools/flows.js sync');
     if (meterPollWiring(flows, true)) problems.push('SA1 meter poll wiring differs - run: node tools/flows.js sync');
     if (require('./rooms-topology').stuaAvailability(flows, true)) problems.push('Stua availability differs - run: node tools/flows.js sync');
+    if (tuyaRetryWiring(flows, true)) problems.push('Tuya retry wiring differs - run: node tools/flows.js sync');
     if (gridLiveWiring(flows, true)) problems.push('Grid live current wiring differs - run: node tools/flows.js sync');
     if (gridTelemetryWiring(flows, true)) problems.push('Grid telemetry wiring differs - run: node tools/flows.js sync');
     if (gridTierGuardWiring(flows, true)) problems.push('Grid tier guard wiring differs - run: node tools/flows.js sync');

@@ -22,8 +22,9 @@ if (msg.topic === base + '/state') {
 }
 if (!p || typeof p !== 'object' || Array.isArray(p)) { node.error('Invalid Tuya command', msg); return null; }
 const operation = p.operation || 'SET';
-if (base === 'tuya/meter' && operation === 'CONTROL' && p.action === 'SET_RETRY_TIMEOUT' &&
-    [30000, 60000, 120000, 300000].includes(p.value)) return null;
+if (operation === 'CONTROL' && p.action === 'SET_RETRY_TIMEOUT' &&
+    (base === 'tuya/meter' ? [30000, 60000, 120000, 300000] :
+        [5000, 10000, 20000, 40000, 80000, 160000, 300000]).includes(p.value)) return null;
 if (!['GET', 'SET', 'REFRESH'].includes(operation)) { node.error('Unsupported test GX Tuya operation: ' + operation, msg); return null; }
 return [null, null, { topic: base + '/command', payload: JSON.stringify(Object.assign({}, p, { operation })) }];`;
 }

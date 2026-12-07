@@ -50,6 +50,7 @@ services:
       TEST_GX_FAKETIME: ${TEST_GX_FAKETIME:-}
       TEST_GX_FAKE_MONOTONIC: ${TEST_GX_FAKE_MONOTONIC:-0}
       TEST_GX_HOUR_BUDGET: ${TEST_GX_HOUR_BUDGET:-}
+      VICTRON_LOCAL_TUYA_POLL: 'false'   # Test GX omits the real LAN poller.
     ports:
       - "127.0.0.1:1881:1880"   # Node-RED (1881: avoids clash with a local one)
       - "127.0.0.1:2222:22"     # SSH as root, test key only
