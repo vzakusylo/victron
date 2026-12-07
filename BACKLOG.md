@@ -30,7 +30,7 @@ Updated 2026-12-07.
 
 | PR | Branch | Task | State / next step |
 |---|---|---|---|
-| — | `testgx-heavy-load` | TESTGX-HEAVY-LOAD | In progress; #280 merged. |
+| #281 | `testgx-heavy-load` | TESTGX-HEAVY-LOAD | Awaiting CI and review. |
 
 ## 2. Deploy
 
@@ -310,7 +310,7 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
-- **TESTGX-HEAVY-LOAD (available capture)** — `d#300 · i#140`. Replayed the checked-in winter hour second by
+- **TESTGX-HEAVY-LOAD (available capture)** — #281, `d#300 · i#140`. Replayed the checked-in winter hour second by
   second in the harness and replayed its excursion as plateaus in Test GX. The existing closed-loop B6
   scenario still bounds curtailment delay and over-tier duration. Additional source captures are owner-dependent.
 
