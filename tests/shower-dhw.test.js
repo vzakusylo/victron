@@ -308,6 +308,11 @@ test('confirmed motion-correlated drops learn a window only on three distinct da
     assert.equal(warm.node.context.get('dhw').state, 'STOP');
     assert.equal(warm.node.context.get('dhw').showerStart.type, 'preheat');
     assert.equal(warm.node.flow.get('dhwView').shower.evidenceDays, 3);
+    const paused = controller({ now, motion: false, enabled: false, history });
+    paused.tick(now);
+    assert.equal(paused.node.flow.get('dhwView').shower.expectedAt, new Date(2026, 10, 13, 20, 15).getTime());
+    assert.equal(paused.node.flow.get('dhwView').shower.state, 'paused');
+    assert.equal(paused.node.context.get('shower').demand, null);
     for (const bad of [history.slice(0, 2), history.map(e => ({ ...e, at: history[0].at })), history.map(e => ({ ...e, cancelled: true }))]) {
         const wait = controller({ now, motion: false, history: bad });
         for (let i = 0; i < 8; i++) wait.tick(now + i * 10000);
