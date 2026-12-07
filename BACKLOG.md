@@ -305,6 +305,10 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
+- **TEST-GX-UPLOAD-ARTIFACT** — #274, `d#297 · i#133`: pin both Test GX uploads to
+  `actions/upload-artifact` v7.0.2. Default ZIP uploads retain the existing artifact names and remain compatible
+  with `actions/download-artifact` v8.0.2; no workflow inputs changed.
+
 **PERF-CI-EFFICIENCY** — #273, `d#297 · i#132`, follow-up to #272:
 
 | Task | Change and verification |
