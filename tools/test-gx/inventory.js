@@ -77,7 +77,7 @@ const SENSOR_SCRIPT = /tuya-[\w-]+\.js/;
 const MAIL_SCRIPT = /send-mail\.js/;
 // Scripts and shell tools that only touch files under /data/home/nodered; anything else is not classified and fails the check.
 const LOCAL_TOOLS = new Set(['sensor-history', 'heatpump-decode', 'elvenett-statistics', 'victron-secrets', 'reload-victron-secrets']);
-const LOCAL_SHELL = /\b(cat|find|mkdir|tar|gzip|zcat|ls)\b|['"]tail -n /;
+const LOCAL_SHELL = /\b(cat|df|find|mkdir|tar|gzip|zcat|ls)\b|['"]tail -n /;
 // dbus-send is a local D-Bus call that bypasses the dbus -y / python pair parsing, so it cannot be checked against the emulator: treated as unclassified.
 const NETWORK_CMD = /\b(curl|wget|ssh|scp|nc)\s+(-\S+\s+)*['"]?(https?:\/\/|[\w.-]+:\d+)|\bmosquitto_(pub|sub)\b|\bdbus-send\b|\burlopen\b|\bhttp\.client\b|\bnode\s+-e\b|\bfetch\(/;
 const withoutComments = (s) => s.replace(/^\s*\/\/.*$/gm, '');
@@ -107,6 +107,16 @@ function execText(n) {
     )) {
       const index = values.indexOf(watchdog);
       if (index >= 0) values[index] = 'backup process watchdog';
+    }
+    const scanCommand = "'node -e '";
+    if (['63b9b2d57b174422', '7bca218a93c14789'].includes(n.id) && source.includes(
+        `${scanCommand} + shellQuote('setTimeout(() => { console.log("@@SCAN_ERROR timeout"); process.exitCode = 1; ' +\n` +
+        `        'setTimeout(() => process.exit(1), 100); }, 8500).unref(); (' + scanRootFiles.toString() + ')(require("fs").promises,process.argv[1]).then(' +\n` +
+        `        'scan => console.log(scan), error => console.log("@@SCAN_ERROR " + (error.code || error.name)))') +\n` +
+        `        ' ' + shellQuote(ROOT_PATH)`
+    )) {
+      const index = values.indexOf(scanCommand);
+      if (index >= 0) values[index] = 'root files stat scan';
     }
     if (f.id !== 'dv-fn-01' || n.id !== 'dv-exec-01') return values;
     const [predicate, input, meta, ids, output, command, tool] = ROOM_FILTER_LITERALS;
