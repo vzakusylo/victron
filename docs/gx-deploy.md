@@ -393,7 +393,7 @@ compare earlier runs and the deployed commit diff before attributing a startup e
 `classified-warning` rows are diagnostic, not owned errors; a failed health check can also have no
 owned-error rows, so inspect the health samples and other checks in that case.
 Log counts cover the deploy and its monitoring window. `WAIT` means a grace or confirmation timer is still
-active and blocks early success, while `WARN` does not fail the job. A failed check or an unavailable sample
+active and blocks early success, while `WARN` does not fail the job. A failed check or an unavailable sample after one retry
 fails the monitor step; it does not roll back the deployment.
 
 After the monitor, the job sends one deployment mail, even if health failed. It builds the message with

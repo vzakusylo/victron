@@ -408,14 +408,23 @@ test('changing healthy levels use the deadline without extending the configured 
     assert.equal(report.samples.length, 13);
 });
 
-test('monitor stops on an unavailable sample without leaking diagnostics', async () => {
-    let clock = startedAt, report;
-    const status = await runWindow(config, deploy, async () => { throw new Error('private SSH diagnostic'); },
-        value => { report = value; }, () => clock, async ms => { clock += ms; });
-    assert.equal(status, 'FAIL');
-    assert.equal(report.finishedAt, startedAt);
-    assert.equal(report.samples.length, 1);
-    assert.doesNotMatch(JSON.stringify(report), /private SSH diagnostic/);
+test('monitor retries a transport failure once without retrying or exposing a health verdict', async () => {
+    for (const recovered of [false, true]) {
+        let clock = startedAt, report, attempts = 0;
+        const status = await runWindow(config, deploy, async () => {
+            attempts++;
+            if (attempts === 1 || !recovered) throw new Error('private SSH diagnostic');
+            return { at: clock, status: 'FAIL', completion: 'failure', checks: [
+                { id: 'tick', level: 'FAIL', detail: 'Confirmed stale' }
+            ] };
+        }, value => { report = value; }, () => clock, async ms => { clock += ms; });
+        assert.equal(status, 'FAIL');
+        assert.equal(attempts, 2);
+        assert.equal(report.finishedAt, startedAt + 5000);
+        assert.equal(report.samples.length, 1);
+        assert.match(report.samples[0].checks[0].detail, recovered ? /Confirmed stale/ : /unavailable.*retry/);
+        assert.doesNotMatch(JSON.stringify(report), /private SSH diagnostic/);
+    }
 });
 
 test('Health page uses the latest saved checks and exposes neither raw file errors nor internal fields', () => {
