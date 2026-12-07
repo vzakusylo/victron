@@ -30,7 +30,6 @@ Updated 2026-12-07.
 
 | PR | Branch | Task | State / next step |
 |---|---|---|---|
-| — | `gx-cpu-urgent` | GX-CPU-URGENT | In progress; owner escalated ahead of HP-SCENARIOS and GX-LINK-HEALTH. |
 
 ## 2. Deploy
 
@@ -314,6 +313,9 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
+- **GX-CPU-URGENT** — #284, `d#302 · i#142`. Bounded and cached the Files scan, moved Tuya polling into
+  Node-RED, backed off reconnects, and added a CPU-pressure warning with recent top processes. Live before/after
+  measurements are pending in Priority 1 questions.
 - **GX-STUA-DISABLE** — #283, `d#301 · i#141`. Disabled the unreachable Stua hun Tuya node and its manual,
   automatic and cold-weather controls without changing the relay or erasing saved settings.
 - **TESTGX-HEAVY-LOAD (available capture)** — #281, `d#300 · i#140`. Replayed the checked-in winter hour second by
