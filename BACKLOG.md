@@ -30,7 +30,7 @@ Updated 2026-12-07.
 
 | PR | Branch | Task | State / next step |
 |---|---|---|---|
-| #275 | `health-d297` | HEALTH-D297, HERDR-LOOP-HELP and CI-FAST-2 | Full Test GX passed under 10 min with a Venus image rebuild; verify warm cache and review before auto-merge. #191 and #242 are merged. |
+| #276 | `deploy-fast-feedback` | DEPLOY-FAST-FEEDBACK | Awaiting CI and review. #275, #191 and #242 are merged. |
 
 ## 2. Deploy
 
@@ -54,8 +54,8 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 |---:|---|---|
 | 1 | HEALTH-D297 | `Device not connected` warns for every managed Tuya node, at any time (#275). See Done for the archived replay. |
 | 2 | HERDR-LOOP-HELP | Delivered in #275 (`health-d297`); see Done. |
-| 3 | CI-FAST-2 | Delivered in #275 (`health-d297`): full Test GX in 9:46 with a Venus image rebuild. See Done. |
-| 4 | DEPLOY-FAST-FEEDBACK | Replace the fixed 60-minute window with an early stable PASS/WARN (e.g. 15 minutes) and fast FAIL. Include links and per-check results in deploy mail and the Health page; F1-DEPLOY-HEALTH persistence already shipped in #273. |
+| 3 | CI-FAST-2 | Delivered in #275 (`health-d297`): full Test GX in 9:53 with both image caches cold, 9:02 warm. See Done. |
+| 4 | DEPLOY-FAST-FEEDBACK | Implemented in #276 (`deploy-fast-feedback`); see Done. |
 | 5 | TIMER-AUDIT | Inventory every inject, `setInterval`, `setTimeout` and Victron input rate. Record calls/s and ms/call from the perf log in `docs/perf/`; slow down or combine non-control timers without altering decisions. |
 | 6 | NR1-CALL-RATE-VERIFY | Owner-run NR1 after d#297: compare node 01 calls/s, ms/call and CPU with the 5.2 h profile (6.8 calls/s, 7.9 ms/call). NR1-CALL-RATE routing shipped in #273. |
 | 7 | PERF-HEAVY-CONTROLLERS | Profile nodes 01 and 40 per tick; continue [G0–G6 and NR3 onward](docs/node-red-refactoring-plan.md) on the heaviest paths, one measured split at a time. |
@@ -65,6 +65,11 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 | 11 | G2-SAFE | Design freshness before changing stale-grid behavior (see below). |
 | 12 | PERF-MEMORY-2 | Owner runs the documented 24-hour memory capture. |
 | 13 | F3-VOKSEN-RULE | Implement the owner-approved temperature rule for heater `4-433` (Voksen sover); see the rule and test plan below. |
+
+#### Priority 1 questions
+
+- **CI-FAST-2** — Should the recipe-keyed layer-cache fix (`1db34ce`) get a follow-up PR? #275 merged
+  before the review-fix push updated its head; leave the fix on `health-d297` rather than mix it into item 4.
 
 #### Priority 2
 
@@ -293,12 +298,18 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
+- **DEPLOY-FAST-FEEDBACK** — #276, `d#298 · i#135`. Finish after 15 minutes of stable OK/WARN per check,
+  without crossing a flow restart. Stop on FAIL immediately and keep the 60-minute cap. Reuse the deploy
+  mail's per-check results and links; show the run links next to the saved checks on the Health page.
+
 **HERDR-LOOP-HELP (#275, d#297 · i#134):** Prompt quiet working workers for status, surface new `NEED-CLAUDE:`
 lines and blocked screen excerpts, and keep the Herdr loop as a fallback for worker-driven auto-merge.
 
 - **CI-FAST-2** — #275, `d#297 · i#134`. Full Test GX passed in **9:46** with a Venus image cache miss, a
   Venus layer cache hit and a Node-RED image cache hit ([run 47808516005](https://github.com/vzakusylo/victron/actions/runs/47808516005)),
-  down from 20:03 in #273. The image job took 2:03; the slowest shard took 7:01. Split long files by measured runtime, reuse
+  **9:53** with both image cache archives missing but Venus build layers restored ([run 47812095156](https://github.com/vzakusylo/victron/actions/runs/47812095156)),
+  and **9:02** with both image caches warm ([run 47810415466](https://github.com/vzakusylo/victron/actions/runs/47810415466)).
+  Baseline: 20:03 in #273. Split long files by measured runtime, reuse
   isolated stacks with the existing reset, and omit unused UI/debug tools and the redundant FlashMQ bridge
   from the synthetic CI image. All 105 scenarios retain their clocks and assertions; shard timeouts are 60 min.
 

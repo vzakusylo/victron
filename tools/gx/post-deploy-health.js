@@ -310,19 +310,50 @@ function statusOf(checks) {
     return ['FAIL', 'WARN', 'WAIT'].find(level => checks.some(check => check.level === level)) || 'OK';
 }
 
+function completionFor(config, samples, latest, final) {
+    if (latest.status === 'FAIL') return 'failure';
+    if (final) return 'deadline';
+    const intervals = config.stableMin / config.intervalMin;
+    if (samples.length < intervals || !latest.checks.length ||
+        latest.checks.some(check => check.level !== 'OK' && check.level !== 'WARN')) return null;
+    const recent = samples.slice(-intervals);
+    const unchanged = recent.every(sample => sample.restartedAt === latest.restartedAt &&
+        sample.checks.length === latest.checks.length &&
+        sample.checks.every((check, i) => check.id === latest.checks[i].id && check.level === latest.checks[i].level));
+    return unchanged && latest.at - recent[0].at >= config.stableMin * HEALTH_MIN ? 'stable' : null;
+}
+
+function unavailableSample(config, at) {
+    return { at, status: 'FAIL', checks: config.checks.map(({ id, name }) => ({
+        id, name, level: 'FAIL', detail: 'GX sample unavailable or could not be saved after retry'
+    })) };
+}
+
+function publicSample(sample, completion) {
+    return { ...sample, completion, checks: sample.checks.map(({ key, ...check }) => check) };
+}
+
 async function sampleRemote(config, deploy, owned, final, options = {}) {
     const file = options.file || RESULT_FILE;
     const history = readHistory(file);
-    const samples = history.find(row => row.id === deploy.id)?.samples || [];
-    const prior = samples.at(-1)?.checks;
-    const { values, state } = await collect(config, deploy, owned, options);
-    const results = evaluate(config, values, state, prior);
+    const existing = history.find(row => row.id === deploy.id);
+    const samples = existing?.samples || [];
+    if (existing?.completion && existing.finishedAt) return publicSample(samples.at(-1), existing.completion);
+    let latest;
+    if (options.unavailable) {
+        latest = unavailableSample(config, options.now ?? Date.now());
+    } else {
+        const { values, state } = await collect(config, deploy, owned, options);
+        const checks = evaluate(config, values, state, samples.at(-1)?.checks).map(check => final && check.level === 'WAIT'
+            ? { ...check, level: 'FAIL', detail: `${check.detail}; still pending at monitor deadline` } : check);
+        const recent = values.get('context/flow/dhwView')?.recentCurveChanges;
+        latest = { at: state.now, restartedAt: state.restartedAt, status: statusOf(checks), checks,
+            curveChanges: Array.isArray(recent) ? recent.slice(0, 5) : null };
+    }
     // Request IDs are for continuity on the GX only, never for public artifacts.
     const { tab, ...record } = deploy;
-    const recent = values.get('context/flow/dhwView')?.recentCurveChanges;
-    const latest = { at: state.now, restartedAt: state.restartedAt, status: statusOf(results), checks: results,
-        curveChanges: Array.isArray(recent) ? recent.slice(0, 5) : null };
-    const current = { ...record, finishedAt: final ? state.now : null, samples: [...samples, latest] };
+    const completion = completionFor(config, samples, latest, final);
+    const current = { ...record, completion, finishedAt: completion ? latest.at : null, samples: [...samples, latest] };
     const tmp = `${file}.${process.pid}.tmp`;
     try {
         fs.writeFileSync(tmp, JSON.stringify({ deploys: [current, ...history.filter(row => row.id !== deploy.id)].slice(0, config.historyLimit) }),
@@ -331,12 +362,13 @@ async function sampleRemote(config, deploy, owned, final, options = {}) {
     } finally {
         fs.rmSync(tmp, { force: true });
     }
-    return { ...latest, checks: results.map(({ key, ...check }) => check) };
+    return publicSample(latest, completion);
 }
 
 function validate(config) {
     const minutes = value => Number.isFinite(value) && value >= 0;
-    if (![config.intervalMin, config.durationMin].every(value => Number.isSafeInteger(value) && value > 0) ||
+    if (![config.intervalMin, config.stableMin, config.durationMin].every(value => Number.isSafeInteger(value) && value > 0) ||
+        config.stableMin > config.durationMin || config.stableMin % config.intervalMin ||
         config.durationMin % config.intervalMin || !Number.isSafeInteger(config.historyLimit) || config.historyLimit < 1 ||
         !Array.isArray(config.checks) || !config.checks.length) throw new Error('Invalid health monitor schedule or history');
     const conditionsWithAges = ['fresh', 'finite', 'ownerCurve', 'curveOffset', 'confirmed', 'watchdogOk', 'meterOnline'];
@@ -409,14 +441,23 @@ async function runWindow(config, deploy, takeSample, save, clock = Date.now, wai
         let sample;
         try { sample = await takeSample(final); }
         catch {
-            sample = { at: clock(), status: 'FAIL', checks: config.checks.map(({ id, name }) => ({
-                id, name, level: 'FAIL', detail: 'GX sample unavailable or could not be saved'
-            })) };
+            await wait(5000);
+            try { sample = await takeSample(final); }
+            catch {
+                const at = clock();
+                try { sample = await takeSample(true, true); }
+                catch {
+                    console.error('GX health: could not close the history entry on the GX');
+                    sample = { ...unavailableSample(config, at), completion: 'failure' };
+                }
+            }
         }
         samples.push(sample);
-        save({ ...deploy, status: sample.status, finishedAt: final ? sample.at : null, samples });
+        save({ ...deploy, status: sample.status, completion: sample.completion,
+            finishedAt: sample.completion ? sample.at : null, samples });
+        if (sample.completion) return sample.status;
     }
-    return samples.at(-1).status;
+    throw new Error('GX health monitor reached the deadline without a final sample');
 }
 
 function summary(report) {
@@ -467,10 +508,11 @@ async function main(env) {
     }
     const windowStartedAt = Date.now();
     const deploy = { id: env.HEALTH_RUN_ID, commit: env.DEPLOY_SHA, version: /d#\d+/.exec(tab.label)[0], startedAt, windowStartedAt,
-        endsAt: windowStartedAt + config.durationMin * HEALTH_MIN };
+        endsAt: windowStartedAt + config.durationMin * HEALTH_MIN,
+        deployRunUrl: env.DEPLOY_RUN_URL, testRunUrl: env.TEST_RUN_URL };
     const code = fs.readFileSync(__filename, 'utf8') + '\n' + fs.readFileSync(path.join(__dirname, 'admin-api.js'), 'utf8');
-    const takeSample = final => sshSample(env.GX_SSH_HOST, path.join(env.HOME, '.ssh', 'key'),
-        `${code}\nsampleRemote(${[config, { ...deploy, tab: tab.id }, owned, final].map(JSON.stringify).join(',')})
+    const takeSample = (final, unavailable) => sshSample(env.GX_SSH_HOST, path.join(env.HOME, '.ssh', 'key'),
+        `${code}\nsampleRemote(${[config, { ...deploy, tab: tab.id }, owned, final, { unavailable }].map(JSON.stringify).join(',')})
         .then(result => console.log(JSON.stringify(result)))
         .catch(() => { console.error('GX health sample failed'); process.exitCode = 1; });\n`);
     const status = await runWindow(config, deploy, takeSample, report => {
@@ -487,5 +529,5 @@ if (require.main === module) main(process.env).then(code => { process.exitCode =
     process.exitCode = 1;
 });
 
-module.exports = { logTime, readLog, logStats, evaluate, sourceLabels, runWindow, sampleRemote, validate,
+module.exports = { logTime, readLog, logStats, evaluate, sourceLabels, runWindow, sampleRemote, completionFor, validate,
     healthDiagnostics, formatDiagnostics };
