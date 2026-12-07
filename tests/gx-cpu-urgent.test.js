@@ -21,37 +21,38 @@ test('generated Devices flow loads the Tuya poll module on a production tick', (
         deviceModule: { createRequire: () => () => ({ async requestPoll() { polled++; } }) }
     });
 
-    test('Tuya poll worker survives successful polls, coalesces requests and is replaced after a crash', async () => {
-        const children = [];
-        const worker = createPollWorker(() => {
-            const child = Object.assign(new EventEmitter(), {
-                connected: true, channel: { unref() {} }, unref() {}, send() {},
-                disconnect() { this.connected = false; }
-            });
-            children.push(child);
-            return child;
-        });
-        const complete = child => child.emit('message', { type: 'poll-result' });
-        const first = worker.requestPoll();
-        assert.equal(worker.requestPoll(), first);
-        complete(children[0]);
-        await first;
-        const second = worker.requestPoll();
-        assert.equal(children.length, 1);
-        children[0].emit('exit', 1, null);
-        await assert.rejects(second, /worker exited/);
-        const third = worker.requestPoll();
-        assert.equal(children.length, 2);
-        complete(children[1]);
-        await third;
-        worker.stopWorker();
-        assert.equal(children[1].connected, false);
-    });
     node.run({ topic: 'tick' }, { now: at });
     assert.equal(polled, 1);
     const missing = loadNode('50 Devices model.js');
     assert.match(missing.run({ topic: 'tick' }, { now: at }).warnings.join(), /module binding missing/);
     assert.deepEqual(missing.run({ topic: 'tick' }, { now: at + MIN }).warnings, []);
+});
+
+test('Tuya poll worker survives successful polls, coalesces requests and is replaced after a crash', async () => {
+    const children = [];
+    const worker = createPollWorker(() => {
+        const child = Object.assign(new EventEmitter(), {
+            connected: true, channel: { unref() {} }, unref() {}, send() {},
+            disconnect() { this.connected = false; }
+        });
+        children.push(child);
+        return child;
+    });
+    const complete = child => child.emit('message', { type: 'poll-result' });
+    const first = worker.requestPoll();
+    assert.equal(worker.requestPoll(), first);
+    complete(children[0]);
+    await first;
+    const second = worker.requestPoll();
+    assert.equal(children.length, 1);
+    children[0].emit('exit', 1, null);
+    await assert.rejects(second, /worker exited/);
+    const third = worker.requestPoll();
+    assert.equal(children.length, 2);
+    complete(children[1]);
+    await third;
+    worker.stopWorker();
+    assert.equal(children[1].connected, false);
 });
 
 test('file list caches page opens, coalesces manual refreshes and allows retry after a failed scan', () => {
