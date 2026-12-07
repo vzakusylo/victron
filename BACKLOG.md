@@ -85,6 +85,7 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 - **GX-CPU-URGENT** — Can the owner capture comparable pre/post host CPU and perf samples on the GX after this
   change deploys? Compare the same dashboard/Tuya conditions against the reported d#300 snapshot; do not
   infer live CPU improvement from fixture timings or access the live GX from this branch.
+  Check Node-RED uptime, the isolated poll worker, and fresh Tuya readings after deploy.
 
 #### Priority 2
 
@@ -314,7 +315,8 @@ scenarios to the CI job.
 ## 6. Done (for reference)
 
 - **GX-CPU-URGENT** — #284, `d#302 · i#142`. Bounded and cached the Files scan, moved Tuya polling into
-  Node-RED, backed off reconnects, and added a CPU-pressure warning with recent top processes. Live before/after
+  one long-lived child isolated from Node-RED, capped heat-pump retries at 60 seconds (room/Stua and SA1
+  at five minutes), and added a CPU-pressure warning with recent top processes. Live before/after
   measurements are pending in Priority 1 questions.
 - **GX-STUA-DISABLE** — #283, `d#301 · i#141`. Disabled the unreachable Stua hun Tuya node and its manual,
   automatic and cold-weather controls without changing the relay or erasing saved settings.

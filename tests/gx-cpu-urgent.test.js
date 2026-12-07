@@ -127,6 +127,12 @@ test('palette retries back off per device, cap at five minutes, and reset on con
     call(stua, 'red', 'error');
     assert.equal(call(stua, 'yellow', 'connecting')[4].payload.value, 300000);
     assert.equal(call(pump, 'yellow', 'connecting'), null);
+    for (const id of [pump, 'hp-tuya-valve-01', 'hp-tuya-bypass-01']) {
+        for (const value of [10000, 20000, 40000, 60000, 60000]) {
+            call(id, 'red', 'error');
+            assert.equal(call(id, 'yellow', 'connecting').find(Boolean).payload.value, value);
+        }
+    }
     assert.equal(call(stua, 'green', 'connected')[4].payload.value, 5000);
     assert.equal(call('hp-tuya-meter-01', 'green', 'connected'), null);
 });
