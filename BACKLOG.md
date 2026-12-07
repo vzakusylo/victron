@@ -30,7 +30,7 @@ Updated 2026-12-07.
 
 | PR | Branch | Task | State / next step |
 |---|---|---|---|
-| #280 | `monitor-24h` | MONITOR-24H | Awaiting CI and review. |
+| — | `testgx-heavy-load` | TESTGX-HEAVY-LOAD | In progress; #280 merged. |
 
 ## 2. Deploy
 
@@ -60,7 +60,7 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 | 6 | NR1-CALL-RATE-VERIFY | Offline comparison and owner-run procedure in #278. Live measurement remains in Priority 1 questions; routing shipped in #273. |
 | 7 | PERF-HEAVY-CONTROLLERS | Node 40 forecast work reduced; node 01 control unchanged. Synthetic results below; live timing not measured. |
 | 8 | MONITOR-24H (AI1) | Off-GX read-only digest, mail and timer provided; owner staging and activation remain in Priority 1 questions. |
-| 9 | TESTGX-HEAVY-LOAD | Replay sanitized real captures: over-tier `grid-live-1s` hours, the B6 FORCE-CHARGE spike, and space heating with high house load. Assert tier limits and reaction time. |
+| 9 | TESTGX-HEAVY-LOAD | Replay the checked-in winter over-tier capture; retain B6 closed-loop FORCE-CHARGE timing. Additional captures remain in Priority 1 questions. |
 | 10 | HP-SCENARIOS | Extend T1 space-heating coverage: defrost, curve follow and restore, and kick. DHW scenarios are Priority 2. |
 | 11 | G2-SAFE | Design freshness before changing stale-grid behavior (see below). |
 | 12 | PERF-MEMORY-2 | Owner runs the documented 24-hour memory capture. |
@@ -79,6 +79,9 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 - **MONITOR-24H** — Can the owner provision the read-only export (including Node-RED OS CPU samples) and
   private SMTP config on Omarchy, then enable the [daily timer](docs/perf/gx-monitor-24h.md)? Leave it disabled
   until the owner confirms the inputs and mail destination; test with synthetic staged files only.
+- **TESTGX-HEAVY-LOAD** — Can the owner provide sanitized additional over-tier hours and synchronized space
+  heating/high-load and B6 traces (load, CT, controller outputs and relevant heat state)? Replay the checked-in
+  winter hour and keep the existing B6 closed-loop test; do not substitute invented readings for missing captures.
 
 #### Priority 2
 
@@ -306,6 +309,10 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+- **TESTGX-HEAVY-LOAD (available capture)** — `d#300 · i#140`. Replayed the checked-in winter hour second by
+  second in the harness and replayed its excursion as plateaus in Test GX. The existing closed-loop B6
+  scenario still bounds curtailment delay and over-tier duration. Additional source captures are owner-dependent.
 
 - **MONITOR-24H (repo side)** — #280, `d#300 · i#139`. The read-only off-GX digest groups new Node-RED errors without
   sending raw log text, summarizes deploy health and stalls, and reports OS CPU, memory and node elapsed-time trends.

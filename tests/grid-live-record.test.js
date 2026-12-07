@@ -214,6 +214,26 @@ test('batch storage rotates at Oslo midnight, retains local days and caps a dail
     assert.match(batch.warnings[0], /daily size limit/);
 });
 
+test('winter capture replay preserves the measured one-second tier excursion', () => {
+    const file = path.join(__dirname, '..', 'docs', 'grid-hour-budget-data', '2026-12-04-23+1.csv');
+    const [, ...lines] = fs.readFileSync(file, 'utf8').trim().split(/\r?\n/);
+    const rows = lines.map(line => line.split(',').map(Number));
+    const hour = Date.parse('2026-12-04T23:00:00+01:00');
+    const control = loadNode('01 Battery + Grid Controller.js');
+    for (const [second, gridW, loadW] of rows) {
+        const run = (topic, payload) => control.run({ topic, payload }, {
+            now: hour + second * 1000, env: { TEST_GX_HOUR_BUDGET: '0' }
+        });
+        run('grid-power', gridW);
+        run('ac-load-power', loadW);
+        run('grid-live-second');
+    }
+    const measured = control.context.get('gridLiveSeconds').current;
+    assert.equal(measured.longestGridOver, 14);
+    assert.deepEqual(measured.rows.map(row => [row[0], row[6], row[8]]),
+        rows.map(row => [row[0], row[6], row[8]]));
+});
+
 test('one-second writer keeps only breached hours using the active seasonal tier', async () => {
     const files = new Map([
         ['2026-07-01-12+2.csv', 'outdated'], ['2026-07-03-12+2.csv', 'retained']

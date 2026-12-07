@@ -1,5 +1,5 @@
 {
-  "i": 139,
+  "i": 140,
   "changes": [
     {
       "i": 1,
@@ -834,6 +834,12 @@
       "date": "2026-12-07",
       "pr": 280,
       "what": "Add a read-only daily GX telemetry digest"
+    },
+    {
+      "i": 140,
+      "date": "2026-12-07",
+      "pr": null,
+      "what": "Replay a measured winter grid excursion in Test GX"
     }
   ]
 }
