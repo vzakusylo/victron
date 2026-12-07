@@ -911,3 +911,10 @@ test('x60 hour-budget scenarios restore the emulator clock when Node-RED startup
         ['/clock', { rate: 1 }]
     ]);
 });
+test('Node-RED context reads distinguish an unset key from malformed JSON', async () => {
+    const admin = createAdmin('http://127.0.0.1:1881', async url => Response.json(
+        url.pathname.endsWith('/missing') ? { format: 'undefined', msg: 'undefined' }
+            : { format: 'Object', msg: '{' }));
+    assert.equal(await admin.readContext('node', 'stua-model', 'missing'), undefined);
+    await assert.rejects(admin.readContext('node', 'stua-model', 'settings'), /not complete JSON/);
+});

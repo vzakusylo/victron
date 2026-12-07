@@ -655,7 +655,7 @@ function createAdmin(baseUrl = DEFAULT_ADMIN, fetchImpl = globalThis.fetch,
         // Node-RED returns a context value as a JSON string; a large value comes back cut off, which is an error here.
         async readContext(scope, id, key) {
             const encoded = await request('GET', `/context/${scope}/${id}/${key}`);
-            if (!encoded || typeof encoded.msg !== 'string') return undefined;
+            if (!encoded || encoded.format === 'undefined' || typeof encoded.msg !== 'string') return undefined;
             try { return JSON.parse(encoded.msg); } catch {
                 throw new Error(`Cannot read ${scope} context ${key}: value is not complete JSON (${encoded.format})`);
             }
