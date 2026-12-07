@@ -1,0 +1,11 @@
+[Unit]
+Description=Email the read-only daily GX telemetry digest
+After=network-online.target
+
+[Service]
+Type=oneshot
+TimeoutStartSec=2min
+UMask=0077
+WorkingDirectory=%h/.local/share/victron
+Environment=MAIL_CFG=%h/.config/gx-monitor-24h/email.json
+ExecStart=/usr/bin/bash -o pipefail -c 'digest=$(/usr/bin/node tools/gx/monitor-24h.js "%h/.local/state/gx-monitor-24h/input") || exit; printf "%%s\\n" "$digest" | /usr/bin/node tools/send-mail.js'
