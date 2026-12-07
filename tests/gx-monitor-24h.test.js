@@ -71,6 +71,11 @@ test('CLI reads the staged format across rotated logs and fails before producing
     const mail = JSON.parse(execFileSync(process.execPath, args, { encoding: 'utf8' }));
     assert.match(mail.subject, /2026-12-08 UTC/);
     assert.match(mail.text, /Node-RED errors: 2/);
+    const fixedClock = path.join(dir, 'fixed-clock.cjs');
+    fs.writeFileSync(fixedClock, `Date.now = () => ${END + 9 * H};\n`);
+    const defaultWindow = JSON.parse(execFileSync(process.execPath,
+        ['--require', fixedClock, ...args.slice(0, 2)], { encoding: 'utf8' }));
+    assert.deepEqual(defaultWindow, mail);
     fs.appendFileSync(perf, 'private test data\n');
     const failed = spawnSync(process.execPath, args, { encoding: 'utf8' });
     assert.equal(failed.status, 1);
