@@ -5,11 +5,11 @@
 // - `52 Air monitor.js` and the embedded `func` for "Air monitor" in `flows.json`
 //   must always stay synchronized.
 // Purpose:
-// - Keeps the last reading of the Qingping Air Monitor (Wi-Fi, 192.0.2.11 behind the ASUS router,
+// - Keeps the last reading of the Qingping Air Monitor (Wi-Fi, behind the ASUS router,
 //   MAC 02:00:00:00:00:01) for the Devices page (50 / 51) and stores every reading in a day file on
 //   the GX for the Air quality page (53 / 54). The monitor has no open port: it only pushes. With a
 //   "Private Access Config" of type self-built MQTT (developer.qingping.co) it publishes its readings
-//   to the MQTT broker of the GX (192.0.2.10:1883) instead of the Qingping cloud, so the reading
+//   to the MQTT broker of the GX (port 1883) instead of the Qingping cloud, so the reading
 //   is local.
 // Input:
 // - mqtt in node "Qingping air monitor (MQTT)", topic `qingping/+/up`: msg.topic = qingping/<MAC>/up,

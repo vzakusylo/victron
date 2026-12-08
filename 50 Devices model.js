@@ -76,7 +76,7 @@ const LOW_BAT_PCT = 20;
 const MIN_READ_GAP_MS = 20000;
 const VISIBILITY_SAVE_TIMEOUT_MS = 35000; // longer than the read exec's 30 s timeout
 // Qingping Air Monitor (52): reports every 60 s (retained interval command on its down topic)
-const AIR = { mac: '020000000001', name: 'Air monitor', product: 'Qingping Air Monitor', ip: '192.0.2.11', broker: '192.0.2.10:1883' };
+const AIR = { mac: '020000000001', name: 'Air monitor', product: 'Qingping Air Monitor', ip: '', broker: 'the GX MQTT broker, port 1883' };
 const AIR_STALE_MS = 5 * 60 * 1000;
 const AIR_VALUES = [
     ['co2', 'CO2', 'ppm'], ['pm25', 'PM2.5', 'µg/m³'], ['pm10', 'PM10', 'µg/m³'], ['tvoc', 'tVOC', 'ppb'], ['tvoc_index', 'tVOC index', ''],
@@ -86,12 +86,12 @@ const AIR_VALUES = [
 // Known network data of the Tuya devices (docs/heat-pump.md); the battery sensors also report it
 // in their local readings.
 const TUYA = {
-    hp: { name: 'Heat pump', tuyaName: 'Heating pump', ip: '192.0.2.16', ver: '3.3', power: 'mains' },
-    valve: { name: 'Boiler valve relay', tuyaName: 'Boiler', ip: '192.0.2.12', ver: '3.5', power: 'mains' },
-    bypass: { name: 'Heat exchanger bypass', tuyaName: 'Off Heating exchange', ip: '192.0.2.14', ver: '3.4', power: 'mains' },
-    meter: { name: 'Heat pump power meter SA1', tuyaName: 'SA1 Wi-Fi Smart Power Transformer', ip: '192.0.2.15', ver: '3.5', power: 'mains' },
+    hp: { name: 'Heat pump', tuyaName: 'Heating pump', ip: '', ver: '3.3', power: 'mains' },
+    valve: { name: 'Boiler valve relay', tuyaName: 'Boiler', ip: '', ver: '3.5', power: 'mains' },
+    bypass: { name: 'Heat exchanger bypass', tuyaName: 'Off Heating exchange', ip: '', ver: '3.4', power: 'mains' },
+    meter: { name: 'Heat pump power meter SA1', tuyaName: 'SA1 Wi-Fi Smart Power Transformer', ip: '', ver: '3.5', power: 'mains' },
     acc: { name: 'Accumulator tank sensor', tuyaName: 'Accumulator tank temp', ip: '', ver: '', power: 'battery' },
-    plate: { name: 'Exchange plate sensor', tuyaName: 'Exchange plate', ip: '192.0.2.13', ver: '3.4', power: 'battery' }
+    plate: { name: 'Exchange plate sensor', tuyaName: 'Exchange plate', ip: '', ver: '3.4', power: 'battery' }
 };
 const ORDER = ['hp', 'valve', 'bypass', 'meter', 'acc', 'plate'];
 
