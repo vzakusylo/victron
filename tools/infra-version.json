@@ -1,5 +1,5 @@
 {
-  "i": 143,
+  "i": 144,
   "changes": [
     {
       "i": 1,
@@ -858,6 +858,12 @@
       "date": "2026-12-08",
       "pr": null,
       "what": "Guard grid control against stale readings and chart failures"
+    },
+    {
+      "i": 144,
+      "date": "2026-12-08",
+      "pr": null,
+      "what": "Review fixes: grid input validation, deploy gate, review verdict"
     }
   ]
 }

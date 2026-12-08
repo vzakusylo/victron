@@ -122,7 +122,6 @@ jobs:
       # R3: the review blocks the merge on a test failure or a High / Critical finding. A missing verdict
       # (the review did not finish) also fails, so an unreviewed PR never passes `review` by accident.
       - name: Review verdict gate
-        if: github.event_name == 'pull_request'
         run: |
           f="$RUNNER_TEMP/claude-verdict.txt"
           if [[ ! -s "$f" ]]; then

@@ -3,6 +3,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 
+test('the Claude review job applies the same verdict gate on both triggers', () => {
+    const workflow = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'claude-code-review.yml'), 'utf8');
+    assert.match(workflow, /github\.event_name == 'issue_comment'/);
+    assert.match(workflow, /- name: Review verdict gate\r?\n        run: \|/);
+});
+
 test('external workflow uses references are pinned to full commit SHAs', () => {
     const workflows = path.join(__dirname, '..', '.github', 'workflows');
     const unpinned = [];

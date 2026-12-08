@@ -76,8 +76,7 @@ jobs:
               node tools/gx/deploy-gate.js --force
               exit 0
             fi
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            node tools/gx/deploy-gate.js --scenarios
             exit 0
           fi
           git fetch --no-tags origin +refs/heads/master:refs/remotes/origin/master
