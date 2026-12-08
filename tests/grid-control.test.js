@@ -29,6 +29,65 @@ test('pure control returns setpoint, DVCC, VE.Bus and flags without changing inp
     assert.deepEqual(decideGrid(base, state), night);
 });
 
+const freshnessInputs = {
+    now: new Date('2026-11-12T23:00:00+01:00'), C: getConstants(),
+    highVoltageSettings: sanitizeHighVoltageSettings({ enabled: true, start: 55.2, release: 55, full: 55.4, exportGuardEnabled: true }),
+    batteryVoltage: 53, consumedAhDeficit: 200, previousGridSetpoint: 5000,
+    hasGridPowerReading: true, storedGridPowerW: 800, gridPowerSignedW: 800,
+    storedAcLoadPowerW: 1800, storedPvChargerPowerW: 0, solarGenerationW: 0,
+    manualDischargeStopVoltage: 52, storedExportGuard: {}, freshGrid: true
+};
+
+test('stale AC load pauses manual discharge without cancelling the request', () => {
+    const manualDischarge = { active: true };
+    const fresh = decideGrid({ ...freshnessInputs, freshLoad: true }, { manualDischarge });
+    const staleInputs = { ...freshnessInputs, freshLoad: false };
+    const stale = decideGrid(staleInputs, { manualDischarge });
+    const ordinary = decideGrid(staleInputs, { manualDischarge: { active: false } });
+    assert.equal(fresh.manualDischargeEnabled, true);
+    assert.equal(fresh.finalGridSetpoint, 740);
+    assert.notEqual(fresh.finalGridSetpoint, ordinary.finalGridSetpoint);
+    assert.deepEqual(stale.manualDischarge, manualDischarge);
+    assert.equal(stale.manualDischargeEnabled, false);
+    assert.equal(stale.finalGridSetpoint, ordinary.finalGridSetpoint);
+});
+
+test('stale grid CT neither adjusts nor activates the export guard', () => {
+    const state = { manualDischarge: { active: false } };
+    const active = { active: true, boostW: 500, since: '2026-11-12T21:59:00.000Z', lastAdjustTs: +freshnessInputs.now - 60000 };
+    const inactive = { active: false, boostW: 0, since: '', lastAdjustTs: 0 };
+    const inputs = { ...freshnessInputs, gridPowerSignedW: -600, storedGridPowerW: 0, storedExportGuard: active };
+    assert.ok(decideGrid(inputs, state).exportGuard.boostW > active.boostW);
+    assert.deepEqual([
+        decideGrid({ ...inputs, freshGrid: false }, state).exportGuard,
+        decideGrid({ ...inputs, freshGrid: false, storedExportGuard: inactive }, state).exportGuard
+    ], [active, inactive]);
+});
+
+test('live-chart write failure warns without suppressing raw control outputs', () => {
+    const now = freshnessInputs.now;
+    const tick = fail => {
+        const control = loadNode('01 Battery + Grid Controller.js');
+        control.run({ topic: 'battery-voltage', payload: 53 }, { now });
+        control.run({ topic: 'battery-consumed-ah', payload: -200 }, { now });
+        if (fail) {
+            const set = control.context.set;
+            control.context.set = (key, value) => {
+                if (key === 'gridLiveSetpoint') throw new Error('injected live-chart failure');
+                set(key, value);
+            };
+        }
+        return control.run({ topic: 'grid-control-tick' }, { now });
+    };
+    const healthy = tick(false);
+    assert.deepEqual(healthy.result.slice(0, 3).map(msg => msg.topic),
+        ['charge-current-limit', 'grid-setpoint', 'ac-input-current-limit']);
+    const failing = tick(true);
+    assert.ok(failing.warnings.some(warning => warning.includes('injected live-chart failure')));
+    assert.deepEqual(failing.result.slice(0, 4), healthy.result.slice(0, 4));
+    assert.deepEqual(failing.result.slice(10), healthy.result.slice(10));
+});
+
 test('legacy budgets and tariff context survive the split, including the first rollover', () => {
     const grid = loadGrid();
     const at = Date.parse('2026-10-25T02:00:00+02:00');

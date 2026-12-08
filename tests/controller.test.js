@@ -81,6 +81,7 @@ test('Constants page overrides reach the controller', () => {
 test('manual discharge uses its constants and stops at the stop voltage', () => {
     const run = (overrides) => {
         const c = controller({ voltage: 55, acLoad: 2000, overrides });
+        c.step({ topic: 'ac-load-power', payload: 2000 });
         return { c, out: outputs(c.step({ topic: 'manual-discharge', payload: true })) };
     };
     assert.equal(run().out.setpointW, 900, '2000 W load - 20 A x 55 V');

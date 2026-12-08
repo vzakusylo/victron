@@ -41,6 +41,8 @@ Updated 2026-12-07.
 
 ## 3. Production backlog
 
+- **GRID-FRESH-3** — in progress: `grid-fresh-3`. Pause manual discharge on stale load, freeze export-guard updates on stale CT, and isolate live-chart failures from control outputs.
+
 ### Plan 2026-12-07
 
 Speed up CI, Test GX and deploy feedback. Review the last 24 hours of logs daily; measure GX CPU, memory and slow

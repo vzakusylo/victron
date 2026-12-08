@@ -30,7 +30,7 @@ function decide({ protection, ...inputs } = {}, state = {}) {
         batteryVoltage: 54, consumedAhDeficit: 0, hasGridPowerReading: true,
         storedGridPowerW: 900, gridPowerSignedW: 900, storedAcLoadPowerW: 1000,
         storedPvChargerPowerW: 0, solarGenerationW: 0, manualDischargeStopVoltage: 54,
-        storedExportGuard: {}, ...inputs
+        storedExportGuard: {}, freshGrid: true, freshLoad: true, ...inputs
     }, { manualDischarge: { active: false }, voltageLimitActive: false, forceChargeLimiterActive: false, ...state });
 }
 
