@@ -41,8 +41,6 @@ Updated 2026-12-07.
 
 ## 3. Production backlog
 
-- **GRID-FRESH-3** — in progress: `grid-fresh-3`. Pause manual discharge on stale load, freeze export-guard updates on stale CT, and isolate live-chart failures from control outputs.
-
 ### Plan 2026-12-07
 
 Speed up CI, Test GX and deploy feedback. Review the last 24 hours of logs daily; measure GX CPU, memory and slow
@@ -316,6 +314,7 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
+- **GRID-FRESH-3** — #286, `d#303 · i#143`. Pause manual discharge on stale load, freeze export-guard updates on stale CT, and isolate live-chart failures from control outputs.
 - **GX-CPU-URGENT** — #284, `d#302 · i#142`. Bounded and cached the Files scan, moved Tuya polling into
   one long-lived child isolated from Node-RED, capped heat-pump retries at 60 seconds (room/Stua and SA1
   at five minutes), and added a CPU-pressure warning with recent top processes. Live before/after
