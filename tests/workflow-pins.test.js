@@ -3,6 +3,27 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 
+test('all artifact uploads set short retention, with Test GX images kept for one day', () => {
+    const workflows = path.join(__dirname, '..', '.github', 'workflows');
+    for (const file of fs.readdirSync(workflows).filter(name => /\.ya?ml$/.test(name))) {
+        const lines = fs.readFileSync(path.join(workflows, file), 'utf8').split(/\r?\n/);
+        for (const [index, line] of lines.entries()) {
+            const upload = /^(\s*)(?:-\s+)?['"]?uses['"]?:\s*['"]?actions\/upload-artifact@/i.exec(line);
+            if (!upload) continue;
+            const fields = [];
+            for (const next of lines.slice(index + 1)) {
+                if (/^\s*(?:#.*)?$/.test(next)) continue;
+                if (next.search(/\S/) < upload[1].length || /^\s*-\s/.test(next) && next.search(/\S/) === upload[1].length) break;
+                fields.push(next);
+            }
+            const retention = fields.map(field => /^\s+retention-days:\s*(\d+)\s*(?:#.*)?$/.exec(field)).filter(Boolean);
+            const max = fields.some(field => field.includes('test-gx-images.tar.zst')) ? 1 : 7;
+            assert.equal(retention.length, 1, `${file}:${index + 1}: add explicit artifact retention`);
+            assert.ok(Number(retention[0][1]) >= 1 && Number(retention[0][1]) <= max, `${file}:${index + 1}: retention must be 1–${max} days`);
+        }
+    }
+});
+
 test('the Claude review job applies the same verdict gate on both triggers', () => {
     const workflow = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'claude-code-review.yml'), 'utf8');
     assert.match(workflow, /github\.event_name == 'issue_comment'/);
