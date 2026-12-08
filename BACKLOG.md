@@ -41,6 +41,8 @@ Updated 2026-12-07.
 
 ## 3. Production backlog
 
+- **REVIEW-FIX-3** (in progress: `review-fix-3`): Grid current-limit input validation, stored high-voltage booleans, manual deploy scenario gate, and Claude comment verdict gate.
+
 ### Plan 2026-12-07
 
 Speed up CI, Test GX and deploy feedback. Review the last 24 hours of logs daily; measure GX CPU, memory and slow

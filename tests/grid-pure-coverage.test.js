@@ -22,6 +22,16 @@ const {
 
 const at = (hour, minute = 0, second = 0) => new Date(2026, 10, 12, hour, minute, second);
 const hv = extras => sanitizeHighVoltageSettings({ start: 55.2, release: 55, full: 55.4, ...extras });
+
+test('high voltage settings decode stored booleans and default unrecognized values per field', () => {
+    for (const value of [true, 'true', 1, '1']) assert.equal(hv({ forceChargeEnabled: value }).forceChargeEnabled, true);
+    for (const value of [false, 'false', 0, '0']) assert.equal(hv({ enabled: value }).enabled, false);
+    for (const value of [null, '', 'yes', 2, {}]) {
+        const parsed = hv({ enabled: value, forceChargeEnabled: value });
+        assert.equal(parsed.enabled, true);
+        assert.equal(parsed.forceChargeEnabled, false);
+    }
+});
 const manualDischarge = { active: true, source: 'test', startedAt: at(13).toISOString() };
 
 function decide({ protection, ...inputs } = {}, state = {}) {

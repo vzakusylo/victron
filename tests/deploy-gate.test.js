@@ -13,6 +13,28 @@ const ok = {
   headRepository: 'o/r', repository: 'o/r', headSha: SHA, masterSha: SHA,
 };
 
+test('manual scenario gate deploys only the dispatched SHA with a successful master push run', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gx-scenario-gate-'));
+  t.after(() => fs.rmSync(dir, { recursive: true }));
+  const env = { REPO: ok.repository, GITHUB_SHA: SHA, GITHUB_REF: 'refs/heads/master',
+    GITHUB_OUTPUT: path.join(dir, 'output') };
+  const green = { head_sha: SHA, head_repository: { full_name: env.REPO }, head_branch: 'master',
+    event: 'push', conclusion: 'success' };
+  const run = records => main(env, {
+    workflowRuns(...args) {
+      assert.deepEqual(args, [env.REPO, 'test-gx.yml', SHA, 'branch=master&event=push&status=success']);
+      return records;
+    },
+  }, '--scenarios');
+  for (const records of [[], [{ ...green, conclusion: 'failure' }], [{ ...green, head_sha: 'b'.repeat(40) }],
+    [{ ...green, head_branch: 'feature' }], [{ ...green, event: 'workflow_dispatch' }]]) {
+    assert.equal(run(records), 1);
+    assert.equal(fs.existsSync(env.GITHUB_OUTPUT), false);
+  }
+  assert.equal(run([green]), 0);
+  assert.equal(fs.readFileSync(env.GITHUB_OUTPUT, 'utf8'), `run=true\nsha=${SHA}\n`);
+});
+
 const forceChecks = {
   masterJobs(repo, workflow, sha) {
     assert.equal(repo, ok.repository);

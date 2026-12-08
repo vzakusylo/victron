@@ -9,16 +9,18 @@ code; **everything in the appendix is unverified**, and Medium / Low rows are no
 
 ## Checked High findings
 
-| # | Where | Finding | Result |
-|---|---|---|---|
-| 1 | `lib/grid/control.js:99` | Manual discharge load limit uses the stored AC load without checking `freshLoad` | Confirmed |
-| 2 | `lib/grid/control.js:253` | Export guard acts on a stored CT reading without checking `freshGrid` | Confirmed |
-| 3 | `01 Battery + Grid Controller.js:111-119` | Live-chart work runs before the return; if it throws, the tick sends no control commands | Confirmed (needs a throw) |
-| 4 | `lib/heat-pump/dhw-tick.js:134` | A stale device returns before the shower safety stop at line 185 | Confirmed (DHW, Priority 2) |
-| 5 | `lib/heat-pump/dhw-tick.js:330` | After 90 s the valve switches to the tank even if the compressor still runs | Confirmed, may be intended (DHW) |
-| 6 | `.github/workflows/deploy-gx-code.yml:79` | Manual non-force deploy skips the gate script | Confirmed in the gate step; owner approval still applies |
-| 7 | `.github/workflows/claude-code-review.yml:125` | Verdict gate runs only for `pull_request`, so a comment re-run can end green on "needs changes" | Confirmed |
-| 8 | `lib/heat-pump/curves.js:98` | A NaN outdoor value would pass the frost check | Low: no caller shown to pass NaN |
+| # | Where | Finding | Result | Status |
+|---|---|---|---|---|
+| 1 | `lib/grid/control.js:99` | Manual discharge load limit uses the stored AC load without checking `freshLoad` | Confirmed | Fixed in #286 (d#303) |
+| 2 | `lib/grid/control.js:253` | Export guard acts on a stored CT reading without checking `freshGrid` | Confirmed | Fixed in #286 (d#303) |
+| 3 | `01 Battery + Grid Controller.js:111-119` | Live-chart work runs before the return; if it throws, the tick sends no control commands | Confirmed (needs a throw) | Fixed in #286 (d#303) |
+| 4 | `lib/heat-pump/dhw-tick.js:134` | A stale device returns before the shower safety stop at line 185 | Confirmed (DHW, Priority 2) | Deferred (DHW, Priority 2) |
+| 5 | `lib/heat-pump/dhw-tick.js:330` | After 90 s the valve switches to the tank even if the compressor still runs | Confirmed, may be intended (DHW) | Deferred (DHW, Priority 2) |
+| 6 | `.github/workflows/deploy-gx-code.yml:79` | Manual non-force deploy skips the gate script | Confirmed in the gate step; owner approval still applies | Fixed in this PR |
+| 7 | `.github/workflows/claude-code-review.yml:125` | Verdict gate runs only for `pull_request`, so a comment re-run can end green on "needs changes" | Confirmed | Fixed in this PR |
+| 8 | `lib/heat-pump/curves.js:98` | A NaN outdoor value would pass the frost check | Low: no caller shown to pass NaN | Deferred (DHW, Priority 2) |
+| 9 | `lib/grid/helpers.js`, `lib/grid/hour-budget.js` | Invalid voltage or power can make the current limit permissive or non-finite | Use nominal voltage below 80% of nominal or for non-finite voltage; use the minimum 1 A for non-finite power | Fixed in this PR |
+| 10 | `lib/grid/helpers.js` | Stored strings `"false"` and `"0"` enable high-voltage options | Decode recognized boolean forms and use the field default for anything else | Fixed in this PR |
 
 ## Appendix: all raw High findings (unverified)
 

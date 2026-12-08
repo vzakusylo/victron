@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// Decides whether an automatic or manual force deploy may proceed.
+// Decides whether an automatic or manual deploy may proceed.
 // CLI: reads the triggering run and current master from env, then writes the
 // workflow outputs, a job summary and a ::warning when the deploy is skipped.
 const fs = require('node:fs');
@@ -61,7 +61,7 @@ const api = (...args) => exec('gh', ['api', ...args]);
 function workflowRuns(repo, workflow, sha, parameters, readApi = api) {
   return lines(readApi('--paginate',
     `repos/${repo}/actions/workflows/${workflow}/runs?head_sha=${sha}&${parameters}&per_page=100`,
-    '--jq', '.workflow_runs[] | {id, head_sha, head_repository, pull_requests, event, head_branch} | @json'))
+    '--jq', '.workflow_runs[] | {id, head_sha, head_repository, pull_requests, event, head_branch, conclusion} | @json'))
     .map(JSON.parse)
     .filter(run => run.head_sha === sha && run.head_repository?.full_name === repo);
 }
@@ -128,6 +128,7 @@ function newerAutomaticRunIds(runs, runNumber) {
 }
 
 const sources = {
+  workflowRuns,
   masterJobs,
   reviewPassed,
   isAncestor: (sha, tip) => {
@@ -164,6 +165,21 @@ function recheck(input, lookup, { retry, runId, runNumber }) {
 }
 
 function main(env = process.env, lookup = sources, phase) {
+  if (phase === '--scenarios') {
+    const sha = env.GITHUB_SHA;
+    if (env.GITHUB_REF !== 'refs/heads/master' || !validSha(sha)) {
+      console.error('::error::Scenario deploy must be dispatched from master with a valid SHA.');
+      return 1;
+    }
+    const runs = lookup.workflowRuns(env.REPO, 'test-gx.yml', sha, 'branch=master&event=push&status=success');
+    if (!runs.some(run => run.head_sha === sha && run.head_repository?.full_name === env.REPO &&
+      run.head_branch === 'master' && run.event === 'push' && run.conclusion === 'success')) {
+      console.error(`::error::No successful Test GX scenarios master push run for ${sha}.`);
+      return 1;
+    }
+    append(env.GITHUB_OUTPUT, `run=true\nsha=${sha}\n`);
+    return 0;
+  }
   if (phase === '--force') {
     const result = decideForce({ headSha: env.GITHUB_SHA, masterSha: env.MASTER_SHA, repository: env.REPO }, lookup);
     if (!result.deploy) {

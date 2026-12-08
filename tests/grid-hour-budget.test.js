@@ -6,9 +6,21 @@ const { loadNode } = require('./harness');
 
 const lib = name => readFileSync(join(__dirname, '..', 'lib', 'grid', `${name}.js`), 'utf8');
 const { household } = require('./fixtures/loads/generate');
-const { C, planGridHour, gridBudgetCurrentLimit, checkGridHour } = new Function(
-    `${lib('constants')}\n${lib('helpers')}\n${lib('hour-budget')}\nreturn { C: getConstants(), planGridHour, gridBudgetCurrentLimit, checkGridHour };`
+const { C, planGridHour, gridBudgetCurrentLimit, checkGridHour, getGridCurrentForSetpoint } = new Function(
+    `${lib('constants')}\n${lib('helpers')}\n${lib('hour-budget')}\nreturn { C: getConstants(), planGridHour, gridBudgetCurrentLimit, checkGridHour, getGridCurrentForSetpoint };`
 )();
+
+test('both grid current caps use nominal voltage for invalid readings and 1 A for invalid power', () => {
+    for (const limit of [(watts, volts) => getGridCurrentForSetpoint(watts, C, volts),
+        (watts, volts) => gridBudgetCurrentLimit({ tight: false, spareWh: 100 }, watts, volts, C)]) {
+        const nominal = limit(2300, C.GRID_NOMINAL_VOLTAGE);
+        for (const volts of [0, -230, NaN, Infinity, C.GRID_NOMINAL_VOLTAGE * 0.8 - 1]) {
+            assert.equal(limit(2300, volts), nominal);
+        }
+        assert.ok(limit(2300, C.GRID_NOMINAL_VOLTAGE * 0.8) > nominal);
+        assert.equal(limit(NaN, C.GRID_NOMINAL_VOLTAGE), 1);
+    }
+});
 const input = {
     second: 0, allowanceWh: 4950, usedWh: 0, measuredW: 200, writtenW: 4950,
     loadW: 800, inverterMaxW: 3300, saturated: false, volts: 230
