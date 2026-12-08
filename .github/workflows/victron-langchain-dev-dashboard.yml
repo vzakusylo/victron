@@ -64,7 +64,7 @@ jobs:
         with:
           name: dev-loop-dry-run-log
           path: dev-loop-dry-run.log
-          retention-days: 14
+          retention-days: 7
       - name: Smoke test enabled dashboard
         if: steps.install.outputs.dashboard_enabled == 'true'
         run: |

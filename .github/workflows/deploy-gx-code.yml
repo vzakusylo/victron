@@ -322,7 +322,7 @@ jobs:
             ${{ runner.temp }}/gx-deploy-public-summary.json
             ${{ runner.temp }}/gx-post-deploy-health.json
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 7
 
       - name: Remove SSH key material
         if: always()

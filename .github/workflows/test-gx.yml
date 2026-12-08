@@ -213,7 +213,7 @@ jobs:
           name: ${{ steps.bundle.outputs.name }}
           path: ${{ runner.temp }}/test-gx-images.tar.zst
           compression-level: 0
-          retention-days: 7
+          retention-days: 1
           if-no-files-found: error
 
   # Keep the matrix jobs present even on docs-only PRs.
@@ -346,7 +346,7 @@ jobs:
         with:
           name: test-gx-logs-${{ github.run_attempt }}-${{ strategy.job-index }}
           path: test-gx-artifacts/
-          retention-days: 14
+          retention-days: 7
           if-no-files-found: error
 
   scenarios:
