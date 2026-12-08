@@ -106,14 +106,25 @@ if (msg.topic === "grid-live-second" && !budgetTick) {
 // #include lib/grid/decision-stage.js
 
 const legacy = budgetTick ? undefined : gridBookkeepingSeed();
-context.set("gridLiveSetpoint", { at: nowTs, value: decision?.finalGridSetpoint ?? null,
-    forceChargeTierHold: Boolean(decision?.forceChargeTierGuard) });
-if (msg.topic === CADENCE_TOPIC) gridLiveTick(decision, nowTs);
+try {
+    context.set("gridLiveSetpoint", { at: nowTs, value: decision?.finalGridSetpoint ?? null,
+        forceChargeTierHold: Boolean(decision?.forceChargeTierGuard) });
+    if (msg.topic === CADENCE_TOPIC) gridLiveTick(decision, nowTs);
+}
+catch (error) {
+    node.warn(`Grid live chart sampling failed: ${error}`);
+}
 const { commands, urgentCommands, alarm, logMessage, dashboard } = gridOutputStage(decision, hourKey, waiting, now, nowTs);
-if (budgetTick) gridLiveSecondsTick(now, nowTs);
-const live = context.get("gridLiveModel");
-if (dashboard && live && context.get("gridLivePublished") !== live.points.at(-1)?.at) {
-    context.set("gridLivePublished", live.points.at(-1)?.at);
-    dashboard.payload.gridLive = { ...live, seconds: gridLiveHighResolution(live) };
+try {
+    if (budgetTick) gridLiveSecondsTick(now, nowTs);
+    const live = context.get("gridLiveModel");
+    const latestAt = live?.points.at(-1)?.at;
+    if (dashboard && live && context.get("gridLivePublished") !== latestAt) {
+        dashboard.payload.gridLive = { ...live, seconds: gridLiveHighResolution(live) };
+        context.set("gridLivePublished", latestAt);
+    }
+}
+catch (error) {
+    node.warn(`Grid live chart publication failed: ${error}`);
 }
 return gridOutputMessages(commands, alarm, budgetTick ? null : gridBookkeepingTick(), logMessage, dashboard, urgentCommands);
