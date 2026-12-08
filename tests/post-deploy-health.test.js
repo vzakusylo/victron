@@ -484,3 +484,11 @@ test('Health page uses the latest saved checks and exposes neither raw file erro
     assert.equal(widget.fwdInMessages, false);
     assert.deepEqual(flows.find(n => n.id === 'health-poll-01').wires, [['health-read-01']]);
 });
+
+test('public report redaction hides passwords after short options and opaque tokens', () => {
+    const { redactDiagnostic } = require('../tools/gx/post-deploy-health.js');
+    for (const raw of ['mosquitto_pub --passwd hunter2secret -t x', 'curl -p hunter2secret', 'connect failed tok AbCdEf0123456789AbCdEf0123456789']) {
+        const out = redactDiagnostic(raw);
+        assert.ok(!/hunter2secret|AbCdEf0123456789AbCdEf/.test(out), out);
+    }
+});

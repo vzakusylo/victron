@@ -1,5 +1,5 @@
 {
-  "i": 146,
+  "i": 147,
   "changes": [
     {
       "i": 1,
@@ -876,6 +876,12 @@
       "date": "2026-12-08",
       "pr": null,
       "what": "Scrub private LAN details from docs, tests and tools"
+    },
+    {
+      "i": 147,
+      "date": "2026-12-08",
+      "pr": null,
+      "what": "Harden tooling output for the public repo"
     }
   ]
 }

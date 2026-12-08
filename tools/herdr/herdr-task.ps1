@@ -39,7 +39,12 @@ if (-not $Effort) { $Effort = $tc.effort }
 function Invoke-Herdr {
   $out = & herdr @args 2>&1 | Out-String
   if ($LASTEXITCODE -ne 0) {
-    $failure = [InvalidOperationException]::new("herdr $($args -join ' ') failed:`n$out")
+    # Name only the herdr verb and the error code: the full arguments and output can hold the prompt text.
+    $code = ($out | ConvertFrom-Json -ErrorAction SilentlyContinue).error.code
+    $message = ($out | ConvertFrom-Json -ErrorAction SilentlyContinue).error.message
+    if (-not $message) { $message = '(no error message)' }
+    if ($message.Length -gt 200) { $message = $message.Substring(0, 200) + '...' }
+    $failure = [InvalidOperationException]::new("herdr $(@($args)[0..1] -join ' ') failed ($code): $message")
     $failure.Data['HerdrCode'] = ($out | ConvertFrom-Json -ErrorAction SilentlyContinue).error.code
     throw $failure
   }

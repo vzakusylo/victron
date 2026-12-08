@@ -38,6 +38,7 @@ function prepare(snapshotFile, output) {
         wire:{id:'dv-fn-01',before:old.has('temps-record-01')?byId.get('dv-fn-01').wires:[['dv-page-01'],['dv-exec-01']],value:byId.get('dv-fn-01').wires} };
     const plan = { expectRev:live.rev, source:'local:'+hash(JSON.stringify(content)), content };
     fs.writeFileSync(output,JSON.stringify(plan),{mode:0o600});
+    fs.chmodSync(output,0o600); // mode applies only on create: tighten a reused plan file too (it embeds private files)
     console.log('Prepared '+plan.source+'; '+Object.keys(patch).length+' existing nodes, '+newNodes.length+' new nodes');
 }
 async function deploy(file) {

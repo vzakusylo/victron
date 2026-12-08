@@ -110,8 +110,10 @@ function redactDiagnostic(value = '') {
     // Sanitize before truncating so a credential crossing the preview boundary cannot leak.
     const clean = value.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\p{C}\s]+/gu, ' ').trim()
         .replace(/(?:-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|(?:\bssh-(?:rsa|ed25519)|\becdsa-sha2-[\w-]+)\s+\S+).*$/i, '[redacted key]')
-        .replace(/((?:\b(?:[\w-]*(?:password|passwd|secret|token|credential|local[_ -]?key|api[_ -]?key|private[_ -]?key|access[_ -]?key)|authorization|cookie|key|pwd)["']?\s*[:=]\s*|\b(?:bearer|basic)\s+|--(?:password|token|api-key|private-key)\s+)).*$/i,
+        .replace(/((?:\b(?:[\w-]*(?:password|passwd|secret|token|credential|local[_ -]?key|api[_ -]?key|private[_ -]?key|access[_ -]?key)|authorization|cookie|key|pwd)["']?\s*[:=]\s*|\b(?:bearer|basic)\s+|--?(?:password|passwd|pass|pwd|secret|token|key|api-key|private-key|auth)(?:=|\s+)|-p\s+)).*$/i,
             '$1[redacted]')
+        // Any long opaque run (keys, tokens, hashes in an unknown format) is treated as a credential in the public report.
+        .replace(/[A-Za-z0-9+/_-]{24,}={0,2}/g, '[redacted token]')
         .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi, '[redacted URL]')
         .replace(/\b[\w.+-]+@[\w.:-]+/g, '[redacted address]')
         .replace(/\bSHA256:[A-Za-z0-9+/=]+/gi, '[redacted fingerprint]')
@@ -529,5 +531,5 @@ if (require.main === module) main(process.env).then(code => { process.exitCode =
     process.exitCode = 1;
 });
 
-module.exports = { logTime, readLog, logStats, evaluate, sourceLabels, runWindow, sampleRemote, completionFor, validate,
+module.exports = { redactDiagnostic, logTime, readLog, logStats, evaluate, sourceLabels, runWindow, sampleRemote, completionFor, validate,
     healthDiagnostics, formatDiagnostics };

@@ -76,7 +76,5 @@ while ($clock.Elapsed -lt $limit) {
 }
 
 "RESULT timeout after $MaxHours h"
-if ($pane) {
-    herdr pane read $pane --lines 20
-    if ($LASTEXITCODE -ne 0) { throw "herdr pane read failed for $pane (exit $LASTEXITCODE)." }
-}
+# Do not copy the pane into this output: it can show command output with secrets. Read it in Herdr instead.
+if ($pane) { "Read the worker pane with: tools/herdr/herdr-task.ps1 read $Branch" }
