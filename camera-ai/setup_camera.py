@@ -8,7 +8,7 @@ CONFIG = Path(__file__).parent / "config" / "camera.json"
 
 def main() -> None:
     old = json.loads(CONFIG.read_text("utf-8")) if CONFIG.exists() else {}
-    host = input(f"Camera IP [{old.get('host', '192.0.2.21')}]: ").strip() or old.get("host", "192.0.2.21")
+    host = input(f"Camera IP [{old.get('host', '')}]: ").strip() or old.get("host", "")
     user = input("Camera account username: ").strip()
     password = getpass.getpass("Camera account password: ")
     cfg = {

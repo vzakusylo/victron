@@ -84,7 +84,7 @@ test('stops (exit 3) when a token is left in flows.json or in tools/', () => {
 
 test('compressed recorder and day logs survive sanitization and are scanned after decompression', () => {
   const zlib = require('node:zlib');
-  const ip = '192.0.2.26';
+  const ip = '192.0.2.123';
   const logs = {
     'heatpump/2099-01-01/00.csv.gz': '#hp1 t,st,108\n0,C,46\n# ' + ip + '\n',
     'air/2099-01-01.csv.gz': '01:00:00,400,0,0,30,21,45\n',
@@ -124,7 +124,7 @@ test('sanitizer fails closed on a Tuya device with no proxy model', () => {
 
 test('Tuya comparison source is sanitized and scanned even when a field is removed from the proxy', () => {
   const nodes = [
-    { id: 'broker', type: 'mqtt-broker', broker: '192.0.2.10', port: '1883' },
+    { id: 'broker', type: 'mqtt-broker', broker: '192.0.2.94', port: '1883' },
     { id: 'hp-tuya-pump-01', type: 'tuya-smart-device', deviceId: 'fake-pump', deviceKey: 'private-key-for-test', wires: [[], []] },
   ];
   const tar = makeBackup('tuya-source-safe', { '.node-red/flows.json': JSON.stringify(nodes) });

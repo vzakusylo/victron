@@ -8,7 +8,7 @@
   Needs SSH on LAN enabled and a root password set (docs/rpi-venus-pi4.md). You type the root
   password once, in this terminal; the script never sees it.
 .EXAMPLE
-  .\install-ssh-key.ps1 -VenusHost 192.0.2.19
+  .\install-ssh-key.ps1 -VenusHost <venus-pi-ip>
 #>
 param(
   [Parameter(Mandatory)][string]$VenusHost,

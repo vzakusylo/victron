@@ -16,7 +16,7 @@ const original = [
     { id: 'broker', type: 'mqtt-broker', broker: 'mosquitto', port: '1883', usetls: false },
     ...Object.entries(DEVICES).map(([id, device]) => ({
         id, type: 'tuya-smart-device', z: 'tab', name: device,
-        deviceId: 'fake-' + device, deviceKey: 'not-for-proxy', deviceIp: '192.0.2.10',
+        deviceId: 'fake-' + device, deviceKey: 'not-for-proxy', deviceIp: '192.0.2.94',
         wires: [[device + '-topic'], [device + '-topic']], eventMode: 'event-both',
     })),
     { id: 'untouched', type: 'function', func: 'return msg;', wires: [[]] },
@@ -35,7 +35,7 @@ test('Tuya transformation preserves IDs and two output wires, strips native devi
         assert.deepEqual(proxy.wires.slice(0, 2), original.find(n => n.id === id).wires);
         assert.deepEqual(proxy.wires[2], [id + '-mqtt-out']);
         assert.ok(!('deviceKey' in proxy) && !('deviceIp' in proxy));
-        assert.ok(!proxy.func.includes('192.0.2.10') && !proxy.func.includes('not-for-proxy'));
+        assert.ok(!proxy.func.includes('192.0.2.94') && !proxy.func.includes('not-for-proxy'));
         for (const kind of ['data', 'state']) {
             const input = a.flows.find(n => n.id === id + '-mqtt-' + kind);
             assert.equal(input.topic, 'tuya/' + device + '/' + kind);
@@ -46,7 +46,7 @@ test('Tuya transformation preserves IDs and two output wires, strips native devi
     assert.deepEqual(original[1].wires, [['pump-topic'], ['pump-topic']]);
     assert.throws(() => transformTuya([...original, { id: 'new-tuya', type: 'tuya-smart-device' }]), /Unmodelled/);
     assert.throws(() => transformTuya([...original, { id: 'hp-tuya-pump-01-mqtt-out', type: 'function' }]), /collision/);
-    assert.throws(() => transformTuya(original.map(n => n.type === 'mqtt-broker' ? { ...n, broker: '192.0.2.10' } : n)), /mosquitto/);
+    assert.throws(() => transformTuya(original.map(n => n.type === 'mqtt-broker' ? { ...n, broker: '192.0.2.94' } : n)), /mosquitto/);
     assert.throws(() => transformTuya(original.map(n => n.id === 'hp-tuya-pump-01' ? { ...n, deviceId: '${UNRESOLVED}' } : n)), /Unresolved/);
 });
 

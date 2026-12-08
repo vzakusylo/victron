@@ -13,8 +13,8 @@ PATH is under settings/0, e.g. Settings/System/SSHLocal. `read` without paths sh
 settings (AccessLevel, SSHLocal, SecurityProfile).
 
 First-time setup of a fresh device (see docs/rpi-venus-pi4.md):
-  venus_mqtt.py 192.0.2.19 write Settings/System/AccessLevel 2    # 2 = Superuser
-  venus_mqtt.py 192.0.2.19 write Settings/System/SSHLocal 1       # SSH on LAN
+  venus_mqtt.py <venus-pi-ip> write Settings/System/AccessLevel 2    # 2 = Superuser
+  venus_mqtt.py <venus-pi-ip> write Settings/System/SSHLocal 1       # SSH on LAN
 """
 import base64
 import json

@@ -4,8 +4,8 @@ How the Venus OS test Pi (Raspberry Pi 4 Model B, 2 GB) was set up on 5 Dec 2026
 stock image so it boots from a **4 GB** card. The Pi is a test device. It is not the live Cerbo GX and
 runs none of this repo's flows. Scripts: [`tools/rpi-venus/`](../tools/rpi-venus/).
 
-Test Pi: Venus OS Large v3.85, DIR network, Ethernet DHCP `192.0.2.19` (MAC `98:FE:54:48:84:EE`),
-Wi-Fi `<wifi-ssid>` (MAC `98:FE:54:48:84:F0`, `192.0.2.24`, reserved in the router as `venus-pi4`:
+Test Pi: Venus OS Large v3.85, DIR network, Ethernet DHCP `<venus-pi-ip>` (MAC `98:FE:54:48:84:EE`),
+Wi-Fi `<wifi-ssid>` (MAC `98:FE:54:48:84:F0`, `<venus-pi-ip-2>`, reserved in the router as `venus-pi4`:
 Connections Setup → LAN → Static IP Addresses), VRM portal id
 `98fe544884ee`. Remote Console: `http://<pi-ip>/gui-v2`.
 

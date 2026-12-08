@@ -10,7 +10,7 @@ const { diffSnapshots } = require('../tools/gx/compare.js');
 const { applyMap, parseMap } = require('../tools/test-gx/live-map.js');
 
 const DEVICE = 'bf1234567890abcdef12ab';
-const IP = '192.0.2.29';
+const IP = '192.0.2.50';
 const MAIL = 'owner@gmail.com';
 const FLOW = [
     { id: 't1', type: 'tab', label: 'grid' },
@@ -73,10 +73,10 @@ test('a device added on the GX after the backup is reported as not in map', () =
     const { root, run, mapFile } = build();
     try {
         assert.strictEqual(run.status, 0, run.stderr);
-        const flow = FLOW.concat([{ id: 'f2', type: 'function', z: 't1', func: "const other = 'bf9999999999abcdef34cd'; const ip = '192.0.2.27';" }]);
+        const flow = FLOW.concat([{ id: 'f2', type: 'function', z: 't1', func: "const other = 'bf9999999999abcdef34cd'; const ip = '192.0.2.77';" }]);
         const mapped = applyMap(snapshot(flow, 'r1', { raw: true }), parseMap(fs.readFileSync(mapFile, 'utf8')));
         assert.deepStrictEqual(mapped.unmapped, { id: 1, ip: 1 });
-        const image = snapshot([{ id: 'f9', type: 'function', func: "// LAN example 192.0.2.27" }], 'r1');
+        const image = snapshot([{ id: 'f9', type: 'function', func: "// LAN example 192.0.2.77" }], 'r1');
         const again = applyMap(snapshot(flow, 'r1', { raw: true }), parseMap(fs.readFileSync(mapFile, 'utf8')), image);
         assert.deepStrictEqual(again.unmapped, { id: 1 }, 'a value the image already has unchanged is not new');
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
@@ -85,7 +85,7 @@ test('a device added on the GX after the backup is reported as not in map', () =
 test('Qingping MAC aliases and MQTT test endpoint map consistently without hiding other broker changes', () => {
     const flow = FLOW.concat([
         { id: 'air', type: 'function', func: "const AIR = { mac: 'AABBCCDDEEFF' }; // AA:BB:CC:DD:EE:FF" },
-        { id: 'mqtt', type: 'mqtt-broker', broker: '192.0.2.10', port: '8883', usetls: true, tls: 'real-tls', clientid: 'test-client' },
+        { id: 'mqtt', type: 'mqtt-broker', broker: '192.0.2.94', port: '8883', usetls: true, tls: 'real-tls', clientid: 'test-client' },
     ]);
     const { root, out, run, mapFile } = build(flow);
     try {

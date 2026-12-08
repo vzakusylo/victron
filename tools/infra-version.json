@@ -1,5 +1,5 @@
 {
-  "i": 145,
+  "i": 146,
   "changes": [
     {
       "i": 1,
@@ -870,6 +870,12 @@
       "date": "2026-12-08",
       "pr": null,
       "what": "Pin review workflow actions for the public repo"
+    },
+    {
+      "i": 146,
+      "date": "2026-12-08",
+      "pr": null,
+      "what": "Scrub private LAN details from docs, tests and tools"
     }
   ]
 }

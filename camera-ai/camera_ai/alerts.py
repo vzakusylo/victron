@@ -4,7 +4,7 @@ grid-control-config/email.json on the GX; no mail password on this PC).
 
 Config (config/camera.json, optional):
   "alerts": {"enabled": true, "labels": ["person"], "cooldown_min": 10,
-             "gx": "root@192.0.2.20", "ssh_key": "~/.ssh/id_ed25519_cerbo"}
+             "gx": "root@<gx-lan-ip>", "ssh_key": "~/.ssh/id_ed25519_cerbo"}
 """
 import json
 import os
@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 DEFAULTS = {"enabled": True, "labels": ["person"], "cooldown_min": 10,
-            "gx": "root@192.0.2.20", "ssh_key": "~/.ssh/id_ed25519_cerbo"}
+            "gx": os.environ.get("CAMERA_AI_GX_SSH", ""), "ssh_key": "~/.ssh/id_ed25519_cerbo"}
 MAIL_TOOL = "/data/home/nodered/tools/send-mail.js"
 RU = {"sound": "громкий звук", "person": "человек", "car": "машина", "truck": "грузовик", "bus": "автобус", "bicycle": "велосипед",
       "motorcycle": "мотоцикл", "dog": "собака", "cat": "кошка", "bird": "птица", "horse": "лошадь"}
@@ -87,7 +87,7 @@ class Mailer:
 
     def on_event(self, ev: dict, event_dir: Path) -> None:
         """Watcher callback (after the description). Sends for the configured labels with a cooldown."""
-        if not self.cfg["enabled"]:
+        if not self.cfg["enabled"] or not self.cfg["gx"]:  # no GX target configured: alerts stay off
             return
         hit = [l for l in ev.get("labels", []) if l in self.cfg["labels"]]
         if not hit or time.time() - self.last_sent < self.cfg["cooldown_min"] * 60:

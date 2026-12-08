@@ -150,10 +150,10 @@ test('UTCP control: refused with 403 while the control switch is off; read tools
 
 test('UTCP control: the audit IP is req.ip, a forged X-Forwarded-For is ignored', () => {
     const headers = { authorization: 'Bearer ' + TOKEN, host: 'gx', 'x-forwarded-for': '6.6.6.6', 'x-real-ip': '7.7.7.7' };
-    const r = call(server(), 'POST', 'force_boiler_run', { confirm: true }, { headers, ip: '::ffff:192.0.2.28' });
+    const r = call(server(), 'POST', 'force_boiler_run', { confirm: true }, { headers, ip: '::ffff:192.0.2.20' });
     assert.equal(status(r), 200);
     const text = r[1][1].payload.text;
-    assert.match(text, /\(from 192\.168\.1\.20\)/);
+    assert.match(text, /\(from 192\.0\.2\.20\)/);
     assert.ok(!text.includes('6.6.6.6') && !text.includes('7.7.7.7'));
 });
 

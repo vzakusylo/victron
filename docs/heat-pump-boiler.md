@@ -49,12 +49,12 @@ R1–R16, review of the old cloud behaviour, the d#130 design),
 
 | Device | DP | Used for |
 |---|---|---|
-| Heat pump (Tuya, local, 192.0.2.16) | 101 return, 102 supply, 103 outdoor, 104 discharge, 108 tank, 112 current, 115 Hz, 116 fan | readings (every poll / push) |
+| Heat pump (Tuya, local, <tuya-device-ip>) | 101 return, 102 supply, 103 outdoor, 104 discharge, 108 tank, 112 current, 115 Hz, 116 fan | readings (every poll / push) |
 | Heat pump | 132 P22 curve on / off | kept **on**; written only if it is found off |
 | Heat pump | 133 P23 ambient point (0–40), 134 P24 coefficient (1–30) | **the only values the controller writes for the supply** |
 | Heat pump | 2 mode | Silent / Smart (Powerful only if allowed) |
-| Valve relay (192.0.2.12, Tuya 3.5) | 1: ON = tank, OFF = heating | DHW / heating |
-| Bypass relay (192.0.2.14) | 1: ON = exchanger bypassed | defrost |
+| Valve relay (<boiler-ip>, Tuya 3.5) | 1: ON = tank, OFF = heating | DHW / heating |
+| Bypass relay (<tuya-device-ip>) | 1: ON = exchanger bypassed | defrost |
 
 The pump's curve: **supply set point = 20 + P24 / 10 × (P23 − outdoor)**, limited to 20…60 °C
 (the pump limits heating to 55 °C). With P22 on the pump does **not** report this value in DP 125

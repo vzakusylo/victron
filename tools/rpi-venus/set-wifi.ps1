@@ -9,7 +9,7 @@
   "Method Connect ... doesn't exist" although the connection works.
   Needs key login (install-ssh-key.ps1).
 .EXAMPLE
-  .\set-wifi.ps1 -VenusHost 192.0.2.19 -Ssid <wifi-ssid>
+  .\set-wifi.ps1 -VenusHost <venus-pi-ip> -Ssid <wifi-ssid>
 .NOTES
   While the Ethernet cable is plugged in on the same subnet, the Wi-Fi address usually does not
   answer from the LAN (replies leave via eth0). Test the Wi-Fi address after unplugging the cable.
