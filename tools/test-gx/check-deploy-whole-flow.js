@@ -10,9 +10,9 @@ const { promisify, isDeepStrictEqual } = require('node:util');
 const { once } = require('node:events');
 const { adoptInputs, incidentLive, assertAdoptedInputsReport } = require('./deploy-drift-fixture');
 
-const BASE = '0c1b770';
+const BASE = '78ddbfb';
 // origin/master at the time of the incident; pinned so the regression stays reproducible.
-const TARGET = 'c933b9c534fc2faacc909b495d2b4f7f29f2db6b';
+const TARGET = 'd052d61be5edfc23a8e5f628bf3bdaab7e8aa680';
 const BROKER = 'air-broker-01';
 const credentials = { user: 'test-user', password: 'test-password' };
 const maxBuffer = 1 << 24;

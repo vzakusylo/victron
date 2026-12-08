@@ -1,5 +1,5 @@
 {
-  "i": 147,
+  "i": 148,
   "changes": [
     {
       "i": 1,
@@ -882,6 +882,12 @@
       "date": "2026-12-08",
       "pr": null,
       "what": "Harden tooling output for the public repo"
+    },
+    {
+      "i": 148,
+      "date": "2026-12-08",
+      "pr": null,
+      "what": "Repoint pinned commits after the history rewrite"
     }
   ]
 }

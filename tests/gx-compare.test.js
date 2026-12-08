@@ -47,7 +47,7 @@ test('flow node order is ignored', t => {
 });
 
 test('incident replay accepts twelve adopted fields and reports only intended input rewires', t => {
-    const ref = '0c1b770';
+    const ref = '78ddbfb';
     const git = (...args) => execFileSync('git', args, { cwd: ROOT, maxBuffer: 1 << 24 });
     if (git('rev-parse', '--is-shallow-repository').toString().trim() === 'true' &&
         spawnSync('git', ['cat-file', '-e', `${ref}^{commit}`], { cwd: ROOT }).status !== 0) {

@@ -152,7 +152,7 @@ node ids added, removed, rewired and patched, generated from git, for informatio
    - `nodes` restarts only changed nodes (use a counter node).
 3. **Whole-flow deploy behind the drift gate** (`i#`): the new `deploy.js` path, the `adopt` / `overwrite` inputs and
    the docs (`docs/gx-deploy.md`). Remove the opt-in inputs. Run it first as a dry run against the GX on d#217: the
-   drift gate must say "equal to 0c1b770" (the earlier dry runs already proved the GX-only lines match that record).
+   drift gate must say "equal to 78ddbfb" (the earlier dry runs already proved the GX-only lines match that record).
 4. **WAIT means retry later** for automatic runs (`i#`).
 5. **Read-only editor** (C): test `adminAuth` `read` on Test GX, then the owner applies it to the live GX settings.
    The live GX is the owner's call (Rule 6).

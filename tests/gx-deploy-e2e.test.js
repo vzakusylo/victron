@@ -348,7 +348,7 @@ test('a verification health read failure rolls back with the accepted revision',
 
 test('planner reports live-to-target changes, accepts adopted drift and rejects other drift', async t => {
     const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim();
-    const refs = ['0c1b770', 'c933b9c534fc2faacc909b495d2b4f7f29f2db6b'];
+    const refs = ['78ddbfb', 'd052d61be5edfc23a8e5f628bf3bdaab7e8aa680'];
     if (git('rev-parse', '--is-shallow-repository') === 'true' &&
         refs.some(ref => spawnSync('git', ['cat-file', '-e', `${ref}^{commit}`], { cwd: ROOT }).status !== 0)) {
         return t.skip('historical replay requires the full Git history (covered by Check and Test GX)');
