@@ -41,8 +41,6 @@ Updated 2026-12-07.
 
 ## 3. Production backlog
 
-- **REVIEW-FIX-3** (in progress: `review-fix-3`): Grid current-limit input validation, stored high-voltage booleans, manual deploy scenario gate, and Claude comment verdict gate.
-
 ### Plan 2026-12-07
 
 Speed up CI, Test GX and deploy feedback. Review the last 24 hours of logs daily; measure GX CPU, memory and slow
@@ -315,6 +313,8 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+- **REVIEW-FIX-3** (#287, d#304, i#144): Grid current-limit input validation, stored high-voltage booleans, manual deploy scenario gate, and Claude comment verdict gate. DHW findings deferred to Priority 2.
 
 - **GRID-FRESH-3** — #286, `d#303 · i#143`. Pause manual discharge on stale load, freeze export-guard updates on stale CT, and isolate live-chart failures from control outputs.
 - **GX-CPU-URGENT** — #284, `d#302 · i#142`. Bounded and cached the Files scan, moved Tuya polling into
