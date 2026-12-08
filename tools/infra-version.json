@@ -1,5 +1,5 @@
 {
-  "i": 144,
+  "i": 145,
   "changes": [
     {
       "i": 1,
@@ -864,6 +864,12 @@
       "date": "2026-12-08",
       "pr": null,
       "what": "Review fixes: grid input validation, deploy gate, review verdict"
+    },
+    {
+      "i": 145,
+      "date": "2026-12-08",
+      "pr": null,
+      "what": "Pin review workflow actions for the public repo"
     }
   ]
 }
