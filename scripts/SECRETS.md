@@ -32,6 +32,12 @@ The upload directory `.secrets/` is private and git-ignored.
 | `SECRETFILE__CONFIG_USERS_JSON` | `.node-red/.config.users.json` | Editor/user state; recovery only |
 | `SECRETFILE_VENUS_SETTINGS_JS` | `/usr/lib/node_modules/node-red/venus-settings.js` | Firmware settings reference; backup only |
 
+**Air monitor MAC (d#306, no GitHub secret):** `grid-control-config/air-monitor.json` holds
+`{ "mac": "AA:BB:CC:DD:EE:FF" }` (owner `nodered`, mode 600). At Node-RED start `loadEnvironment` in
+[`victron-secrets.js`](../tools/victron-secrets.js) puts it in `VICTRON_AIR_MONITOR_MAC`; node 50 shows the Air
+monitor card only for that MAC. Without the file the card says the MAC is not set. A changed file needs a Node-RED
+restart. Keep a copy in the private repo's encrypted secrets, not here.
+
 These 14 entries represent 11 files. The normal installer writes the seven active
 files, not the four recovery/reference files. Overwriting encrypted credentials or
 their runtime secret independently of the matching deployed flow can make existing
