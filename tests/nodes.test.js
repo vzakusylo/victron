@@ -253,7 +253,7 @@ test('52 / 50: a Qingping MQTT message becomes the Air monitor card of the Devic
     const devices = loadNode('50 Devices model.js');
     const card = (now) => {
         devices.flow.set('airMonitor', air.flow.get('airMonitor'));
-        return devices.run({ topic: 'read', payload: '' }, { now }).result[0].payload.devices.find((d) => d.group === 'air');
+        return devices.run({ topic: 'read', payload: '' }, { now, env: { VICTRON_AIR_MONITOR_MAC: '02:00:00:00:00:01' } }).result[0].payload.devices.find((d) => d.group === 'air');
     };
     const fresh = card(NOW + 5 * 60 * 1000);
     assert.equal(fresh.online, true);
@@ -266,13 +266,20 @@ test('52 / 50: a Qingping MQTT message becomes the Air monitor card of the Devic
     skewed['020000000001'].t -= 3600 * 1000;                      // monitor clock 1 h behind
     skewed.AABBCCDDEEFF = { mac: 'AABBCCDDEEFF', t: NOW, seen: NOW, values: { co2: 1 } };
     devices.flow.set('airMonitor', skewed);
-    const list = devices.run({ topic: 'read', payload: '' }, { now: NOW + 3 * 60 * 1000 }).result[0].payload.devices.filter((d) => d.group === 'air');
+    const list = devices.run({ topic: 'read', payload: '' }, { now: NOW + 3 * 60 * 1000, env: { VICTRON_AIR_MONITOR_MAC: '020000000001' } }).result[0].payload.devices.filter((d) => d.group === 'air');
     assert.equal(list.length, 1);
     assert.equal(list[0].online, true);
 
-    const empty = loadNode('50 Devices model.js').run({ topic: 'read', payload: '' }, { now: NOW }).result[0].payload.devices.find((d) => d.group === 'air');
+    const empty = loadNode('50 Devices model.js').run({ topic: 'read', payload: '' }, { now: NOW, env: { VICTRON_AIR_MONITOR_MAC: '020000000001' } }).result[0].payload.devices.find((d) => d.group === 'air');
     assert.equal(empty.online, false);
     assert.match(empty.note, /developer\.qingping\.co/);
+
+    // d#306: without the private MAC no reading gets a card, and the note says how to set it
+    devices.flow.set('airMonitor', skewed);
+    const unset = devices.run({ topic: 'read', payload: '' }, { now: NOW }).result[0].payload.devices.filter((d) => d.group === 'air');
+    assert.equal(unset.length, 1);
+    assert.equal(unset[0].online, false);
+    assert.match(unset[0].note, /air-monitor\.json/);
 });
 test('52 / 54: readings go to the day file once, and the Air quality page gets the day chart', async () => {
     const air = loadNode('52 Air monitor.js');

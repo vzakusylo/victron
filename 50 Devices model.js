@@ -76,7 +76,8 @@ const LOW_BAT_PCT = 20;
 const MIN_READ_GAP_MS = 20000;
 const VISIBILITY_SAVE_TIMEOUT_MS = 35000; // longer than the read exec's 30 s timeout
 // Qingping Air Monitor (52): reports every 60 s (retained interval command on its down topic)
-const AIR = { mac: '020000000001', name: 'Air monitor', product: 'Qingping Air Monitor', ip: '', broker: 'the GX MQTT broker, port 1883' };
+// d#306: the monitor MAC is private: VICTRON_AIR_MONITOR_MAC from grid-control-config/air-monitor.json (tools/victron-secrets.js)
+const AIR = { mac: String(env.get('VICTRON_AIR_MONITOR_MAC') || '').toUpperCase().replace(/[^0-9A-F]/g, ''), name: 'Air monitor', product: 'Qingping Air Monitor', ip: '', broker: 'the GX MQTT broker, port 1883' };
 const AIR_STALE_MS = 5 * 60 * 1000;
 const AIR_VALUES = [
     ['co2', 'CO2', 'ppm'], ['pm25', 'PM2.5', 'µg/m³'], ['pm10', 'PM10', 'µg/m³'], ['tvoc', 'tVOC', 'ppb'], ['tvoc_index', 'tVOC index', ''],
@@ -329,6 +330,11 @@ function smartLifeDevices(now, meta, poll, last, cloud) {
 function airDevices(now) {
     // only the known monitor: any LAN client may publish to qingping/<mac>/up
     const all = flow.get('airMonitor') || {};
+    if (!/^[0-9A-F]{12}$/.test(AIR.mac)) {
+        return [{ group: 'air', id: 'air-monitor', name: AIR.name, product: AIR.product, power: 'mains', ip: '', ver: '',
+            link: 'MQTT push to the GX (Wi-Fi)', state: 'OFFLINE', lastData: 0, ageS: null, online: false, values: [],
+            battery: null, note: 'monitor MAC not set: add grid-control-config/air-monitor.json { "mac": "..." } and restart Node-RED' }];
+    }
     return [AIR.mac].map((mac) => {
         const r = all[mac] || {};
         const v = r.values || {};

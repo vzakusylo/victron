@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { prepareFlows, prepareNodeSettings, loadEnvironment } = require('../tools/victron-secrets');
+const { prepareFlows, prepareNodeSettings, loadEnvironment, loadAirMonitor } =require('../tools/victron-secrets');
 
 function fixture(t) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'victron-secrets-'));
@@ -32,6 +32,19 @@ test('prepared flows contain placeholders, while file values are loaded only int
         VICTRON_HP_01_DEVICEID: 'synthetic', VICTRON_HP_01_DEVICEKEY: '0123456789abcdef',
         VICTRON_HP_01_DEVICEIP: '192.0.2.53', VICTRON_HP_01_TUYAVERSION: '3.5'
     });
+});
+
+test('the private Air monitor MAC is loaded into the runtime environment, and a bad one is refused', (t) => {
+    const f = fixture(t);
+    f.write('air-monitor.json', { mac: '02:00:00:00:00:01' });
+    assert.equal(loadEnvironment(f.options), true);
+    assert.equal(f.options.environment.VICTRON_AIR_MONITOR_MAC, '020000000001');
+    f.write('air-monitor.json', { mac: '02:00' });
+    assert.throws(() => loadEnvironment({ ...f.options, environment: {} }), /Invalid private Air monitor MAC/);
+    fs.unlinkSync(path.join(f.options.configDir, 'air-monitor.json'));
+    const env = {};
+    assert.equal(loadAirMonitor({ configDir: f.options.configDir, environment: env }), false);
+    assert.deepEqual(env, {});
 });
 
 test('existing credential-based flows need no new files', (t) => {

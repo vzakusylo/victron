@@ -1,5 +1,5 @@
 {
-  "i": 148,
+  "i": 149,
   "changes": [
     {
       "i": 1,
@@ -888,6 +888,12 @@
       "date": "2026-12-08",
       "pr": null,
       "what": "Repoint pinned commits after the history rewrite"
+    },
+    {
+      "i": 149,
+      "date": "2026-12-08",
+      "pr": null,
+      "what": "Load the Air monitor MAC from private config"
     }
   ]
 }

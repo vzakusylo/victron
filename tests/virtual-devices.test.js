@@ -23,7 +23,7 @@ test('a live Qingping temperature with a slow device clock reaches the virtual d
     }, { now: at });
     const publish = at => {
         devices.flow.set('airMonitor', receiver.flow.get('airMonitor'));
-        const model = devices.run({ topic: 'read', payload: '@@ROOM_EXCLUSIONS\n[]' }, { now: at }).result[0];
+        const model = devices.run({ topic: 'read', payload: '@@ROOM_EXCLUSIONS\n[]' }, { now: at, env: { VICTRON_AIR_MONITOR_MAC: '020000000001' } }).result[0];
         const view = rooms.run(model, { now: at }).result[0];
         return virtual.run(view, { now: at }).result;
     };

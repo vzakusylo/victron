@@ -63,6 +63,7 @@ function prepareNodeSettings(flows, devices) {
 // Only enabled with an explicitly prepared flow file; existing credential-based
 // flows are left unchanged.
 function loadEnvironment(options = {}) {
+    loadAirMonitor(options);
     const flows = options.flows || readJson(options.flowsFile || '/data/home/nodered/.node-red/flows.json', 'flows');
     const nodes = flows.filter((n) => n.type === 'tuya-smart-device' &&
         n.deviceKey === '${' + variable(n.id, 'deviceKey') + '}');
@@ -103,7 +104,17 @@ function loadEnvironment(options = {}) {
     return true;
 }
 
-module.exports = { prepareFlows, prepareNodeSettings, loadEnvironment };
+// Optional private air-monitor.json { "mac": "AA:BB:CC:DD:EE:FF" } → VICTRON_AIR_MONITOR_MAC (node 50).
+function loadAirMonitor(options = {}) {
+    const file = path.join(options.configDir || CONFIG_DIR, 'air-monitor.json');
+    if (!fs.existsSync(file)) return false;
+    const mac = String(readJson(file, 'Air monitor configuration').mac || '').toUpperCase().replace(/[^0-9A-F]/g, '');
+    if (!/^[0-9A-F]{12}$/.test(mac)) throw new Error('Invalid private Air monitor MAC.');
+    (options.environment || process.env).VICTRON_AIR_MONITOR_MAC = mac;
+    return true;
+}
+
+module.exports = { prepareFlows, prepareNodeSettings, loadEnvironment, loadAirMonitor };
 
 if (require.main === module) {
     try {
