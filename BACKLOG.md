@@ -102,6 +102,14 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
   restore into a temporary container and verify the last 24 hours of data. Read the token from a private file
   outside the repo; never commit it. Put scripts in `tools/omarchy/` and installation steps in
   `docs/gx-omarchy-backup.md`; the owner installs.
+- **TUYA-PRIVATE-IDS** — Owner decision 8 Dec: move every real Tuya device ID and device MAC out of the public
+  repo. The scanner `node tools/private-scan.js` (8 Dec: 82 hits, 8 real Tuya IDs and 7 real MACs, the rest
+  test values) lists them. Steps: (1) nodes 44 / 46 read the sensor IDs from the environment, loaded by
+  `tools/victron-secrets.js` from a private `grid-control-config/tuya-sensors.json`, like the Air monitor MAC
+  (d#306), with unit tests; (2) placeholders in `flows.json` sources, `docs/heat-pump.md`, `docs/dashboard.md`,
+  `docs/rpi-venus-pi4.md` and `docs/heat-pump-work-log.md`; (3) allow-list the test values in
+  `config/private-scan-allow.json` and add the scanner to the `check` job; (4) rewrite history with the values
+  (owner approval) and update the GX deploy record; (5) deploy and restart Node-RED once.
 - **B3, B4, P-A1, P-H1, C1** — Priority 2; held until the open questions under Needs owner decision are resolved.
 - Remaining open items below and under Needs owner decision. **PIN-REVIEW-ACTION** still needs an owner-admin
   merge for the pin-only review workflow change, because Claude requires that workflow to match the default branch.

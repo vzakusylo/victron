@@ -1,5 +1,5 @@
 {
-  "i": 149,
+  "i": 150,
   "changes": [
     {
       "i": 1,
@@ -894,6 +894,12 @@
       "date": "2026-12-08",
       "pr": null,
       "what": "Load the Air monitor MAC from private config"
+    },
+    {
+      "i": 150,
+      "date": "2026-12-08",
+      "pr": null,
+      "what": "Add the private-data scanner (not yet in CI)"
     }
   ]
 }
