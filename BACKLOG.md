@@ -61,6 +61,7 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 | 8 | MONITOR-24H (AI1) | Off-GX read-only digest, mail and timer provided; owner staging and activation remain in Priority 1 questions. |
 | 9 | TESTGX-HEAVY-LOAD | Replay the checked-in winter over-tier capture; retain B6 closed-loop FORCE-CHARGE timing. Additional captures remain in Priority 1 questions. |
 | Urgent | GX-CPU-URGENT | Remove per-file process creation and periodic Tuya Node process startup, back off failed Tuya reconnects, and warn on sustained host CPU pressure. |
+| Urgent | DBUS-CRASH | 9 Dec 18:28:33 UTC: Node-RED exited on an uncaught `ERR_STREAM_WRITE_AFTER_END` in `dbus-native-victron/lib/bus.js:467` (`doCallback`), right after node 01 logged "Grid hour budget telemetry unavailable: D-Bus read-back timed out". The supervisor restarted it in ~35 s (no control meanwhile); the d#306 deploy POST hit that gap. Find the trigger (D-Bus reconnect after a timeout?), keep a write to an ended bus from crashing the process, and add a test or scenario. |
 | 10 | HP-SCENARIOS | Extend T1 space-heating coverage: defrost, curve follow and restore, and kick. DHW scenarios are Priority 2. |
 | 11 | G2-SAFE | Design freshness before changing stale-grid behavior (see below). |
 | 12 | PERF-MEMORY-2 | Owner runs the documented 24-hour memory capture. |
