@@ -323,6 +323,8 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
+- **DEVICE-BACKUPS** (branch `device-backups`, i#151): nightly archives of the GX, both Pis, camera-ai and the PC's uncommitted knowledge to Omarchy, encrypted to Google Drive by its restic job. Setup, findings and open owner steps (restic permission fix, PC scheduled task, F7 host over Tailscale) in `docs/device-backups.md`.
+
 - **REVIEW-FIX-3** (#287, d#304, i#144): Grid current-limit input validation, stored high-voltage booleans, manual deploy scenario gate, and Claude comment verdict gate. DHW findings deferred to Priority 2.
 
 - **GRID-FRESH-3** — #286, `d#303 · i#143`. Pause manual discharge on stale load, freeze export-guard updates on stale CT, and isolate live-chart failures from control outputs.
