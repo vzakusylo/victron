@@ -1,0 +1,7 @@
+[Unit]
+Description=Check device archives and archive camera-ai config before the Google Drive backup
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/device-backups.sh
+Nice=10

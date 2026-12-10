@@ -1,0 +1,9 @@
+[Unit]
+Description=Nightly device backup check (03:10, after the devices push at 02:40, before restic at ~03:30)
+
+[Timer]
+OnCalendar=*-*-* 03:10
+Persistent=true
+
+[Install]
+WantedBy=timers.target

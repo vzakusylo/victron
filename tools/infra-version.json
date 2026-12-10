@@ -1,5 +1,5 @@
 {
-  "i": 150,
+  "i": 151,
   "changes": [
     {
       "i": 1,
@@ -900,6 +900,12 @@
       "date": "2026-12-08",
       "pr": null,
       "what": "Add the private-data scanner (not yet in CI)"
+    },
+    {
+      "i": 151,
+      "date": "2026-12-09",
+      "pr": null,
+      "what": "Device backups to Omarchy and Google Drive"
     }
   ]
 }
