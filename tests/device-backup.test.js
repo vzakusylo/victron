@@ -51,9 +51,10 @@ test('Omarchy check runs between the device pushes (02:30-02:50) and restic (~03
     for (const t of ['02:30', '02:40', '02:45', '02:50']) assert.ok(doc.includes(t), t);
 });
 
-test('PC backup leaves private SSH keys out and collects uncommitted files', () => {
-    assert.match(pc, /-Filter \*\.pub/);
-    assert.doesNotMatch(pc, /id_ed25519['"]?\s*\)/);
+test('PC backup takes all of ~/.ssh, locks the archive on Omarchy, and collects uncommitted files', () => {
+    assert.match(pc, /Get-ChildItem \(Join-Path \$HOME '\.ssh'\) -File/);
+    assert.doesNotMatch(pc, /-Filter \*\.pub/);
+    assert.match(pc, /chmod 600 \$RemoteDir\/pc-\*\.tar\.gz/);
     assert.match(pc, /ls-files -m -o --exclude-standard/);
     assert.match(pc, /\[switch\]\$DryRun/);
 });

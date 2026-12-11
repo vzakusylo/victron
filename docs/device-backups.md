@@ -14,7 +14,7 @@ in each device's private env file and the owner's notes.
 | Venus test Pi 4 | 02:45 | `/data/conf`, `rc.local`, `/data/home`, Tailscale state and start script | Tailscale binaries | `/data/device-backup/device-backup.sh venus-pi`, same cron pattern |
 | Pi Zero 2 | 02:50 | `/etc` (includes Pi-hole), `/home/pi`, root cron | `.cache`, `.venv` | `/usr/local/sbin/device-backup.sh zero2`, `/etc/cron.d/device-backup` |
 | camera-ai (runs on Omarchy) | 03:10 | `~/camera-ai/config`, `snapshots`, `DEPLOYED` | `events/` (clips, ~300 MB) | `device-backups.timer` on Omarchy |
-| PC | 02:30 | Claude memory notes, global `CLAUDE.md` and skills, `C:\learn\home-network`, `~/.ssh/config` and public keys, and every uncommitted (modified or untracked, not ignored) file of every checkout and worktree under `C:\learn`, with `uncommitted/INDEX.tsv` | private SSH keys, git-ignored files | `tools/backup/pc-backup.ps1` (installed copy `~\bin\pc-backup.ps1`), scheduled task `device-backup-pc` |
+| PC | 02:30 | Claude memory notes, global `CLAUDE.md` and skills, `C:\learn\home-network`, all of `~/.ssh` (private keys included; the archive is 0600 on Omarchy and leaves it only inside the encrypted restic repository), and every uncommitted (modified or untracked, not ignored) file of every checkout and worktree under `C:\learn`, with `uncommitted/INDEX.tsv` | private SSH keys, git-ignored files | `tools/backup/pc-backup.ps1` (installed copy `~\bin\pc-backup.ps1`), scheduled task `device-backup-pc` |
 
 On Omarchy: `~/gx-backups/devices/<device>/<device>-<UTC stamp>.tar.gz` plus `.sha256`. `device-backups.sh`
 (03:10) verifies every checksum (bad pairs go to `devices/bad/`), joins the GX's parts and keeps the newest 7 per
@@ -87,7 +87,7 @@ Open (owner):
    `Register-ScheduledTask -TaskName device-backup-pc -Trigger (New-ScheduledTaskTrigger -Daily -At 02:30)
    -Action (New-ScheduledTaskAction -Execute pwsh -Argument '-NoProfile -WindowStyle Hidden -File
    "%USERPROFILE%\bin\pc-backup.ps1"') -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable)`
-3. Decide whether private SSH keys from the PC should be in the archive (they are left out now).
+3. ~~Private SSH keys in the PC archive~~: included (owner, 2026-12-12).
 4. Check F7's `OFFLOAD_HOST`: switch it to Omarchy's Tailscale address if months stall (see above).
 5. Tomorrow morning: `journalctl --user -u device-backups.service --since today` on Omarchy should list a new
    archive for all five devices.

@@ -1,5 +1,5 @@
 {
-  "i": 155,
+  "i": 156,
   "changes": [
     {
       "i": 1,
@@ -930,6 +930,12 @@
       "date": "2026-12-11",
       "pr": null,
       "what": "Test SolaX telemetry logging and timeout summaries"
+    },
+    {
+      "i": 156,
+      "date": "2026-12-11",
+      "pr": null,
+      "what": "PC backup includes private SSH keys"
     }
   ]
 }
