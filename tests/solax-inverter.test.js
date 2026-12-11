@@ -51,10 +51,25 @@ test('Modbus replies validate transaction, exceptions, lengths and write acknowl
 test('slow incremental control clamps, unwinds and backs off on export', () => {
     assert.equal(decide(), -250);
     assert.equal(decide({ previousW: -450 }), -500);
-    assert.equal(decide({ previousW: -500, grid: { ...grid, measuredW: -1 } }), -250);
     assert.equal(decide({ grid: { ...grid, measuredW: 2410 } }), -110);
-    assert.equal(decide({ previousW: -250, grid: { ...grid, measuredW: 2400 } }), null);
     assert.equal(decide({ previousW: 450, grid: { ...grid, measuredW: 100 } }), 500);
+});
+
+test('push holds through the inclusive deadband across successive cycles', () => {
+    let previousW = -500;
+    for (const measuredW of [2200, 2300, 2400, 2250, 2350]) {
+        previousW = decide({ previousW, grid: { ...grid, measuredW } });
+        assert.equal(previousW, -500);
+    }
+});
+
+test('push unwinds by 250 W per cycle below the deadband or on export', () => {
+    for (const sample of [{ ...grid, measuredW: 2199 }, { ...grid, measuredW: -1 }]) {
+        const previousW = decide({ previousW: -500, grid: sample });
+        assert.equal(previousW, -250);
+        assert.equal(decide({ previousW, grid: sample }), null);
+    }
+    assert.equal(decide({ previousW: -150, grid: { ...grid, measuredW: -1 } }), null);
 });
 
 test('Off, stale/offline inputs, use/run mode, SOC and temperature guards', () => {
