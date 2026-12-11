@@ -53,6 +53,9 @@ for p in $PATHS; do
 done
 if [ -z "$LIST" ]; then echo "device-backup: nothing to pack" >&2; exit 4; fi
 
+# No pathname expansion from here on: exclude patterns such as backup-* must reach tar as written, not be
+# expanded against the cron job's working directory. LIST holds only paths checked above.
+set -f
 EXARGS=""
 for e in $EXCLUDES; do
   EXARGS="$EXARGS --exclude=$e"
