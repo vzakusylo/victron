@@ -50,6 +50,7 @@ node tools/flows.js check         # sources and flows.json in sync (CI runs this
 node tools/flows.js version       # d#N · i#M
 node tools/infra-version.js bump "Short description"  # once per infrastructure branch; optional PR number after description
 node tools/infra-version.js check # compare against the merge base with origin/master
+npm ci --prefix tests --ignore-scripts # install the pinned D-Bus driver for the transport regression
 node --test "tests/*.test.js"     # all unit tests
 node --test tests/heat-curve-follow.test.js   # one file
 .\tools\test-gx\up.ps1 -Sim emu   # local Test GX stack (Docker); .\up.ps1 -Down to stop

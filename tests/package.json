@@ -1,0 +1,7 @@
+{
+  "name": "victron-tests",
+  "private": true,
+  "devDependencies": {
+    "dbus-native-victron": "0.4.13"
+  }
+}
