@@ -100,6 +100,8 @@ if (msg.topic === 'device-status-exec') {
     state.view = buildView(parseOutput(msg.payload), state.cpuWarnings);
     // Written by "BMS watchdog" every 30 s.
     state.view.bmsWatchdog = flow.get('bmsWatchdogState') || null;
+    const solax = flow.get('solaxStatus');
+    state.view.solax = solax?.configured ? (!solax.online ? 'Offline' : solax.stale ? 'Stale' : 'Online') : null;
     state.error = '';
     flow.set(STATE_KEY, state);
     return [{ topic: 'device-status', payload: state.view }, null];

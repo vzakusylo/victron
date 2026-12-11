@@ -1,0 +1,87 @@
+"""Synthetic SolaX Modbus TCP endpoint. Never connects to an inverter."""
+import socketserver
+import struct
+import threading
+import time
+
+
+class Fixture:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.use_mode = 0
+        self.offline = False
+        self.target = 0
+        self.until = 0
+        self.last = None
+        self.count = 0
+        self.history = []
+
+    def configure(self, body):
+        with self.lock:
+            if 'manual' in body:
+                self.use_mode = 3 if body['manual'] else 0
+            if 'offline' in body:
+                self.offline = body['offline']
+
+    def snapshot(self):
+        with self.lock:
+            return dict(count=self.count, last=self.last, history=self.history[-4:],
+                        target=self.target if time.monotonic() < self.until else 0)
+
+    def exchange(self, pdu):
+        with self.lock:
+            if self.offline:
+                return None
+            fc, address, count = struct.unpack('>BHH', pdu[:5])
+            if (fc, address, count) == (16, 0x7c, 13) and len(pdu) == 32 and pdu[5] == 26:
+                words = struct.unpack('>13H', pdu[6:])
+                watts = struct.unpack('<i', struct.pack('<HH', *words[2:4]))[0]
+                if any(words) and (not 0 < abs(watts) <= 500 or words[:2] != (1, 1)
+                        or words[4:] != (0, 0, 30, 0, 0, 0, 0, 0, 30)):
+                    return bytes((fc | 128, 3))
+                now = time.monotonic()
+                self.target, self.until = watts, now + 30
+                self.count += 1
+                self.last = watts
+                self.history.append(dict(watts=watts, at=now))
+                del self.history[:-4]
+                return pdu[:5]
+            if (fc, address, count) == (4, 0, 0x26):
+                values = {0: 2312, 1: 8, 2: 190, 7: 5002, 8: 15, 9: 2,
+                          0x14: 3787, 0x15: 0xfff5, 0x16: 0xfe43, 0x1c: 77, 0x24: 15, 0x25: 15}
+            elif (fc, address, count) == (4, 0x100, 14):
+                watts = self.target if time.monotonic() < self.until else 0
+                values = {0: int(watts != 0), 1: int(watts == 0),
+                          2: watts & 65535, 3: (watts >> 16) & 65535}
+            elif (fc, address, count) == (3, 0x8b, 7):
+                values = {0: self.use_mode, 5: 30, 6: 30}
+            else:
+                return bytes((fc | 128, 2))
+            return bytes((fc, count * 2)) + struct.pack(f'>{count}H', *(values.get(i, 0) for i in range(count)))
+
+
+fixture = Fixture()
+
+
+class Handler(socketserver.StreamRequestHandler):
+    def handle(self):
+        while True:
+            header = self.rfile.read(7)
+            if len(header) != 7:
+                return
+            transaction, protocol, length, unit = struct.unpack('>HHHB', header)
+            if protocol or unit != 1 or not 6 <= length <= 254:
+                return
+            request = self.rfile.read(length - 1)
+            if len(request) != length - 1:
+                return
+            reply = fixture.exchange(request)
+            if reply is None:
+                return
+            self.wfile.write(struct.pack('>HHHB', transaction, 0, len(reply) + 1, unit) + reply)
+
+
+def start():
+    server = socketserver.ThreadingTCPServer(('0.0.0.0', 502), Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()

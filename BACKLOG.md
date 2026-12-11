@@ -190,6 +190,98 @@ scenarios cover frequency/current separately; combined and actual field protecti
 | B3 | Data Analytics: train on history to predict solar generation | 2+ | |
 | C1 | Move private hosts / IDs out of `flows.json` and `NN *.js` | 1 | Only if the repository becomes public; needs a `d#` deploy. |
 
+### SolaX X1-Hybrid G4 inverter, integration (plan 2026-12-11)
+
+**Device facts (read 11 Dec over Modbus TCP, read functions only).** SolaX X1-Hybrid G4, serial on file
+(holding registers 0x00–0x14: serial, "Solax", "X1-Hybrid G4"). WiFi+LAN 2.0 dongle at its private LAN address
+, Modbus TCP port 502, unit id 1; the dongle HTTP local API is off ("Local Access").
+Input registers 0x00–0x13 decoded as grid 221.2 V, 0.8 A, 50.02 Hz, 15 °C, run mode 2 (Normal), PV 0 (evening).
+Battery: a Battery-Emulator (LilyGo T_2CAN, fw v12.4.0) presents a
+Nissan LEAF AZE0 triple pack (17 kWh, SOH 81 %) to the inverter as "SolaX Triple Power LFP" over CAN. Both have DHCP
+reservations on the router (owner to apply). Wiring: see SX0 (done). Not known yet: rated power (H450 suggests 5 kW, check the label), how it is
+wired relative to the MultiPlus (grid side, AC-coupled on AC-out, or separate), and whether the dongle accepts a second
+Modbus client.
+
+**Goal (owner, 11 Dec).** The GX controls the SolaX: node 01 can ask it for grid support (discharge its battery to
+cover house load, or charge / hold) so grid import stays within the capacity-tariff tier, next to the MultiPlus.
+Delivered in two stages: read-only first (SX1–SX2: page + data, isolated from grid control, FC 03/04 only, a test
+fails on any other function code), then control (SX5–SX7) behind an opt-in switch defaulting to Off, like AN-PV.
+
+| ID | Task | Depends on | State | Notes |
+|---|---|---|---|---|
+| SX0 | Owner facts: model label (kW), single-line wiring vs MultiPlus / CT, battery-emulator MQTT on or off, other Modbus clients (Home Assistant, SolaX app local mode). **11 Dec: SolaX is on a separate circuit** (not on MultiPlus AC-out). Same utility grid / meter as the house. Victron CT on the house grid input; the SolaX has its own CT on its circuit input, so in Self Use it zeroes only its own circuit (no shared CT, no loop fight). Confirmed 11 Dec: the SolaX circuit branches off downstream of the Victron CT (the Victron CT sees its net flow), and nothing else writes to the SolaX. Implication: SolaX export beyond its own circuit shows at the Victron CT as lower import and ESS backs off; with a slow SolaX target that is the intended split. | – | done 11 Dec (rated kW still to read from the label) | **Hard gate for SX5.** If the SolaX is behind the same grid CT the MultiPlus ESS regulates, both loops chase one meter. Never on the MultiPlus AC-out unless frequency-shift power control is confirmed. |
+| SX1 | Capture: off-GX read-only script polls input registers 0x00–0x7F and 0x100+ every 10 s for 24 h (day + night, charge + discharge) into a CSV; record the X1-Hybrid G4 map used (register, scale, sign) in `docs/solax-inverter.md` | – | not started | Confirms battery current / power sign, PV, EPS, feed-in, energy totals and their reset period against the SolaX app. Also measures the dongle: reply rate, latency, timeouts, second-client and cloud-session effects. If flaky, decide on a wired RS485→TCP gateway on the inverter COM port before SX5. |
+| SX2 | Read side on the GX: new node `NN SolaX inverter.js` with a small Modbus TCP client (no npm, FC 03/04 only, one connection, 10 s poll, timeout + backoff, `offline` state), decoder in `lib/solax/*.js`; host from private `settings-user.js` (`VICTRON_SOLAX_HOST`), never in `flows.json`; page `NN SolaX inverter page.html` (grid, PV1/PV2, battery SOC / power / temp, EPS, mode, energy today) | SX1 | in progress (`solax-gx-control`) | Pattern: `69 Anenji inverter.js` / `70 Anenji inverter page.html`, `tests/anenji-inverter.test.js`, Test GX `anenji-inverter.yml`. Unit tests on captured frames (decode, scale, sign, offline, bad frames); Test GX scenario with a fake Modbus TCP server in `tools/test-gx/emulator/start.sh`; device health in `29 Build device status.js`; `d#` bump; docs in `docs/dashboard.md`. |
+| SX3 | Interaction with grid control: only after SX0. If the SolaX sits on the grid side, document how its power shows in the CT / tier budget; any use as a controller input (like AN-PV) is a separate, owner-approved task | SX0, SX2 | not started | No control in SX2. |
+| SX4 | Battery-emulator status (optional): SOC / SOH / cell delta / temperature from its MQTT (or web JSON) on the same page; warn below 0 °C charge | SX2 | not started | Pack was at −6 °C on 11 Dec; charge limited to 3 A manually. |
+
+| SX5 | Control design (doc, no code): X1-Hybrid G4 remote power control registers from the official SolaX Modbus document (mode, active-power target, duration / timeout, write unlock); how node 01 splits a tier deficit between MultiPlus and SolaX (who goes first, SOC floors, battery-emulator charge / discharge limits, cold pack); fail-safe = SolaX falls back to its own Self Use when the GX stops writing (inverter-side timeout / duration register, verified on the device by stopping Node-RED in SX6) | SX0, SX1, SX3 | not started | Owner approves before SX6. Design (from main-point review 11 Dec): MultiPlus keeps the fast ESS loop; node 01 gives the SolaX a slow feed-forward target (30–60 s, deadband, max step); SolaX limiter must not regulate the same CT. Deficit = predicted import − tier budget; SolaX takes a capped share first (min SoC, temperature / current gating from SX4), MultiPlus the rest; stale or failed Modbus → 0 W share. Every node 01 protection (HV taper, export guard, day high load) accounts for the SolaX. Risks: LEAF NMC emulated as LFP (trust emulator limits), cold charging, export on hold / charge with low PV, G4 firmware register differences, dongle cloud updates. |
+| SX6 | Bench test on the device, owner present: one manual write of a small discharge target (e.g. 300 W for 60 s) from an off-GX script, confirm read-back, timeout fallback and app display | SX5 | not started | First and only write before code; abort on any unexpected mode change. |
+| SX7 | Opt-in `solax-control` (Off / Test / On, default Off); FC16 only at `0x7C` (13 words). Stop on stale data or offline dongle. | SX6 | in progress (`solax-gx-control`) | Node 01 supplies its scheduled target (hour-budget target when active) and signed house CT to node 77 without changing ESS outputs. Control steps at most 250 W per poll inside the ±500 W limit. Test logs without acquiring a lease. No trusted pack temperature source yet: no remote charging. See [commissioning](docs/solax-inverter.md). |
+| SX8 | Optional, later: read-only Venus D-Bus service so the SolaX shows as a device in VRM | SX2 | idea | Never for control; ESS cannot control a third-party inverter. |
+
+**SX6 prepared 11 Dec (not run; needs the owner's yes).** Register layout from `homeassistant-solax-modbus`
+`plugin_solax.py` (Gen4 direct VPP, mode 1; the official SolaX PDF could not be fetched, so cross-check against it when
+available). One FC16 write of 13 words at holding `0x7C`: mode `1` (Enabled Power Control), set type `1` (Set), active
+power S32 low word first (negative = discharge / export), reactive 0, duration (s), target SOC 0, target energy 0,
+charge/discharge power 0, safety timeout (s). Revert = 13 zeros. Read-back: input `0x100` mode, `0x101` finish flag,
+`0x102` target, `0x106` real power, `0x10A` / `0x10C` upper / lower. Values: −150 W, 60 s, 60 s timeout; script caps
+at −300…0 W and 120 s. State before the test (read 21:04): VPP mode 0, battery 378.7 V idle, SOC 77 %, feed-in 0 W,
+**use mode 3 = Manual** (not Self Use: after the timeout the inverter returns to Manual, so the owner decides whether to
+set Self Use in the SolaX app first). AP upper / lower read 0 while idle (may only fill once VPP is active). The
+Battery-Emulator allows only 0.5 A discharge (≈190 W at 385 V) and the pack is at about −6 °C, hence −150 W.
+**SX6 run 1, 11 Dec 21:07 (owner approved):** a script bug (S32 encoding of −150 failed, the script did not stop)
+wrote mode 1 with **0 W** target, duration 60 s, timeout 60 s. The inverter accepted it (input `0x100` = 1) but
+**did not leave mode 1 on its own** within 120 s; the script's revert (13 zeros) at 21:09:51 returned it to mode 0.
+Battery stayed idle (0–77 W blips), feed-in 0 W, AP target / real / upper / lower all read 0 throughout. Findings:
+the write path works; the inverter-side timeout fallback is **not** confirmed (0 W target may count as "finished", or
+the timeout field / duration semantics differ); the GX must therefore never rely on it alone. Script fixed (error stop,
+correct S32 encoding).
+**Runs 2 and 3 (21:11, 21:13), −150 W / 60 s / 60 s:** accepted (`0x100` = 1, `0x102` target = −150) but real
+power stayed 0 W; AP upper / lower stayed 0 (the inverter allows 0…0 W); again no self-fallback, script revert worked.
+Likely blockers, read afterwards: BMS limits the SolaX receives (input `0x24` / `0x25`) = 1.5 A charge / **0.5 A
+discharge**; the emulator page still shows "Max discharge current 0.5 A (Manual)" after the owner set 3 A (not saved /
+applied); inverter holding `0x24` (battery charge max current setting) = 0, `0x25` = 10.0 A; use mode 3 = Manual;
+export limit (`0xB6`) = 400 W; pack −6 °C. Owner saved 3 A; SolaX then saw 1.5 A / 1.5 A (half of the emulator setting).
+**Run 4 (21:18), same values:** unchanged: target −150 accepted, real 0 W, AP upper / lower 0, blips ≤72 W, no
+self-fallback, script revert worked. The BMS current limit was not the blocker. Next suspects: use mode Manual, cold
+pack (−6 °C), and an inverter battery setting (holding `0x24` charge max = 0). Next: owner switches to Self Use in the
+SolaX app (and checks the app for battery alarms), then retry.
+**Settings changed 21:24 (owner approved):** unlock `0x00` = 2014, use mode `0x1F` = 0 (Self Use), battery charge /
+discharge max `0x24` / `0x25` = 30 (3.0 A); read-back of the current limits is holding `0x90` / `0x91` (30 / 30), not
+`0x24` / `0x25`. Undo: unlock, `0x1F` = 3, `0x24` = 0, `0x25` = 100. In Self Use the inverter at once charged the
+−6 °C pack at ~190 W from the grid (owner wants battery heating before charging; heater control not found in the
+emulator).
+**Run 5 (21:29), −500 W / 60 s / 60 s: works.** AP upper / lower became ±5500 W, battery −1.1 A ≈ −445 W for the
+60 s duration, then finish flag 1, target 0, and remote control returned to mode 0 **on its own** (timeout fallback
+confirmed in Self Use). Feed-in register `0x46` stayed 0 (wrong register or the SolaX circuit absorbed it; check the
+Victron CT next time). Conclusion: Manual use mode was the blocker; Self Use is required for remote control.
+Watch during the test: script output (every 5 s), Victron grid / MultiPlus power on the GX, emulator page
+(limits, temperature, events).
+
+**SX7 spec (owner, 11 Dec): GX control with a 30 s dead-man.**
+- The GX (new node, Node-RED on the Cerbo, LAN only: no internet needed) sends one FC16 write to `0x7C` (13 words:
+  mode 1, Set, active power, 0, duration **30 s**, 0, 0, 0, timeout **30 s**) every **10 s** while it wants support.
+  The duration ends the power after 30 s if no new command arrives (run 5: finish flag 1, target 0 when the duration
+  ran out; the mode then returned to 0 on its own). The requirement is to stop remote power within 30 s when
+  Node-RED, the GX or the LAN stops. Verify this duration on the device before unattended use. Prerequisite:
+  use mode Self Use (`0x8B` = 0); in Manual the inverter ignores the target.
+- Range **−500…+500 W**, clamped in code: negative = battery → grid (push), positive = grid → battery (charge).
+- Decision from node 01 (tier budget): push when import is near the tier, charge only when import is well below the
+  tier, otherwise no command (stop writing, or write 0 to release at once).
+- Guards (the write is skipped, so the SolaX stops within 30 s): mode Off / Test, SolaX data stale (> 30 s) or
+  offline, use mode not Self Use, charge when the pack is below **+5 °C** (Battery-Emulator temperature) or SOC
+  ≥ 95 %, push when SOC ≤ 20 % (values to confirm).
+- Setting `solax-control` Off / Test / On (default Off), persisted like AN-PV; Test logs the command without writing.
+  Write allow-list: only `0x7C`..`0x88`; a unit test fails on any other address or a value outside ±500 W.
+- Tests: unit tests for clamp, sign, encoding (S32 low word first), guards, dead-man (no command → no write); Test GX
+  scenario with a fake Modbus server checking the 10 s cadence and that writes stop on Off / stale / cold.
+- Acceptance on the device: start On, see ±500 W at the battery and at the Victron CT; stop Node-RED and see the SolaX
+  return to 0 W within 30 s.
+
+Order: SX0 and SX1 in parallel (owner + off-GX script), then SX2 as one PR, then SX3 / SX4, then SX5 → SX6 → SX7.
+One open PR at a time.
+
 ### Process and repo (review 2026-11-21)
 
 | ID | Task | State | Notes |
@@ -272,7 +364,7 @@ Paths below are relative to `/data/home/nodered` unless absolute. Local Docker/T
 
 | Path | Writer | Growth / retention |
 |---|---|---|
-| `grid-control-config/{files-dashboard-state,high-voltage-settings,controller-constants,heat-pump-automations,compressor-resource,payback,anenji-pv-gate}.json` | 04, 05/06, 25, 40, 45, 48, 69 | One replacement per save, no accumulating copies; 69 stages one temporary file |
+| `grid-control-config/{files-dashboard-state,high-voltage-settings,controller-constants,heat-pump-automations,compressor-resource,payback,anenji-pv-gate,solax-control}.json` | 04, 05/06, 25, 40, 45, 48, 69, 77 | One replacement per save, no accumulating copies; 69 and 77 each stage one temporary file |
 | `grid-control-config/bms-watchdog-good.txt`, `grid-control-logs/temperatures/catalog.json`, `/tmp/hp-alert-mail.json` | 30, 58, 47 | One replacement per update |
 | `post-deploy-health.json` | Post-deploy monitor | Replaced bounded deploy/sample history |
 | `.node-red/context/<scope>/*.json` | Node-RED localfilesystem, when configured | Rewrites scope files; synthetic Test GX uses memory (0 disk bytes by configuration). Live keys and custom store locations not verified. Automation log `events` is capped at 2,000 recent entries by default (`AUTOMATION_LOG_CACHE_EVENTS=0` disables the cap); source day files are unchanged. |

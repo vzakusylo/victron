@@ -7,4 +7,4 @@ until python3 -c 'import sys, dbus; sys.exit("com.victronenergy.settings" not in
 # the emulator provides com.victronenergy.system, vebus and battery itself
 svc -d /service/dbus-systemcalc-py /service/dbus-modbus-client /service/dbus-generator-starter 2>/dev/null
 sleep 2
-exec python3 -u /emulator/emulator.py
+exec python3 -u /emulator/emulator.py --solax

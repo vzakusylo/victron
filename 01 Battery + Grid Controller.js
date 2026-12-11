@@ -42,6 +42,8 @@
 //   stop voltage.
 // - Day high load: above DAY_HIGH_AC_LOAD_THRESHOLD_W of AC load (outside the night window) the setpoint
 //   is lowered by DAY_HIGH_AC_LOAD_REDUCTION_W.
+// - SolaX uses the scheduled tier target and measured house CT as read-only inputs. Its circuit is
+//   downstream of that CT, so all grid protections already see its effect; never add SolaX watts.
 // - Export guard: on a negative GRID CT reading the DVCC limit is raised to PV + boost and the setpoint
 //   is floored at the minimum grid import; the boost integrates the CT error and the guard releases
 //   itself when the boost is back at 0. It overrides every other window.

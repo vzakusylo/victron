@@ -324,6 +324,9 @@ function cmdSync(args) {
     let changed = healthWiring(flows) + analyticsViewerWiring(flows) +
         gridLiveWiring(flows) + gridTelemetryWiring(flows) + gridTierGuardWiring(flows) + meterPollWiring(flows) +
         tuyaRetryWiring(flows);
+    const installedSolax = args.includes('--install-solax') ?
+        require('./solax-topology').installSolax(flows, versionTab(flows).id) : 0;
+    changed += installedSolax;
     const installAnenji = args.includes('--install-anenji');
     let installedAnenji = false;
     for (const node of installAnenji ? anenjiTopology(versionTab(flows).id) : []) {
@@ -357,7 +360,8 @@ function cmdSync(args) {
             !(installedStua && ['59', '73'].includes(source.number)) &&
             !(installedVirtualDevices && source.number === '74') &&
             !(installedInfluxWriter && ['74', '75'].includes(source.number)) &&
-            !(installedAnenji && ['69', '70'].includes(source.number))) continue;
+            !(installedAnenji && ['69', '70'].includes(source.number)) &&
+            !(installedSolax && ['77', '78'].includes(source.number))) continue;
         const nodes = nodesFor(flows, source);
         if (source.replaceFile && !nodes.length) {
             const matches = flows.filter(n => n.type === 'file' && n.name === source.name);
@@ -530,6 +534,6 @@ case 'version': {
     break;
 }
 default:
-    console.error('usage: node tools/flows.js sync [NN ...] [--no-bump] [--install-anenji] [--install-rooms] | bump | check | version');
+    console.error('usage: node tools/flows.js sync [NN ...] [--no-bump] [--install-anenji] [--install-solax] [--install-rooms] | bump | check | version');
     process.exit(2);
 }

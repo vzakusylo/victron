@@ -1,5 +1,5 @@
 {
-  "i": 152,
+  "i": 153,
   "changes": [
     {
       "i": 1,
@@ -912,6 +912,12 @@
       "date": "2026-12-11",
       "pr": null,
       "what": "Fix device backup exclude globbing and GX part order"
+    },
+    {
+      "i": 153,
+      "date": "2026-12-11",
+      "pr": null,
+      "what": "Add SolaX Modbus fixture and control tests"
     }
   ]
 }
