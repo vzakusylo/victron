@@ -85,6 +85,45 @@ test('Off, stale/offline inputs, use/run mode, SOC and temperature guards', () =
     assert.equal(decide({ grid: chargeGrid, state: { ...state, soc: 94 } }), 250);
 });
 
+test('telemetry summary includes measured values, decision and no-command reason', () => {
+    const { solaxLogLine } = require('../lib/solax/logging');
+    const sample = { gridV: 230, gridA: 1.2, hz: 50, inverterW: 42, batteryV: 350,
+        batteryA: -1, batteryW: -350, soc: 77, useMode: 0, runMode: 2, remoteMode: 1,
+        finish: 0, targetW: -500, realW: -400, mode: 'On' };
+    assert.equal(solaxLogLine(sample, grid, { watts: -500 }),
+        'SolaX grid=230 V/1.2 A/50 Hz inverter=42 W battery=350 V/-1 A/-350 W SOC=77% ' +
+        'use=0 run=2 remote=1 finish=0 target/real=-500/-400 W control=On measured/budget=3300/2000 W decision=-500 W');
+    assert.match(solaxLogLine(sample, null, { watts: null, reason: 'offline' }), /decision=no command \(offline\)$/);
+});
+
+test('node limits telemetry and aggregates timeouts without hiding state changes', async () => {
+    const model = loadNode('77 SolaX inverter.js',
+        `return (async () => { ${readSource('77 SolaX inverter.js')}\n })();`);
+    const runtime = { mode: 'On', state: { online: true, at: now, remoteMode: 1 }, next: 0, failures: 0,
+        client: { async exchange() { throw Object.assign(Error('SolaX request timed out'), { code: 'SOLAX_TIMEOUT' }); } } };
+    model.context.set('solaxRuntime', runtime);
+    async function tick(offset) {
+        const call = model.run({ topic: 'solax-tick' }, { now: now + offset });
+        await call.result;
+        return call;
+    }
+    const first = await tick(0);
+    assert.match(first.logs[0], /online=false stale=false remoteMode=1/);
+    assert.match(first.logs[1], /decision=no command \(offline\)/);
+    assert.match(first.warnings[0], /1 timeout/);
+    assert.deepEqual((await tick(10000)).warnings, []);
+    assert.deepEqual((await tick(30000)).logs, []);
+    assert.deepEqual((await tick(30001)).logs, ['SolaX state stale=true']);
+    const minute = await tick(60000);
+    assert.equal(minute.logs.filter(line => line.startsWith('SolaX grid=')).length, 1);
+    assert.deepEqual(minute.warnings, []);
+    assert.deepEqual((await tick(299999)).warnings, []);
+    const window = await tick(300000);
+    assert.equal(window.warnings.length, 1);
+    assert.match(window.warnings[0], /4 timeout/);
+    assert.deepEqual((await tick(300001)).warnings, []);
+});
+
 test('node polls at ten seconds, refreshes the cap and releases only once', async () => {
     const source = readSource('77 SolaX inverter.js');
     const model = loadNode('77 SolaX inverter.js', `return (async () => { ${source}\n })();`);
@@ -112,13 +151,15 @@ test('node polls at ten seconds, refreshes the cap and releases only once', asyn
     await tick(0);
     runtime.mode = 'Test';
     const preview = await tick(10000);
-    assert.match(preview.logs[0], /-250 W/);
+    assert.equal(preview.sent.at(-1).payload.previewW, -250);
     assert.deepEqual(writes, []);
     runtime.mode = 'On';
-    for (const offset of [20000, 29999, 30000, 39999, 40000]) await tick(offset);
+    const command = await tick(20000);
+    assert.ok(command.logs.includes('SolaX write -250 W'));
+    for (const offset of [29999, 30000, 39999, 40000]) await tick(offset);
     assert.deepEqual(writes, [-250, -500, -500]);
     runtime.mode = 'Off';
-    await tick(50000);
+    assert.ok((await tick(50000)).logs.includes('SolaX write release'));
     await tick(60000);
     assert.deepEqual(writes, [-250, -500, -500, 0]);
     runtime.mode = 'On';
