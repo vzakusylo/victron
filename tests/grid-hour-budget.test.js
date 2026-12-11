@@ -236,6 +236,54 @@ test('default log mode polls read-only telemetry and attributes an over-budget h
     assert.match(out[3].payload, /battery\/inverter limit/);
 });
 
+test('redeploy aborts a stalled budget poll and late completion cannot release its replacement', async () => {
+    const { EventEmitter } = require('node:events');
+    const flush = () => new Promise(resolve => setImmediate(resolve));
+    const makeBus = () => {
+        const stream = Object.assign(new EventEmitter(), {
+            destroy() { this.destroyed = true; this.emit('close'); }
+        });
+        const replies = [];
+        return {
+            connection: Object.assign(new EventEmitter(), { stream }),
+            invoke(_request, callback) { replies.push(callback); },
+            replies
+        };
+    };
+    const oldBus = makeBus();
+    const freshBus = makeBus();
+    const filename = '01 Battery + Grid Controller.js';
+    const original = loadNode(filename, undefined, undefined, { dbus: { systemBus: () => oldBus } });
+    const replacement = loadNode(filename, undefined, undefined, { dbus: { systemBus: () => freshBus } });
+    const context = original.context;
+    const tick = { topic: 'grid-control-tick' };
+    const opts = { context, now: Date.parse('2026-11-16T12:00:00Z') };
+    const stalled = original.run(tick, opts);
+    assert.ok(oldBus.replies.length > 0);
+    assert.equal(context.get('gridBudgetPoll').pending, true);
+
+    original.close();
+    assert.equal(oldBus.connection.stream.destroyed, true);
+    assert.equal(context.get('gridBudgetPoll').pending, false);
+    replacement.run(tick, opts);
+    assert.equal(freshBus.replies.length, oldBus.replies.length);
+    const freshPending = context.get('gridBudgetPoll');
+    assert.equal(freshPending.pending, true);
+
+    original.close();
+    for (const reply of oldBus.replies) reply(null, ['i', [10]]);
+    await flush();
+    assert.equal(context.get('gridBudgetPoll'), freshPending);
+    assert.equal(freshBus.connection.stream.destroyed, undefined);
+    assert.deepEqual(stalled.warnings, []);
+
+    for (const reply of freshBus.replies) reply(null, ['i', [42]]);
+    await flush();
+    const poll = context.get('gridBudgetPoll');
+    assert.equal(poll.pending, false);
+    assert.equal(poll.values.soc, 42);
+});
+
 test('disabling the planner restores the fixed VE.Bus limit even while budget read-back is pending', () => {
     const controller = loadNode('01 Battery + Grid Controller.js');
     controller.flow.set('controllerConstantsOverrides', { HOUR_BUDGET_ENABLED: 1 });

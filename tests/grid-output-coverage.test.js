@@ -43,11 +43,11 @@ function readback(bus, address) {
         systemBus(onHello) { transport = 'system'; return typeof bus === 'function' ? bus(onHello) : bus; },
         createClient(options, onHello) { transport = options; return typeof bus === 'function' ? bus(onHello) : bus; }
     };
-    const [read, channels] = new Function('dbus', 'env', 'setTimeout', 'clearTimeout', 'node', 'context', 'Date',
+    const [read, channels] = new Function('dbus', 'env', 'setTimeout', 'clearTimeout', 'node', 'context', 'Date', 'globalThis',
         `${readSource('lib/victron-bus.js')}\n${readSource('lib/grid/readback.js')}\nreturn [readGridOutput, feedbackChannels];`)(
         dbus, { get: key => key === 'DBUS_SYSTEM_BUS_ADDRESS' ? address : undefined },
         (cb, ms) => deadline = { cb, ms }, timer => { cleared = timer === deadline; },
-        { warn: warning => warnings.push(warning) }, data, { now: () => now }
+        { on() {}, warn: warning => warnings.push(warning) }, data, { now: () => now }, {}
     );
     return {
         read: i => read(channels[i]),

@@ -3,6 +3,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const { EventEmitter } = require('node:events');
 
 const ROOT = path.resolve(__dirname, '..');
 const { expand } = require('../tools/includes');
@@ -40,8 +41,10 @@ function loadLifecycle(file, context, { now = Date.now(), modules = {}, setInter
 
 function loadNode(file, sourceText, flow = store(), modules = {}) {
     const source = sourceText === undefined ? readSource(file) : sourceText;
-    const fn = new Function('msg', 'node', 'context', 'flow', 'global', 'env', 'Date', 'Buffer', 'setTimeout', 'clearTimeout', 'gridClock', ...Object.keys(modules), source);
+    const fn = new Function('msg', 'node', 'context', 'flow', 'global', 'env', 'Date', 'Buffer', 'setTimeout', 'clearTimeout', 'gridClock', 'globalThis', ...Object.keys(modules), source);
     const context = store();
+    const vmGlobal = {};
+    const events = new EventEmitter();
 
     // opts.now: Date or ms (default: real time). Returns what the node returned.
     function run(msg, opts) {
@@ -49,6 +52,7 @@ function loadNode(file, sourceText, flow = store(), modules = {}) {
         const call = { status: null, sent: [], warnings: [], logs: [], timers: [] };
         const node = {
             id: file,
+            on: events.on.bind(events),
             status: (s) => { call.status = s; },
             send: (m) => { call.sent.push(m); },
             warn: (t) => { call.warnings.push(String(t)); },
@@ -56,12 +60,12 @@ function loadNode(file, sourceText, flow = store(), modules = {}) {
             log: (t) => { call.logs.push(String(t)); }
         };
         const timer = (cb, ms) => { call.timers.push({ cb, ms }); return call.timers.length; };
-        call.result = fn(msg, node, context, flow, store(), store(opts?.env), fixedDate(now), Buffer, timer, () => {},
-            { hrtime: { bigint: () => BigInt(now) * 1000000n }, uptime: () => now / 1000 }, ...Object.values(modules));
+        call.result = fn(msg, node, opts?.context ?? context, flow, store(), store(opts?.env), fixedDate(now), Buffer, timer, () => {},
+            { hrtime: { bigint: () => BigInt(now) * 1000000n }, uptime: () => now / 1000 }, vmGlobal, ...Object.values(modules));
         return call;
     }
 
-    return { run, context, flow };
+    return { run, context, flow, close: () => events.emit('close') };
 }
 
 function loadGrid({ captureTrace = false } = {}) {
