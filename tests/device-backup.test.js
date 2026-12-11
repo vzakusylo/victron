@@ -57,3 +57,31 @@ test('PC backup leaves private SSH keys out and collects uncommitted files', () 
     assert.match(pc, /ls-files -m -o --exclude-standard/);
     assert.match(pc, /\[switch\]\$DryRun/);
 });
+
+test('device script turns off globbing before the exclude patterns (backup-* reaches tar as written)', () => {
+    const setF = device.indexOf('set -f');
+    assert.ok(setF > 0 && setF < device.indexOf('for e in $EXCLUDES'));
+});
+
+test('Omarchy joins parts in numeric order and drops stale parts', { skip: process.platform === 'win32' }, () => {
+    const { execFileSync } = require('child_process');
+    const os = require('os');
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'devbk-'));
+    const top = path.join(home, 'gx-backups');
+    fs.mkdirSync(path.join(top, 'devices'), { recursive: true });
+    const name = 'gx-20261210T0240Z.tar.gz';
+    const chunks = ['998', '999', '1000'].map((n) => [n, `chunk-${n}\n`]);
+    for (const [n, body] of chunks.slice().reverse()) fs.writeFileSync(path.join(top, `${name}.part-${n}`), body);
+    const whole = chunks.map(([, b]) => b).join('');
+    const sum = require('crypto').createHash('sha256').update(whole).digest('hex');
+    fs.writeFileSync(path.join(top, `${name}.sha256`), `${sum}  ${name}\n`);
+    const stale = path.join(top, 'gx-20261201T0240Z.tar.gz.part-000');
+    fs.writeFileSync(stale, 'x');
+    const old = new Date(Date.now() - 5 * 86400e3);
+    fs.utimesSync(stale, old, old);
+    execFileSync('bash', [path.join(root, 'tools/omarchy/device-backups.sh')], {
+        env: { ...process.env, HOME: home, DEVICE_BACKUP_ROOT: path.join(top, 'devices'), CAMERA_DIR: path.join(home, 'none') },
+    });
+    assert.strictEqual(fs.readFileSync(path.join(top, 'devices/gx', name), 'utf8'), whole);
+    assert.ok(!fs.existsSync(stale));
+});

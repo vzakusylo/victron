@@ -31,11 +31,17 @@ mkdir -p "$ROOT/gx"
 for sum in "$ROOT"/../gx-2*.tar.gz.sha256; do
   [ -e "$sum" ] || continue
   archive=${sum%.sha256}
-  # Devices with BACKUP_PART_KB send <archive>.part-aa, -ab, ...; join them in name order.
+  # Devices with BACKUP_PART_KB send <archive>.part-000, -001, ...; join them in numeric order (sort -V keeps
+  # part-1000 after part-999).
   if [ ! -e "$archive" ] && compgen -G "$archive.part-*" >/dev/null; then
-    cat $(ls -1 "$archive".part-* | sort) > "$archive" && rm -f "$archive".part-*
+    mapfile -t parts < <(ls -1 "$archive".part-* | sort -V)
+    cat "${parts[@]}" > "$archive" && rm -f "${parts[@]}"
   fi
   mv "$archive" "$sum" "$ROOT/gx/" 2>/dev/null || { log "gx: missing $(basename "$archive")"; rc=1; }
+done
+# Parts of a night whose .sha256 never arrived would stay forever: drop those older than two days.
+find "$ROOT/.." -maxdepth 1 -name 'gx-2*.tar.gz.part-*' -mtime +1 -print -delete | while read -r f; do
+  log "gx: dropped stale part $(basename "$f")"
 done
 
 for dir in "$ROOT"/*/; do
