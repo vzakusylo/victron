@@ -1,5 +1,5 @@
 {
-  "i": 153,
+  "i": 154,
   "changes": [
     {
       "i": 1,
@@ -918,6 +918,12 @@
       "date": "2026-12-11",
       "pr": null,
       "what": "Add SolaX Modbus fixture and control tests"
+    },
+    {
+      "i": 154,
+      "date": "2026-12-11",
+      "pr": null,
+      "what": "Test the SolaX push deadband"
     }
   ]
 }
