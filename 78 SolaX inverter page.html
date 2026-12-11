@@ -1,0 +1,15 @@
+<div ng-repeat="s in [msg.payload] track by $index">
+    <h3>SolaX X1-Hybrid G4</h3>
+    <p>{{!s.configured ? 'Not configured' : !s.online ? 'Offline' : s.stale ? 'Stale' : 'Online'}}</p>
+    <p ng-if="s.at">Grid: {{s.gridV}} V / {{s.gridA}} A / {{s.hz}} Hz · Inverter: {{s.inverterW}} W</p>
+    <p ng-if="s.at">Battery: {{s.batteryV}} V / {{s.batteryA}} A / {{s.batteryW}} W · {{s.soc}}%</p>
+    <p ng-if="s.at">Use mode: {{s.useMode === 0 ? 'Self Use' : s.useMode === 3 ? 'Manual' : s.useMode}}
+        · Remote mode: {{s.remoteMode}} · Finish: {{s.finish}} · Target / actual: {{s.targetW}} / {{s.realW}} W</p>
+    <p>Control: {{s.mode}} <span ng-if="s.previewW != null">· Test: {{s.previewW}} W</span>
+        <span ng-if="s.lastCommand">· Last acknowledged: {{s.lastCommand.watts}} W at {{s.lastCommand.at | date:'mediumTime'}}</span></p>
+    <p>{{s.error}}</p>
+    <md-button ng-click="send({topic:'solax-ui',payload:{mode:'Off'}})">Off</md-button>
+    <md-button ng-click="send({topic:'solax-ui',payload:{mode:'Test'}})">Test</md-button>
+    <label><input type="checkbox" ng-model="solaxConfirmed"> Confirm supervised trial or verified stop</label>
+    <md-button ng-disabled="!solaxConfirmed" ng-click="send({topic:'solax-ui',payload:{mode:'On',confirmed:solaxConfirmed}})">On</md-button>
+</div>

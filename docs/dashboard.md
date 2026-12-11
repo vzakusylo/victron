@@ -359,6 +359,10 @@ Behavior:
 
 Battery devices on the Devices page can show battery-side DC round-trip efficiency. Set the Node-RED environment variable `BATTERY_USABLE_CAPACITY_KWH` to the usable battery capacity in kWh. The calculation uses the driver's `/History/ChargedEnergy` and `/History/DischargedEnergy` counters and SoC, starting at the first valid reading after monitoring starts or a counter resets. It subtracts the change in stored energy from charged energy and shows “Not enough cycling” until charged energy reaches the usable capacity. No AC efficiency is included.
 
+## SolaX inverter
+
+The [SolaX inverter](solax-inverter.md) page shows Modbus telemetry, link health and opt-in grid support.
+
 ## Anenji inverter
 
 The read-only Anenji inverter page shows local SolarAssistant MQTT state for

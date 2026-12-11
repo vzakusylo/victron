@@ -1,0 +1,78 @@
+- name: SolaX reads, ramps, refreshes and releases a bounded lease
+  faketime: '@2026-11-16 12:00:00'
+  initial:
+    inputs: {"batt_v":54,"consumed_ah":-40,"grid_w":6300,"grid_sample_dither_w":1,"load_w":6300}
+  steps:
+    - when: 5s
+      settle: 15s
+      solaxMode: Off
+      expect:
+        solax:
+          - path: status.online
+            equals: true
+          - path: status.gridV
+            equals: 231.2
+          - path: status.batteryW
+            equals: -445
+          - path: status.soc
+            equals: 77
+          - path: writes
+            equals: 0
+    - when: 21s
+      settle: 34s
+      solaxMode: On
+      expect:
+        solax:
+          - path: last
+            equals: -500
+          - path: previousW
+            equals: -500
+          - path: intervalS
+            greaterThan: 9
+          - path: intervalS
+            lessThan: 12
+    - when: 56s
+      settle: 15s
+      solaxFixture: {"manual":true}
+      expect:
+        solax:
+          - path: status.useMode
+            equals: 3
+          - path: last
+            equals: 0
+          - path: previousW
+            equals: -500
+    - when: 72s
+      settle: 25s
+      solaxFixture: {"manual":false}
+      inputs: {"grid_w":100,"load_w":100}
+      expect:
+        solax:
+          - path: status.useMode
+            equals: 0
+          - path: status.targetW
+            equals: 0
+          - path: last
+            equals: 0
+          - path: stepWrites
+            equals: 0
+    - when: 98s
+      settle: 24s
+      inputs: {"grid_w":6300,"load_w":6300}
+      expect:
+        solax:
+          - path: target
+            equals: -500
+    - when: 123s
+      settle: 35s
+      solaxFixture: {"offline":true}
+      expect:
+        solax:
+          - path: status.online
+            equals: false
+          - path: status.stale
+            equals: true
+          - path: last
+            equals: -500
+          - path: target
+            equals: 0

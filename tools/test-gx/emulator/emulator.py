@@ -422,6 +422,9 @@ class Api(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urlparse(self.path)
+        if url.path == '/solax':
+            from solax import fixture
+            return self._send(200, fixture.snapshot())
         if url.path == '/forecast':
             try:
                 return self._send(200, forecast_fixture(parse_qs(url.query)))
@@ -447,6 +450,13 @@ class Api(BaseHTTPRequestHandler):
         length = int(self.headers.get('Content-Length') or 0)
         try:
             body = json.loads(self.rfile.read(length) or b'{}')
+            if self.path == '/solax':
+                if not isinstance(body, dict) or any(k not in ('manual', 'offline') or type(v) is not bool
+                                                     for k, v in body.items()):
+                    raise ValueError('invalid synthetic SolaX options')
+                from solax import fixture
+                fixture.configure(body)
+                return self._send(200, dict(ok=True))
             if self.path == '/clock':
                 rate = body.get('rate') if isinstance(body, dict) else None
                 if type(rate) not in (int, float) or not math.isfinite(rate) or not 1 <= rate <= 60:
@@ -535,6 +545,10 @@ class Api(BaseHTTPRequestHandler):
 
 
 def main():
+    import sys
+    if '--solax' in sys.argv:
+        from solax import start
+        start()
     import paho.mqtt.client as mqtt
     global mqtt_client, bms_settings_bus
     mqtt_client = mqtt.Client()
