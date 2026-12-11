@@ -22,8 +22,9 @@ Node 01 publishes its existing scheduled setpoint (the hour-budget target when a
 house CT sample. The CT already includes SolaX power, including in the export guard. Nothing is added
 to that reading and the MultiPlus ESS retains its fast loop. Every 10 s SolaX can take a further step of
 up to 250 W toward discharge if import minus budget minus 300 W exceeds 100 W. Below budget by
-more than 600 W it can step toward charge if allowed; otherwise it steps toward zero. Export while
-pushing takes the unwind path immediately on the next decision. Limits are ±500 W.
+more than 600 W it can step toward charge if allowed. Inside the ±100 W deadband it holds the
+previous target; below the deadband it otherwise steps toward zero. Export while pushing takes the
+unwind path immediately on the next decision. Limits are ±500 W.
 
 The GX sends no commands with a stale CT, stale/offline telemetry, non-normal run mode, or non-Self Use
 mode. Discharge requires SOC above 20%; charge requires SOC below 95% and trusted pack temperature
