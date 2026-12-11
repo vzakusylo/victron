@@ -175,6 +175,23 @@ test('a writable-ended socket rejects before any invoke and premature close abor
     await assert.rejects(pending, /D-Bus disconnected/);
     assert.equal(next.closed, 1);
 });
+
+test('a Hello write failure aborts an in-flight read before its deadline', async () => {
+    let hello;
+    let reply;
+    const bus = fakeBus((_, cb) => { reply = cb; });
+    const reader = readback(onHello => { hello = onHello; return bus; });
+    const pending = reader.read(0);
+    assert.equal(bus.calls.length, 1, 'requests remain pipelined with Hello');
+    const error = Object.assign(new Error('write after end'), { code: 'ERR_STREAM_WRITE_AFTER_END' });
+    hello(error);
+    await assert.rejects(pending, /write after end/);
+    assert.equal(reader.cleared, true);
+    assert.equal(bus.closed, 1);
+    reply(null, ['i', [42]]);
+    bus.connection.emit('error', error);
+    assert.deepEqual(reader.warnings, ['D-Bus transport error: write after end']);
+});
 const advance = new Function(`${readSource('lib/grid/feedback.js')}\nreturn advanceGridFeedback;`)();
 
 test('feedback does not write unavailable targets, but still verifies and probes prior writes', () => {
