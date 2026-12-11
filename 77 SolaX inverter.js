@@ -31,7 +31,7 @@ if (!runtime) {
 
 function reportTimeouts(at) {
     if (!runtime.timeouts || at - (runtime.timeoutLoggedAt ?? -Infinity) < timeoutSummaryMs) return;
-    node.warn(`SolaX request timed out: ${runtime.timeouts} timeout(s) since the previous summary`);
+    node.warn(`SolaX request timeout summary: ${runtime.timeouts} timeout(s) accumulated`);
     runtime.timeouts = 0;
     runtime.timeoutLoggedAt = at;
 }
@@ -106,7 +106,7 @@ async function write(watts) {
     // Record attempts before exchange: a lost acknowledgement does not mean the write failed.
     if (watts) runtime.releaseNeeded = true;
     else runtime.releaseNeeded = false;
-    node.log(`SolaX write ${watts ? `${watts} W` : 'release'}`);
+    node.log(`SolaX write attempt ${watts ? `${watts} W` : 'release'}`);
     await exchange(16, SOLAX_WRITE_ADDRESS, SOLAX_WRITE_COUNT, watts);
     runtime.lastCommand = { watts, at: Date.now() };
 }

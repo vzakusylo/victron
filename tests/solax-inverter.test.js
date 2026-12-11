@@ -155,11 +155,11 @@ test('node polls at ten seconds, refreshes the cap and releases only once', asyn
     assert.deepEqual(writes, []);
     runtime.mode = 'On';
     const command = await tick(20000);
-    assert.ok(command.logs.includes('SolaX write -250 W'));
+    assert.ok(command.logs.includes('SolaX write attempt -250 W'));
     for (const offset of [29999, 30000, 39999, 40000]) await tick(offset);
     assert.deepEqual(writes, [-250, -500, -500]);
     runtime.mode = 'Off';
-    assert.ok((await tick(50000)).logs.includes('SolaX write release'));
+    assert.ok((await tick(50000)).logs.includes('SolaX write attempt release'));
     await tick(60000);
     assert.deepEqual(writes, [-250, -500, -500, 0]);
     runtime.mode = 'On';
