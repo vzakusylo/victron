@@ -2,19 +2,22 @@
 // #include lib/solax/protocol.js
 // #include lib/solax/control.js
 // #include lib/solax/client.js
+// #include lib/solax/logging.js
 
 // Node 01's signed house CT already includes SolaX, including for the export guard.
 // Never add commanded or measured SolaX power to that CT or alter the MultiPlus outputs.
 const dir = '/data/home/nodered/grid-control-config';
 const file = dir + '/solax-control.json';
 const modes = ['Off', 'Test', 'On'];
+const summaryMs = 60000;
+const timeoutSummaryMs = 300000;
 const now = Date.now();
 let runtime = context.get('solaxRuntime');
 if (!runtime) {
     const host = env.get('VICTRON_SOLAX_HOST');
     const unit = Number(env.get('VICTRON_SOLAX_UNIT') ?? 1);
     runtime = { mode: 'Off', state: { online: false }, next: 0, failures: 0 };
-    if (host && Number.isInteger(unit) && unit >= 1 && unit <= 247) runtime.client = solaxClient(host, unit, 2000);
+    if (host && Number.isInteger(unit) && unit >= 1 && unit <= 247) runtime.client = solaxClient(host, unit, 4000);
     else if (host) node.warn('Invalid SolaX unit ID');
     try {
         const { mode } = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -26,12 +29,45 @@ if (!runtime) {
     context.set('solaxRuntime', runtime);
 }
 
+function reportTimeouts(at) {
+    if (!runtime.timeouts || at - (runtime.timeoutLoggedAt ?? -Infinity) < timeoutSummaryMs) return;
+    node.warn(`SolaX request timeout summary: ${runtime.timeouts} timeout(s) accumulated`);
+    runtime.timeouts = 0;
+    runtime.timeoutLoggedAt = at;
+}
+
+function reportProblem(error, label) {
+    if (error.code === 'SOLAX_TIMEOUT') {
+        runtime.timeouts = (runtime.timeouts ?? 0) + 1;
+        reportTimeouts(Date.now());
+    } else node.warn(`${label}: ${error.code || error.message}`);
+}
+
 function publish() {
     if (runtime.stopped) return;
     const status = { ...runtime.state, mode: runtime.mode, lastCommand: runtime.lastCommand,
         previewW: runtime.previewW, stale: !runtime.state.at || Date.now() - runtime.state.at > SOLAX.staleMs,
         configured: Boolean(runtime.client), error: runtime.configError };
     flow.set('solaxStatus', status);
+    if (status.configured) {
+        const at = Date.now();
+        reportTimeouts(at);
+        const health = { online: status.online, stale: status.stale, remoteMode: status.remoteMode };
+        const changes = Object.entries(health)
+            .filter(([key, value]) => value !== undefined && value !== runtime.loggedHealth?.[key])
+            .map(([key, value]) => `${key}=${value}`);
+        if (changes.length) node.log(`SolaX state ${changes.join(' ')}`);
+        runtime.loggedHealth = health;
+        if (at - (runtime.summaryAt ?? -Infinity) >= summaryMs) {
+            const grid = flow.get('solaxGrid');
+            const decision = !status.online || status.stale || runtime.decisionMode !== runtime.mode
+                ? solaxDecisionDetail({ mode: runtime.mode, now: at, grid, state: status, packC: null })
+                : runtime.decision;
+            node.log(solaxLogLine(status, grid, decision, runtime.mode === 'Test' && status.online && !status.stale
+                ? runtime.previewW : null));
+            runtime.summaryAt = at;
+        }
+    }
     node.status({ fill: status.online && !status.stale ? 'green' : 'grey', shape: 'dot',
         text: !status.configured ? 'not configured' : !status.online ? 'offline' : status.stale ? 'stale' : status.mode });
     node.send({ topic: 'solax-status', payload: status });
@@ -70,6 +106,7 @@ async function write(watts) {
     // Record attempts before exchange: a lost acknowledgement does not mean the write failed.
     if (watts) runtime.releaseNeeded = true;
     else runtime.releaseNeeded = false;
+    node.log(`SolaX write attempt ${watts ? `${watts} W` : 'release'}`);
     await exchange(16, SOLAX_WRITE_ADDRESS, SOLAX_WRITE_COUNT, watts);
     runtime.lastCommand = { watts, at: Date.now() };
 }
@@ -88,23 +125,24 @@ try {
     // No Battery-Emulator pack temperature has been integrated; inverter temperature is not a substitute.
     const inputState = { mode: runtime.mode, now: Date.now(), grid: flow.get('solaxGrid'),
         state: runtime.state, packC: null, previousW };
-    const watts = solaxDecision(inputState);
+    runtime.decision = solaxDecisionDetail(inputState);
+    runtime.decisionMode = runtime.mode;
+    const { watts } = runtime.decision;
     if (runtime.stopped) return;
     runtime.previewW = runtime.mode === 'Test'
         ? solaxDecision({ ...inputState, mode: 'On', previousW: runtime.previewW ?? 0 }) : null;
-    if (runtime.previewW !== null) node.log(`SolaX Test: ${runtime.previewW} W`);
     if (watts !== null) await write(watts);
     if (!runtime.stopped && runtime.releaseNeeded && (runtime.mode !== 'On' || watts === null)) await write(0);
     runtime.failures = 0;
 } catch (error) {
     if (!runtime.stopped) {
-        node.warn(`SolaX communication: ${error.code || error.message}`);
+        reportProblem(error, 'SolaX communication');
         runtime.state.online = false;
         runtime.failures++;
         runtime.next = Date.now() + SOLAX.cadenceMs * Math.min(6, runtime.failures);
         if (runtime.releaseNeeded) {
             try { await write(0); }
-            catch (releaseError) { node.warn(`SolaX release failed; relying on lease: ${releaseError.code || releaseError.message}`); }
+            catch (releaseError) { reportProblem(releaseError, 'SolaX release failed; relying on lease'); }
         }
     }
 } finally {

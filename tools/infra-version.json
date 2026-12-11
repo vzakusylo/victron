@@ -1,5 +1,5 @@
 {
-  "i": 154,
+  "i": 155,
   "changes": [
     {
       "i": 1,
@@ -924,6 +924,12 @@
       "date": "2026-12-11",
       "pr": null,
       "what": "Test the SolaX push deadband"
+    },
+    {
+      "i": 155,
+      "date": "2026-12-11",
+      "pr": null,
+      "what": "Test SolaX telemetry logging and timeout summaries"
     }
   ]
 }
