@@ -58,7 +58,7 @@ test('slow incremental control clamps, unwinds and backs off on export', () => {
 });
 
 test('Off, stale/offline inputs, use/run mode, SOC and temperature guards', () => {
-    for (const input of [{ mode: 'Off' }, { state: { ...state, online: false } },
+    for (const input of [{ mode: 'Off' }, { mode: 'Test' }, { state: { ...state, online: false } },
         { state: { ...state, at: now - 30001 } }, { state: { ...state, useMode: 3 } },
         { state: { ...state, runMode: 1 } }, { state: { ...state, soc: 20 } },
         { grid: { ...grid, at: now - 10001 } }, { grid: null }]) assert.equal(decide(input), null);

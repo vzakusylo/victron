@@ -86,12 +86,14 @@ try {
     const previousW = last && Date.now() - last.at < SOLAX.leaseS * 1000 &&
         runtime.state.remoteMode === 1 && runtime.state.targetW === last.watts ? last.watts : 0;
     // No Battery-Emulator pack temperature has been integrated; inverter temperature is not a substitute.
-    const watts = solaxDecision({ mode: runtime.mode, now: Date.now(), grid: flow.get('solaxGrid'),
-        state: runtime.state, packC: null, previousW: runtime.mode === 'Test' ? runtime.previewW ?? 0 : previousW });
+    const inputState = { mode: runtime.mode, now: Date.now(), grid: flow.get('solaxGrid'),
+        state: runtime.state, packC: null, previousW };
+    const watts = solaxDecision(inputState);
     if (runtime.stopped) return;
-    runtime.previewW = runtime.mode === 'Test' ? watts : null;
-    if (runtime.mode === 'Test' && watts !== null) node.log(`SolaX Test: ${watts} W`);
-    if (runtime.mode === 'On' && watts !== null) await write(watts);
+    runtime.previewW = runtime.mode === 'Test'
+        ? solaxDecision({ ...inputState, mode: 'On', previousW: runtime.previewW ?? 0 }) : null;
+    if (runtime.previewW !== null) node.log(`SolaX Test: ${runtime.previewW} W`);
+    if (watts !== null) await write(watts);
     if (!runtime.stopped && runtime.releaseNeeded && (runtime.mode !== 'On' || watts === null)) await write(0);
     runtime.failures = 0;
 } catch (error) {
