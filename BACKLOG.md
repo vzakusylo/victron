@@ -417,8 +417,10 @@ scenarios to the CI job.
 
 - **DBUS-CRASH** — #295, `d#310`. On 9 Dec, an uncaught D-Bus `ERR_STREAM_WRITE_AFTER_END` exited Node-RED;
   supervision restored control after ~35 s. Nodes 01 and 30 now abort expired connections, ignore late replies,
-  and handle the driver's asynchronous `Hello` and socket errors without exiting. Unit tests reproduce the
-  timeout/late-reply and `Hello` failure paths; the emulator can remove service owners but cannot end the client socket.
+  and handle the driver's asynchronous `Hello` and socket errors without exiting. Redeploy aborts outstanding
+  connections without clearing a replacement poll, and a timed-out BMS check cannot carry its force request into
+  the next tick. A child process reproduces the uncaught error through pinned driver 0.4.13 when the `Hello`
+  callback is omitted and verifies recovery with it. The emulator cannot end the client socket.
 
 - **DEVICE-BACKUPS** (branch `device-backups`, i#151): nightly archives of the GX, both Pis, camera-ai and the PC's uncommitted knowledge to Omarchy, encrypted to Google Drive by its restic job. Setup, findings and open owner steps (restic permission fix, PC scheduled task, F7 host over Tailscale) in `docs/device-backups.md`.
 

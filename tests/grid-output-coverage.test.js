@@ -136,9 +136,12 @@ test('a late Hello write failure and ListNames reply after timeout cannot write 
     let failHello;
     const oldBus = fakeBus(() => assert.fail('late reply started a write on the closed socket'), cb => { reply = cb; });
     const nextBus = fakeBus((_, cb) => cb(null, ['i', [42]]));
+    const liveBus = fakeBus(() => {});
     let attempts = 0;
     const reader = readback(onHello => {
-        if (attempts++) return nextBus;
+        const attempt = attempts++;
+        if (attempt === 1) return nextBus;
+        if (attempt === 2) return liveBus;
         // dbus-native-victron 0.4.13 throws here when no constructor callback was supplied.
         failHello = error => {
             if (!onHello) throw new Error(error);
@@ -153,14 +156,18 @@ test('a late Hello write failure and ListNames reply after timeout cannot write 
     const error = Object.assign(new Error('write after end'), { code: 'ERR_STREAM_WRITE_AFTER_END' });
     assert.doesNotThrow(() => failHello(error));
     assert.doesNotThrow(() => oldBus.connection.emit('error', error));
-    assert.deepEqual(reader.warnings, ['D-Bus transport error: write after end']);
+    assert.deepEqual(reader.warnings, []);
     reply(null, ['com.victronenergy.vebus.test']);
     await flush();
     assert.deepEqual(oldBus.calls, []);
     assert.deepEqual(await reader.read(0), { value: 42 });
     reader.setNow(60000);
     oldBus.connection.emit('error', error);
-    assert.equal(reader.warnings.length, 2);
+    assert.deepEqual(reader.warnings, []);
+    const live = reader.read(0);
+    liveBus.connection.emit('error', new Error('live socket failed'));
+    await assert.rejects(live, /live socket failed/);
+    assert.deepEqual(reader.warnings, ['D-Bus transport error: live socket failed']);
 });
 
 test('a writable-ended socket rejects before any invoke and premature close aborts the next read', async () => {
