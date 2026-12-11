@@ -20,6 +20,7 @@
 //   d#259: extract per-channel write planning and feedback notice messages.
 //   d#264: log sustained physical grid tracking divergence without alerting or changing writes.
 //   d#286: plan and verify measured hourly import; keep the fixed controller as an opt-out.
+//   d#310: abort ended D-Bus read-back connections and handle asynchronous driver errors.
 //
 // Logic:
 // - Restoration: the BMS consumed Ah is the deficit to refill, less the Ah today's solar forecast is
@@ -56,6 +57,7 @@
 // #include lib/grid/feedback.js
 // #include lib/grid/dashboard.js
 
+// #include lib/victron-bus.js
 // #include lib/grid/readback.js
 // #include lib/grid/write-plan.js
 // #include lib/grid/notice-messages.js

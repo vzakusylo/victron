@@ -211,7 +211,7 @@ test('default log mode polls read-only telemetry and attributes an over-budget h
     };
     const reads = [];
     const dbus = { systemBus: () => ({
-        connection: { on() {}, stream: { end() {} } },
+        connection: { on() {}, stream: { on() {}, destroy() {} } },
         invoke({ path, member }, callback) {
             assert.equal(member, 'GetValue');
             reads.push(path);

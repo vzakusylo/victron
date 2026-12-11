@@ -54,7 +54,7 @@ test('an hourly reassertion can recover a failed limit without reopening the ret
 test('node 01 paces real ESS output and does not send a new decision while reading', async () => {
     const held = [];
     const bus = {
-        connection: Object.assign(new EventEmitter(), { stream: { end() {} } }),
+        connection: Object.assign(new EventEmitter(), { stream: { on() {}, destroy() {} } }),
         listNames: callback => callback(null, ['com.victronenergy.vebus.test']),
         invoke: (request, callback) => {
             if (request.path === '/Settings/CGwacs/AcPowerSetPoint') held.push(callback);
@@ -90,7 +90,7 @@ for (const { read, fault } of [{ read: 3, fault: false }, { read: 2, fault: true
             '/DeviceInstance': 276
         };
         const dbus = { systemBus: () => ({
-            connection: Object.assign(new EventEmitter(), { stream: { end() {} } }),
+            connection: Object.assign(new EventEmitter(), { stream: { on() {}, destroy() {} } }),
             listNames: done => done(null, ['com.victronenergy.vebus.test']),
             invoke: ({ path }, done) => done(null, ['v', [values[path]]])
         }) };

@@ -49,52 +49,38 @@ function shellQuote(text) {
 const SETTINGS = 'com.victronenergy.settings';
 const INSTANCE = '/Settings/SystemSetup/BmsInstance';
 
-async function withBus(action) {
-    const address = env.get('DBUS_SYSTEM_BUS_ADDRESS');
-    const bus = address?.startsWith('tcp:')
-        ? dbus.createClient({ busAddress: address, authMethods: ['ANONYMOUS'] }) : dbus.systemBus();
-    const connection = bus.connection;
-    let timer;
-    const disconnected = new Promise((_, reject) => {
-        connection.on('error', reject);
-        connection.on('end', () => reject(new Error('D-Bus disconnected')));
-        timer = setTimeout(() => reject(new Error('BMS watchdog D-Bus request timed out')), 5000);
-    });
-    try {
-        return await Promise.race([disconnected, action(bus)]);
-    } finally {
-        clearTimeout(timer);
-        connection.stream.destroy();
-    }
+// #include lib/victron-bus.js
+
+function withBus(action) {
+    return withVictronBus(action, 5000, 'BMS watchdog D-Bus request timed out');
 }
 
 function readInputs() {
-    return withBus(async bus => {
-    const read = (destination, path) => new Promise(resolve => {
-        if (!destination) return resolve(undefined);
-        bus.invoke({ destination, path, interface: 'com.victronenergy.BusItem', member: 'GetValue' },
-            (error, value) => resolve(error ? undefined : value?.[1]?.[0]));
-    });
-    const text = value => Array.isArray(value) ? JSON.stringify(value) : String(value ?? '');
-            const names = await new Promise((resolve, reject) =>
-                bus.listNames((error, result) => error ? reject(error) : resolve(result)));
-            const BATT = names.find(name => name.startsWith('com.victronenergy.battery.tty')) || '';
-            const VEBUS = names.find(name => name.startsWith('com.victronenergy.vebus')) || '';
-            const [active, setting, connected, vstate, bmslost, lowbatt, good] = await Promise.all([
-                read('com.victronenergy.system', '/ActiveBmsService'),
-                read(SETTINGS, INSTANCE),
-                read(BATT, '/Connected'), read(VEBUS, '/State'),
-                read(VEBUS, '/Alarms/BmsConnectionLost'), read(VEBUS, '/Alarms/LowBattery'),
-                fs.promises.readFile(GOOD_FILE, 'utf8').catch(error => {
-                    if (error.code !== 'ENOENT') node.warn(`Could not read remembered BMS: ${error.message}`);
-                    return '';
-                })
-            ]);
-            // A failed system or settings read must not be interpreted as a lost BMS.
-            if (active === undefined || setting === undefined) throw new Error('D-Bus did not return BMS status/settings');
-            return { ACTIVE: text(active), SETTING: setting, BATT, VEBUS, CONNECTED: text(connected),
-                VSTATE: VEBUS ? text(vstate) : undefined, BMSLOST: text(bmslost), LOWBATT: text(lowbatt),
-                GOOD: good.split(/\r?\n/, 1)[0].trim() };
+    return withBus(async (invoke, listNames) => {
+        const read = (destination, path) => {
+            if (!destination) return Promise.resolve(undefined);
+            return invoke({ destination, path, interface: 'com.victronenergy.BusItem', member: 'GetValue' })
+                .then(value => value?.[1]?.[0], () => undefined);
+        };
+        const text = value => Array.isArray(value) ? JSON.stringify(value) : String(value ?? '');
+        const names = await listNames();
+        const BATT = names.find(name => name.startsWith('com.victronenergy.battery.tty')) || '';
+        const VEBUS = names.find(name => name.startsWith('com.victronenergy.vebus')) || '';
+        const [active, setting, connected, vstate, bmslost, lowbatt, good] = await Promise.all([
+            read('com.victronenergy.system', '/ActiveBmsService'),
+            read(SETTINGS, INSTANCE),
+            read(BATT, '/Connected'), read(VEBUS, '/State'),
+            read(VEBUS, '/Alarms/BmsConnectionLost'), read(VEBUS, '/Alarms/LowBattery'),
+            fs.promises.readFile(GOOD_FILE, 'utf8').catch(error => {
+                if (error.code !== 'ENOENT') node.warn(`Could not read remembered BMS: ${error.message}`);
+                return '';
+            })
+        ]);
+        // A failed system or settings read must not be interpreted as a lost BMS.
+        if (active === undefined || setting === undefined) throw new Error('D-Bus did not return BMS status/settings');
+        return { ACTIVE: text(active), SETTING: setting, BATT, VEBUS, CONNECTED: text(connected),
+            VSTATE: VEBUS ? text(vstate) : undefined, BMSLOST: text(bmslost), LOWBATT: text(lowbatt),
+            GOOD: good.split(/\r?\n/, 1)[0].trim() };
     });
 }
 
@@ -113,11 +99,10 @@ function rememberedValue(line) {
 }
 
 function repair(value) {
-    return withBus(bus => new Promise((resolve, reject) => {
-        bus.invoke({ destination: SETTINGS, path: INSTANCE, interface: 'com.victronenergy.BusItem',
+    return withBus(invoke =>
+        invoke({ destination: SETTINGS, path: INSTANCE, interface: 'com.victronenergy.BusItem',
             member: 'SetValue', signature: 'v', body: [[typeof value === 'string' ? 's' : 'i', value]] },
-        (error, code) => error ? reject(new Error(`BMS repair D-Bus error: ${error}`)) : resolve(code));
-    }));
+        'BMS repair D-Bus error: '));
 }
 
 function isActiveBms(value) {
@@ -169,7 +154,7 @@ if (msg.topic !== 'bms-watchdog-exec') {
         const latest = flow.get(STATE_KEY);
         latest.busySince = 0;
         flow.set(STATE_KEY, latest);
-        node.warn(error.message);
+        if (!(error instanceof VictronTransportError)) node.warn(error.message);
         node.status({ fill: 'red', shape: 'ring', text: 'BMS watchdog read failed' });
         return null;
     });
@@ -283,7 +268,7 @@ else {
         return repair(remembered).then(
             code => evaluate('repair', { WROTE: String(code ?? '?') }, Date.now()),
             error => {
-                node.warn(error.message);
+                if (!(error instanceof VictronTransportError)) node.warn(error.message);
                 return evaluate('repair', { WROTE: '?' }, Date.now());
             }
         );
