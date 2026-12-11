@@ -51,11 +51,11 @@ const INSTANCE = '/Settings/SystemSetup/BmsInstance';
 
 // #include lib/victron-bus.js
 
-function withBus(action) {
-    return withVictronBus(action, 5000, 'BMS watchdog D-Bus request timed out');
+function withBus(action, onClose) {
+    return withVictronBus(action, 5000, 'BMS watchdog D-Bus request timed out', onClose);
 }
 
-function readInputs() {
+function readInputs(onClose) {
     return withBus(async (invoke, listNames) => {
         const read = (destination, path) => {
             if (!destination) return Promise.resolve(undefined);
@@ -81,7 +81,7 @@ function readInputs() {
         return { ACTIVE: text(active), SETTING: setting, BATT, VEBUS, CONNECTED: text(connected),
             VSTATE: VEBUS ? text(vstate) : undefined, BMSLOST: text(bmslost), LOWBATT: text(lowbatt),
             GOOD: good.split(/\r?\n/, 1)[0].trim() };
-    });
+    }, onClose);
 }
 
 function buildSaveGoodScript(value) {
@@ -98,11 +98,11 @@ function rememberedValue(line) {
     return /^-?\d+$/.test(raw) ? Number(raw) : raw;
 }
 
-function repair(value) {
+function repair(value, onClose) {
     return withBus(invoke =>
         invoke({ destination: SETTINGS, path: INSTANCE, interface: 'com.victronenergy.BusItem',
             member: 'SetValue', signature: 'v', body: [[typeof value === 'string' ? 's' : 'i', value]] },
-        'BMS repair D-Bus error: '));
+        'BMS repair D-Bus error: '), onClose);
 }
 
 function isActiveBms(value) {
@@ -138,6 +138,14 @@ function timeLabel(ts) {
 const nowTs = Date.now();
 let state = flow.get(STATE_KEY) || { missingCount: 0, busySince: 0, lastRepairAt: 0, passthruSince: 0 };
 
+function releaseBusy(started) {
+    const latest = flow.get(STATE_KEY);
+    if (latest?.busySince === started) {
+        latest.busySince = 0;
+        flow.set(STATE_KEY, latest);
+    }
+}
+
 if (msg.topic !== 'bms-watchdog-exec') {
     // `bms-watchdog-force` (Driver page "Restore Controlling BMS now"): repair on this check,
     // without waiting for the second missing check or the cooldown.
@@ -148,12 +156,17 @@ if (msg.topic !== 'bms-watchdog-exec') {
         flow.set(STATE_KEY, state);
         return null;
     }
+    const forced = Boolean(state.forceRepair);
+    state.forceRepair = false;
     state.busySince = nowTs;
     flow.set(STATE_KEY, state);
-    return readInputs().then(values => evaluate('read', values, Date.now()), error => {
-        const latest = flow.get(STATE_KEY);
-        latest.busySince = 0;
-        flow.set(STATE_KEY, latest);
+    const release = () => releaseBusy(nowTs);
+    return readInputs(release).then(values => {
+        if (victronBusClosed()) return null;
+        return evaluate('read', values, Date.now(), forced);
+    }, error => {
+        if (victronBusClosed()) return null;
+        release();
         if (!(error instanceof VictronTransportError)) node.warn(error.message);
         node.status({ fill: 'red', shape: 'ring', text: 'BMS watchdog read failed' });
         return null;
@@ -162,9 +175,16 @@ if (msg.topic !== 'bms-watchdog-exec') {
 
 const reply = parse(msg.payload);
 if (reply.SETTING !== undefined) reply.SETTING = rememberedValue(reply.SETTING);
-return evaluate(msg.bmsWatchdogStep || 'read', reply, nowTs);
+const step = msg.bmsWatchdogStep || 'read';
+const forced = step === 'read' && Boolean(state.forceRepair);
+if (step === 'read') {
+    state.forceRepair = false;
+    flow.set(STATE_KEY, state);
+}
+return evaluate(step, reply, nowTs, forced);
 
-function evaluate(step, values, nowTs) {
+function evaluate(step, values, nowTs, forced = false) {
+if (victronBusClosed()) return null;
 state = flow.get(STATE_KEY) || state;
 state.busySince = 0;
 
@@ -210,8 +230,6 @@ Object.assign(state, {
 });
 
 const outputs = [null, null];
-const forced = Boolean(state.forceRepair);
-state.forceRepair = false;
 
 if (activeOk) {
     state.missingCount = 0;
@@ -265,9 +283,10 @@ else {
         state.busySince = nowTs;
         flow.set(STATE_KEY, state);
         if (outputs[1]) node.send(outputs);
-        return repair(remembered).then(
+        return repair(remembered, () => releaseBusy(nowTs)).then(
             code => evaluate('repair', { WROTE: String(code ?? '?') }, Date.now()),
             error => {
+                if (victronBusClosed()) return null;
                 if (!(error instanceof VictronTransportError)) node.warn(error.message);
                 return evaluate('repair', { WROTE: '?' }, Date.now());
             }
