@@ -3,10 +3,10 @@
   Nightly PC archive -> Omarchy (docs/device-backups.md): knowledge that is not in any Git remote.
 .DESCRIPTION
   Collects Claude's memory notes, the user's global Claude instructions and skills, the home-network notes,
-  ~/.ssh config and public keys, and every uncommitted (modified or untracked, not ignored) file of every
+  all of ~/.ssh (private keys included), and every uncommitted (modified or untracked, not ignored) file of every
   Git checkout and worktree under -Roots. Packs them into one tar.gz and copies it with scp to
   ~/gx-backups/devices/pc on Omarchy, where the nightly restic job encrypts it and uploads it to Google Drive.
-  Private SSH keys are not included. The host and key come from -BackupHost / -Key or the private file
+  The archive is chmod 600 on Omarchy. The host and key come from -BackupHost / -Key or the private file
   ~/.config/device-backup.json { "host": "...", "user": "user1", "key": "C:/Users/.../.ssh/<key>" }.
 .EXAMPLE
   pwsh -NoProfile -File tools\backup\pc-backup.ps1 -DryRun
@@ -49,8 +49,9 @@ try {
     Get-ChildItem (Join-Path $claude 'projects') -Directory -ErrorAction SilentlyContinue | ForEach-Object {
         Add-Item (Join-Path $_.FullName 'memory') "claude/projects/$($_.Name)/memory"
     }
-    Add-Item (Join-Path $HOME '.ssh/config') 'ssh/config'
-    Get-ChildItem (Join-Path $HOME '.ssh') -Filter *.pub -ErrorAction SilentlyContinue | ForEach-Object {
+    # The whole ~/.ssh, private keys included (owner's decision, 2026-12-12): the archive lands in a 0700 folder
+    # on Omarchy and leaves it only inside the encrypted restic repository.
+    Get-ChildItem (Join-Path $HOME '.ssh') -File -ErrorAction SilentlyContinue | ForEach-Object {
         Add-Item $_.FullName "ssh/$($_.Name)"
     }
     Add-Item 'C:\learn\home-network' 'learn/home-network'
@@ -98,6 +99,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'scp archive failed' }
     scp @sshOpts "$archive.sha256" "$User@${BackupHost}:$RemoteDir/"
     if ($LASTEXITCODE -ne 0) { throw 'scp checksum failed' }
+    # It carries private SSH keys: owner-only on Omarchy.
+    ssh @sshOpts "$User@$BackupHost" "chmod 600 $RemoteDir/pc-*.tar.gz"
+    if ($LASTEXITCODE -ne 0) { throw 'ssh chmod failed' }
     Write-Output "pc-backup: uploaded to $RemoteDir"
 }
 finally {
