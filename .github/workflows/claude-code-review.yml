@@ -52,8 +52,6 @@ jobs:
         with:
           node-version: 22
 
-      - run: npm ci --prefix tests --ignore-scripts
-
       - name: Claude review
         uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1
         with:
