@@ -3,6 +3,7 @@ import socketserver
 import struct
 import threading
 import time
+import uuid
 
 
 class Fixture:
@@ -18,6 +19,7 @@ class Fixture:
         self.last = None
         self.count = 0
         self.write_sequence = 0
+        self.write_epoch = uuid.uuid4().hex
         self.history = []
         self.write_history = []
 
@@ -32,7 +34,7 @@ class Fixture:
             self.until = 0
             self.last = None
             self.count = 0
-            self.write_sequence = 0
+            self.write_epoch = uuid.uuid4().hex
             self.history.clear()
             self.write_history.clear()
 
@@ -57,7 +59,8 @@ class Fixture:
         with self.lock:
             return dict(count=self.count, last=self.last, history=self.history[-4:],
                         target=self.target if time.monotonic() < self.until else 0,
-                        writeSequence=self.write_sequence, writeHistory=self.write_history[-200:],
+                        writeSequence=self.write_sequence, writeEpoch=self.write_epoch,
+                        writeHistory=self.write_history[-200:],
                         systemOn=self.system_on)
 
     def record_write(self, item):

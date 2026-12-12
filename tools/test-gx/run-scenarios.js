@@ -499,7 +499,26 @@ function assertView(view, expected, scenarioName, stepIndex) {
                 : `text containing ${formatValue(wanted.contains)}`;
             throw new ScenarioAssertionError(`${scenarioName} step ${stepIndex}: view ${wanted.path} expected ${expectation}, received ${formatValue(got)}`);
         }
+
     }
+}
+
+function solaxWriteHistorySince(snapshot, baseline, requireComplete) {
+    if (snapshot.writeEpoch !== baseline.writeEpoch) {
+        throw new ScenarioAssertionError('SolaX write history was reset during the scenario');
+    }
+    if (!Number.isSafeInteger(snapshot.writeSequence) || snapshot.writeSequence < baseline.writeSequence) {
+        throw new ScenarioAssertionError('SolaX write sequence moved backwards during the scenario');
+    }
+    const writes = (snapshot.writeHistory || []).filter(write => write.sequence > baseline.writeSequence);
+    if (requireComplete) {
+        const expectedCount = snapshot.writeSequence - baseline.writeSequence;
+        if (writes.length !== expectedCount || writes.some((write, index) =>
+            write.sequence !== baseline.writeSequence + index + 1)) {
+            throw new ScenarioAssertionError('SolaX write history is incomplete or was trimmed before assertion');
+        }
+    }
+    return writes;
 }
 
 function isEqual(a, b) {
@@ -887,7 +906,6 @@ async function runScenario(scenario, options = {}) {
 
         const solaxStart = solax ? await api.getSolax() : null;
         const solaxBaseline = solaxStart?.count ?? 0;
-        const solaxWriteBaseline = solaxStart?.writeSequence ?? 0;
         const start = Date.now();
         let inputs = { ...scenario.initial?.inputs };
         let cursor = scenario.controller ? (await api.getWrites()).length : 0;
@@ -915,7 +933,7 @@ async function runScenario(scenario, options = {}) {
                 await controller.apply({ protection: scenario.controller.protection || {} });
                 controllerSettingsApplied = true;
             }
-            const solaxBefore = step.expect.solax ? (await api.getSolax()).count : 0;
+            const solaxBefore = step.expect.solax ? await api.getSolax() : null;
             if (step.gridExercise) await controller.gridExercise(step.gridExercise);
             await applyActions(api, step);
             inputs = { ...inputs, ...step.inputs };
@@ -990,8 +1008,10 @@ async function runScenario(scenario, options = {}) {
                 const runtime = await admin.readContext('node', 'solax-model', 'solaxRuntime');
                 assertView({
                     status: await admin.readContext('flow', AUTOMATIONS_FLOW, 'solaxStatus'),
-                    writes: fixture.count - solaxBaseline, stepWrites: fixture.count - solaxBefore,
-                    writeHistory: fixture.writeHistory?.filter(write => write.sequence > solaxWriteBaseline) ?? [],
+                    writes: fixture.count - solaxBaseline, stepWrites: fixture.count - solaxBefore.count,
+                    writeHistory: solaxWriteHistorySince(fixture, {
+                        writeSequence: solaxBefore.writeSequence, writeEpoch: solaxBefore.writeEpoch
+                    }, step.expect.solax.some(item => item.path === 'writeHistory' || item.path.startsWith('writeHistory.'))),
                     last: fixture.last, target: fixture.target,
                     previousW: previous?.watts, intervalS: latest && latest.at - previous.at,
                     decision: runtime?.decision
@@ -1262,6 +1282,7 @@ module.exports = {
     assertOutputs,
     assertLog,
     assertView,
+    solaxWriteHistorySince,
     newLogEvents,
     logSnapshot,
     createAdmin,

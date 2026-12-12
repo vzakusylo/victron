@@ -59,13 +59,19 @@ class SolaxOptionsTest(unittest.TestCase):
 
     def test_write_history_is_bounded_and_sequence_cursor_survives_trimming(self):
         unlock = struct.pack('>BHH', 6, 0x00, 2014)
+        before = fixture.snapshot()
         for _ in range(205):
             fixture.exchange(unlock)
         snapshot = fixture.snapshot()
-        self.assertEqual(snapshot['writeSequence'], 205)
+        self.assertEqual(snapshot['writeSequence'], before['writeSequence'] + 205)
         self.assertEqual(len(snapshot['writeHistory']), 200)
-        self.assertEqual(snapshot['writeHistory'][0]['sequence'], 6)
-        self.assertEqual(snapshot['writeHistory'][-1]['sequence'], 205)
+        self.assertEqual(snapshot['writeHistory'][0]['sequence'], before['writeSequence'] + 6)
+        self.assertEqual(snapshot['writeHistory'][-1]['sequence'], before['writeSequence'] + 205)
+        self.assertEqual(snapshot['writeEpoch'], before['writeEpoch'])
+        fixture.reset()
+        reset = fixture.snapshot()
+        self.assertNotEqual(reset['writeEpoch'], snapshot['writeEpoch'])
+        self.assertEqual(reset['writeSequence'], snapshot['writeSequence'])
 
     def test_invalid_options_are_rejected_without_partial_updates(self):
         self.assertEqual(post({'soc': 77}), 200)

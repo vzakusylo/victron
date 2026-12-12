@@ -148,6 +148,8 @@
             equals: verify inverter on
           - path: status.restartLimited
             equals: true
+          - path: writeHistory.length
+            equals: 5
           - path: writeHistory.0.fc
             equals: 16
           - path: writeHistory.0.release

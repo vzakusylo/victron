@@ -23,7 +23,8 @@ const {
     runScenario: runWithAdmin,
     runScenarios: runAllWithAdmin,
     trivialScenario,
-    validateScenario
+    validateScenario,
+    solaxWriteHistorySince
 } = require('../tools/test-gx/run-scenarios.js');
 const { loadNode } = require('./harness');
 const { GATED_INJECTS, GATE_SUFFIX, TICK_COUNT_KEY } = require('../tools/test-gx/tick-gate');
@@ -125,6 +126,20 @@ test('write assertions compare write count, order and requested fields', () => {
     assert.throws(() => assertWrites([], [{ dps: '133' }], 'curve', 1), ScenarioAssertionError);
     assert.throws(() => assertWrites(actual, [{ dps: '134' }], 'curve', 1), /dps expected/);
     assert.throws(() => assertWrites([...actual, ...actual], [{ dps: '133' }], 'curve', 1), /expected 1 writes, received 2/);
+});
+
+test('SolaX history cursors reject resets, backwards sequences and truncated required records', () => {
+    const baseline = { writeSequence: 10, writeEpoch: 'before' };
+    assert.deepEqual(solaxWriteHistorySince({ writeSequence: 12, writeEpoch: 'before', writeHistory: [
+        { sequence: 11 }, { sequence: 12 }
+    ] }, baseline, true), [{ sequence: 11 }, { sequence: 12 }]);
+    assert.throws(() => solaxWriteHistorySince({ writeSequence: 12, writeEpoch: 'after', writeHistory: [] }, baseline, true),
+        /history was reset/);
+    assert.throws(() => solaxWriteHistorySince({ writeSequence: 9, writeEpoch: 'before', writeHistory: [] }, baseline, false),
+        /moved backwards/);
+    assert.throws(() => solaxWriteHistorySince({ writeSequence: 12, writeEpoch: 'before', writeHistory: [
+        { sequence: 12 }
+    ] }, baseline, true), /incomplete or was trimmed/);
 });
 
 test('log and view assertions count new log events and read dotted view paths', () => {
@@ -380,7 +395,8 @@ test('SolaX assertions read the winning rule from the model decision', async () 
         } }]
     };
     const options = winner => ({
-        api: { post: async () => {}, getWrites: async () => [], getSolax: async () => ({ count: 0, history: [] }) },
+        api: { post: async () => {}, getWrites: async () => [], getSolax: async () => ({ count: 0, history: [],
+            writeSequence: 0, writeEpoch: 'test', writeHistory: [] }) },
         waitReady: false, setFaketime: async () => {}, wait: async () => {},
         admin: { solaxMode: async () => {}, readContext: async (scope, id, key) =>
             scope === 'node' && id === 'solax-model' && key === 'solaxRuntime' ? { decision: { winner } } : undefined }
