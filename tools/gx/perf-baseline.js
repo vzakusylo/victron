@@ -87,6 +87,7 @@ async function sampleRemote(durationS, intervalS) {
         const delay = sampleDelayMs(started, offset, performance.now());
         if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
         const atS = (performance.now() - started) / 1000;
+        const at = Date.now();
         const processes = fs.readdirSync('/proc').filter(entry => /^\d+$/.test(entry)).flatMap(pid => {
             try { return [parseStat(fs.readFileSync(`/proc/${pid}/stat`, 'utf8'))]; }
             catch (err) {
@@ -104,13 +105,15 @@ async function sampleRemote(durationS, intervalS) {
         const memoryKiB = memoryStatus(fs.readFileSync(`/proc/${p.pid}/status`, 'utf8'));
         if (memoryKiB.VmRSS === undefined) throw new Error('Missing VmRSS for Node-RED');
         const stateBytes = offset % 600 === 0 ? stateSizes(fs, '/data/home/nodered') : undefined;
-        console.log(JSON.stringify({ atS, cpuTicks: p.cpuTicks, rssKiB: memoryKiB.VmRSS,
+        console.log(JSON.stringify({ atS, at, pid: Number(p.pid), cpuTicks: p.cpuTicks, rssKiB: memoryKiB.VmRSS,
             memoryKiB, stateBytes, children: descendants(processes, p.pid), adminTtfbMs: await probe() }));
     }
 }
 
 function validSample(p, previous) {
     return p && [p.atS, p.cpuTicks, p.rssKiB, p.adminTtfbMs].every(n => Number.isFinite(n) && n >= 0) &&
+        (p.at === undefined || Number.isSafeInteger(p.at) && p.at > 0) &&
+        (p.pid === undefined || Number.isSafeInteger(p.pid) && p.pid > 0) &&
         Array.isArray(p.children) && p.children.every(id => /^\d+:\d+$/.test(id)) &&
         (!previous || (p.atS > previous.atS && p.cpuTicks >= previous.cpuTicks));
 }

@@ -33,6 +33,18 @@ test('NR1 rejects an interior reset even when final totals exceed initial totals
         at, at + 20 * 60000), /gap exceeds/);
 });
 
+test('NR1 reports sync time separately without changing the historical elapsed comparison', () => {
+    const first = point(0, 100, 1000), last = point(10, 200, 7000);
+    assert.equal(compare([first, last], at, last.at).sync, undefined);
+    first.nodes[0].syncMs = 10;
+    last.nodes[0].syncMs = 40;
+    const result = compare([first, last], at, last.at);
+    assert.deepEqual(result.sync, { totalMs: 30, msPerCall: 0.3, coreTimePct: 0.005 });
+    assert.equal(result.measured.msPerCall, 60);
+    last.nodes[0].syncMs = 5;
+    assert.throws(() => compare([first, last], at, last.at), /reset sync counters/);
+});
+
 test('NR1 CLI combines two UTC daily files into one measurement across midnight', t => {
     const dir = mkdtempSync(join(tmpdir(), 'nr1-call-rate-'));
     t.after(() => rmSync(dir, { recursive: true, force: true }));

@@ -12,15 +12,21 @@
         <button type="button" ng-click="send({topic: 'perf-reset'})">Reset node load and memory history</button>
         <p ng-if="!perf.enabled">Sampling is disabled.</p>
         <p>Event-loop stalls over 1 s since process start or reset: {{perf.stallCount}}</p>
+        <details ng-if="perf.stalls.length">
+            <summary>Recent event-loop stalls (UTC)</summary>
+            <ul><li ng-repeat="stall in perf.stalls track by $index">
+                {{stall.at}}: {{stall.delayMs}} ms &mdash; {{stall.nodes.length ? stall.nodes.join(', ') : (stall.node || 'unknown')}}
+            </li></ul>
+        </details>
         <p ng-if="perf.cpu">
             Host CPU {{perf.cpu.level}}: {{perf.cpu.idlePct}}% idle ({{perf.cpu.low}} of {{perf.cpu.samples}} samples below 10%).
             <span ng-repeat="proc in perf.cpu.top track by $index">{{proc.name}} {{proc.pct}}%{{$last ? '' : ', '}}</span>
         </p>
         <table>
-            <thead><tr><th>Node</th><th>Calls</th><th>Total ms</th><th>Avg ms</th><th>Max ms</th><th>Share %</th></tr></thead>
+            <thead><tr><th>Node</th><th>Calls</th><th>Sync ms</th><th>Sync share %</th><th>Elapsed ms</th><th>Max elapsed ms</th></tr></thead>
             <tbody><tr ng-repeat="row in perf.rows track by row.name">
-                <td>{{row.name}}</td><td>{{row.calls}}</td><td>{{row.totalMs | number:2}}</td>
-                <td>{{row.avgMs | number:3}}</td><td>{{row.maxMs | number:2}}</td><td>{{row.share | number:1}}</td>
+                <td>{{row.name}}</td><td>{{row.calls}}</td><td>{{row.syncMs | number:2}}</td>
+                <td>{{row.syncShare | number:1}}</td><td>{{row.totalMs | number:2}}</td><td>{{row.maxMs | number:2}}</td>
             </tr></tbody>
         </table>
         <h3>Heap trend</h3>

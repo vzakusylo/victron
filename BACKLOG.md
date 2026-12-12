@@ -419,6 +419,13 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
+- **PERF-ATTRIBUTION** — #297, `d#312 · i#159`. Separate Function sync time from waits, log UTC stall candidates,
+  and correlate sync time with process CPU/RSS offline. SolaX coalesces unchanged status and reports link latency
+  and slow settings I/O while preserving #296 control and history. Synthetic node 01 profiling put dashboard
+  formatting, output staging and live recording ahead of the decision function; no control change. Isolated
+  median fixture timings were about 0.007–0.015 ms for repeated telemetry and 0.040 ms for scheduled decisions
+  on Windows/Node 24. No live settings-I/O/stall correlation established.
+
 - **DBUS-CRASH** — #295, `d#310`. On 9 Dec, an uncaught D-Bus `ERR_STREAM_WRITE_AFTER_END` exited Node-RED;
   supervision restored control after ~35 s. Nodes 01 and 30 now abort expired connections, ignore late replies,
   and handle the driver's asynchronous `Hello` and socket errors without exiting. Redeploy aborts outstanding

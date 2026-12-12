@@ -76,6 +76,7 @@ function listSources() {
             else replaceFile = true;
             text = text.slice(declaration[0].length);
         }
+        const expanded = expand(text, ROOT);
         return {
             file,
             number: m[1],
@@ -83,7 +84,7 @@ function listSources() {
             type: kind === '.html' ? 'ui_template' : 'function',
             prop: SOURCE_PROPERTIES[kind],
             // `// #include lib/…js` lines are replaced by the file's text (tools/includes.js)
-            text: normalize(kind === '.js' ? wrapNode(expand(text, ROOT), m[2]) : expand(text, ROOT)),
+            text: normalize(kind === '.js' ? wrapNode(expanded, m[2]) : expanded),
             libs,
             noReplay,
             bypassExec,
@@ -107,7 +108,7 @@ function nodesFor(flows, source) {
 
 function sourceLibs(source, node) {
     if (source.prop !== 'func') return source.libs;
-    return [...(source.libs ?? node.libs ?? []).filter(lib => lib.var !== perfLib.var), perfLib];
+    return [...(source.libs ?? node.libs ?? []).filter(lib => lib.var !== perfLib.var && lib.var !== '__perfV8'), perfLib];
 }
 
 const GRID_TELEMETRY_CACHE = 'grid-telemetry-cache-01';

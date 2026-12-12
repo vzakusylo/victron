@@ -9,7 +9,8 @@ const instrument = process.argv.includes('--instrumented');
 const perfProcess = { hrtime: process.hrtime };
 function loadNode(file) {
     if (!instrument) return loadSource(file);
-    return loadSource(file, wrapNode(readSource(file), file), undefined, { __perfProcess: perfProcess });
+    return loadSource(file, wrapNode(readSource(file), file.replace(/^\d\d |\.js$/g, '')),
+        undefined, { __perfProcess: perfProcess });
 }
 
 process.env.TZ = 'Europe/Oslo';

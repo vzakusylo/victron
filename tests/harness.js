@@ -53,7 +53,7 @@ function loadNode(file, sourceText, flow = store(), modules = {}) {
         const node = {
             id: file,
             on: events.on.bind(events),
-            status: (s) => { call.status = s; },
+            status: (s) => { call.status = s; opts?.onStatus?.(s); },
             send: (m) => { call.sent.push(m); },
             warn: (t) => { call.warnings.push(String(t)); },
             error: (t) => { call.warnings.push(String(t)); },

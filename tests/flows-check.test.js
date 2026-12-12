@@ -13,8 +13,8 @@ const check = dir => run(dir, 'check');
 function flowFixture(t, flows) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flows-check-'));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-    fs.mkdirSync(path.join(dir, 'tools', 'perf'), { recursive: true });
-    for (const file of ['flows.js', 'includes.js', 'anenji-topology.js', 'rooms-topology.js', path.join('perf', 'wrap-node.js')]) {
+    fs.cpSync(path.join(root, 'tools', 'perf'), path.join(dir, 'tools', 'perf'), { recursive: true });
+    for (const file of ['flows.js', 'includes.js', 'anenji-topology.js', 'rooms-topology.js']) {
         fs.copyFileSync(path.join(root, 'tools', file), path.join(dir, 'tools', file));
     }
     fs.writeFileSync(path.join(dir, 'flows.json'), JSON.stringify([{ id: 'tab', type: 'tab', label: 'd#1 Test' }, ...flows], null, 2));

@@ -1,5 +1,5 @@
 {
-  "i": 158,
+  "i": 159,
   "changes": [
     {
       "i": 1,
@@ -948,6 +948,12 @@
       "date": "2026-12-12",
       "pr": null,
       "what": "Test SolaX push-only control and daily history"
+    },
+    {
+      "i": 159,
+      "date": "2026-12-12",
+      "pr": null,
+      "what": "Attribute node sync time and SolaX link latency"
     }
   ]
 }

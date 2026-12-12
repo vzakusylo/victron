@@ -45,6 +45,40 @@ BACKUP_PART_KB=128        # GX only: send in 128 KiB parts
 
 PC: `~/.config/device-backup.json` `{ "host": "...", "user": "user1", "key": "C:/Users/<you>/.ssh/<key>" }`.
 
+## Private data (not in the repo)
+
+Facts and files that must not be in Git (device addresses, MACs, serials, keys, the `.secrets` folder, worker briefs
+with private details) live on Omarchy, not in this repository.
+
+**Where:** `~/gx-backups/devices/pc/private/<UTC stamp>/` on Omarchy (folder mode 700, files 600). Each stamp folder
+has a `SHA256SUMS` file. It is under `~/gx-backups`, so the nightly restic job copies it, encrypted, to Google Drive
+(once the restic permission problem above is fixed).
+
+**Store** (from the PC, PowerShell; host, user and key come from `~/.config/device-backup.json`):
+
+```powershell
+$c = Get-Content "$HOME\.config\device-backup.json" | ConvertFrom-Json
+$st = (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')
+$dst = "~/gx-backups/devices/pc/private/$st"
+ssh -i $c.key "$($c.user)@$($c.host)" "mkdir -p $dst && chmod 700 $dst"
+scp -i $c.key <files> "$($c.user)@$($c.host):$dst/"
+# a folder: tar -czf secrets.tar.gz -C C:\learn\victron .secrets, then scp the archive
+ssh -i $c.key "$($c.user)@$($c.host)" "cd $dst && chmod 600 * && sha256sum * > SHA256SUMS"
+```
+
+Name files `<worktree or source>__<file>` so the origin is clear. Never copy private data into the repo, an issue
+or a PR; refer to it as "on file" instead.
+
+**Read:**
+
+```powershell
+ssh -i $c.key "$($c.user)@$($c.host)" "ls -l ~/gx-backups/devices/pc/private/"
+ssh -i $c.key "$($c.user)@$($c.host)" "cat ~/gx-backups/devices/pc/private/<stamp>/<file>"
+scp -i $c.key "$($c.user)@$($c.host):~/gx-backups/devices/pc/private/<stamp>/victron-secrets.tar.gz" .
+tar -xzf victron-secrets.tar.gz   # restores .secrets/ in the current folder
+```
+
+Check integrity with `sha256sum -c SHA256SUMS` in the stamp folder. From Google Drive, use the restic restore below.
 ## Known problems found while setting this up
 
 - **GX → Omarchy over the home Wi-Fi drops packets above ~900 bytes** (ping `-s 800` passes, `-s 1000` fails; the
