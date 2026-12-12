@@ -24,7 +24,11 @@ jobs:
         with:
           node-version: 22
       - name: Run all Node tests
-        run: node --test "tests/*.test.js"
+        env:
+          REQUIRE_DBUS_DRIVER: '1'
+        run: |
+          npm ci --prefix tests --ignore-scripts
+          node --test "tests/*.test.js"
   dev-loop-tests:
     name: ${{ matrix.os == 'ubuntu-latest' && 'dev-loop-tests' || 'dev-loop-tests-windows' }}
     strategy:

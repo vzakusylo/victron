@@ -29,7 +29,10 @@ jobs:
           base="$BEFORE"
           if [[ "$EVENT" == pull_request ]]; then base="$(git rev-parse HEAD^1)"; fi
           node tools/infra-version.js check "${base:?Missing infrastructure comparison base}"
+      - run: npm ci --prefix tests --ignore-scripts
       - run: node --test "tests/*.test.js"
+        env:
+          REQUIRE_DBUS_DRIVER: '1'
 
   secret-files:
     runs-on: windows-latest

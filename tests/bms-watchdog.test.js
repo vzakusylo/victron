@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
 const test = require('node:test');
 const { loadNode } = require('./harness');
 
@@ -10,7 +11,7 @@ const serial = 'com.victronenergy.battery.ttyTEST';
 function repairHarness(code) {
     const writes = [];
     const watchdog = loadNode('30 BMS watchdog.js', undefined, undefined, { dbus: { systemBus: () => ({
-        connection: { on() {}, stream: { destroy() {} } },
+        connection: { on() {}, stream: { on() {}, destroy() {} } },
         invoke(request, callback) {
             assert.equal(request.member, 'SetValue');
             assert.equal(request.path, '/Settings/SystemSetup/BmsInstance');
@@ -58,7 +59,7 @@ test('force restore, failed write and Passthru grace retain their operator messa
         const run = (seconds, msg) => watchdog.run(msg, { now: t0 + seconds * 1000 });
         const report = (seconds, payload, bmsWatchdogStep = 'read') =>
             run(seconds, { topic: 'bms-watchdog-exec', bmsWatchdogStep, payload });
-        run(0, { topic: 'bms-watchdog-force' });
+        watchdog.flow.set('bmsWatchdogState', { forceRepair: true });
         const attempt = report(1, `@@ACTIVE []\n@@BATT ${serial}\n@@CONNECTED 1\n@@SETTING -1\n@@GOOD "289"`);
         assert.deepEqual(writes, [['s', '289']]);
         assert.equal(attempt.sent[0][1].notification.type, 'warning');
@@ -92,11 +93,10 @@ test('quoted legacy settings compare equal to the current string and do not trig
 });
 
 test('scheduled watchdog checks use D-Bus and disk with no exec, even when a critical read fails', async () => {
-    const { EventEmitter } = require('node:events');
     let closed = 0;
     let failed = false;
     const bus = {
-        connection: Object.assign(new EventEmitter(), { stream: { destroy: () => { closed++; } } }),
+        connection: Object.assign(new EventEmitter(), { stream: { on() {}, destroy: () => { closed++; } } }),
         listNames: callback => callback(null, [serial]),
         invoke({ destination, path }, callback) {
             if (path === '/Settings/SystemSetup/BmsInstance') {
@@ -124,4 +124,65 @@ test('scheduled watchdog checks use D-Bus and disk with no exec, even when a cri
     assert.equal(watchdog.flow.get('bmsWatchdogState').busySince, 0);
     assert.deepEqual(fault.warnings, ['D-Bus did not return BMS status/settings']);
     assert.equal(closed, 2);
+});
+
+test('a timed-out forced BMS check ignores late discovery and does not attempt repair', async () => {
+    let reply;
+    let calls = 0;
+    let stall = true;
+    const writes = [];
+    let stream;
+    const stalledBus = () => {
+        stream = Object.assign(new EventEmitter(), { destroy() { this.destroyed = true; } });
+        return {
+            connection: Object.assign(new EventEmitter(), { stream }),
+            listNames: callback => { reply = callback; },
+            invoke() { calls++; }
+        };
+    };
+    const healthy = {
+        connection: { on() {}, stream: { on() {}, destroy() {} } },
+        listNames: callback => callback(null, [serial]),
+        invoke({ path, member, body }, callback) {
+            if (member === 'SetValue') {
+                writes.push(body);
+                return callback(null, 0);
+            }
+            const values = { '/ActiveBmsService': [], '/Settings/SystemSetup/BmsInstance': -1, '/Connected': 1 };
+            callback(null, ['v', [values[path]]]);
+        }
+    };
+    const watchdog = loadNode('30 BMS watchdog.js', undefined, undefined, {
+        dbus: { systemBus: () => stall ? stalledBus() : healthy },
+        fs: { promises: { readFile: async () => '289\n' } }
+    });
+    const check = watchdog.run({ topic: 'bms-watchdog-force' }, { now: t0 });
+    assert.equal(check.timers[0].ms, 5000);
+    check.timers[0].cb();
+    assert.equal(await check.result, null);
+    assert.equal(stream.destroyed, true);
+    reply(null, [serial]);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls, 0);
+    assert.equal(watchdog.flow.get('bmsWatchdogState').busySince, 0);
+    assert.deepEqual(check.warnings, ['BMS watchdog D-Bus request timed out']);
+    stall = false;
+    const ordinary = watchdog.run({ topic: 'tick' }, { now: t0 + 30000 });
+    assert.deepEqual(await ordinary.result, [null, null]);
+    assert.equal(watchdog.flow.get('bmsWatchdogState').missingCount, 1);
+    assert.deepEqual(writes, []);
+
+    stall = true;
+    const running = watchdog.run({ topic: 'tick' }, { now: t0 + 60000 });
+    assert.equal(watchdog.run({ topic: 'bms-watchdog-force' }, { now: t0 + 61000 }).result, null);
+    running.timers[0].cb();
+    assert.equal(await running.result, null);
+    assert.equal(watchdog.flow.get('bmsWatchdogState').forceRepair, true);
+
+    stall = false;
+    // The next check may bypass an active cooldown only for the separately queued request.
+    watchdog.flow.get('bmsWatchdogState').lastRepairAt = t0 + 60000;
+    await watchdog.run({ topic: 'tick' }, { now: t0 + 90000 }).result;
+    assert.deepEqual(writes, [[['i', 289]]]);
+    assert.equal(watchdog.flow.get('bmsWatchdogState').forceRepair, false);
 });

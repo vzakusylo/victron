@@ -19,7 +19,9 @@ function fakeBus(invoke, listNames) {
     const connection = new EventEmitter();
     const calls = [];
     let closed = 0;
-    connection.stream = { end: () => closed++ };
+    connection.stream = Object.assign(new EventEmitter(), {
+        destroy() { this.destroyed = true; closed++; this.emit('close'); }
+    });
     return {
         connection, calls, listNames,
         get closed() { return closed; },
@@ -34,17 +36,23 @@ function readback(bus, address) {
     let transport;
     let deadline;
     let cleared = false;
+    let now = 0;
+    const warnings = [];
+    const data = new Map();
     const dbus = {
-        systemBus() { transport = 'system'; return bus; },
-        createClient(options) { transport = options; return bus; }
+        systemBus(onHello) { transport = 'system'; return typeof bus === 'function' ? bus(onHello) : bus; },
+        createClient(options, onHello) { transport = options; return typeof bus === 'function' ? bus(onHello) : bus; }
     };
-    const [read, channels] = new Function('dbus', 'env', 'setTimeout', 'clearTimeout',
-        `${readSource('lib/grid/readback.js')}\nreturn [readGridOutput, feedbackChannels];`)(
+    const [read, channels] = new Function('dbus', 'env', 'setTimeout', 'clearTimeout', 'node', 'context', 'Date', 'globalThis',
+        `${readSource('lib/victron-bus.js')}\n${readSource('lib/grid/readback.js')}\nreturn [readGridOutput, feedbackChannels];`)(
         dbus, { get: key => key === 'DBUS_SYSTEM_BUS_ADDRESS' ? address : undefined },
-        (cb, ms) => deadline = { cb, ms }, timer => { cleared = timer === deadline; }
+        (cb, ms) => deadline = { cb, ms }, timer => { cleared = timer === deadline; },
+        { on() {}, warn: warning => warnings.push(warning) }, data, { now: () => now }, {}
     );
     return {
         read: i => read(channels[i]),
+        warnings,
+        setNow: value => { now = value; },
         get transport() { return transport; },
         get deadline() { return deadline; },
         get cleared() { return cleared; }
@@ -123,6 +131,74 @@ for (const [failure, message] of [
     });
 }
 
+test('a late Hello write failure and ListNames reply after timeout cannot write on the old socket', async () => {
+    let reply;
+    let failHello;
+    const oldBus = fakeBus(() => assert.fail('late reply started a write on the closed socket'), cb => { reply = cb; });
+    const nextBus = fakeBus((_, cb) => cb(null, ['i', [42]]));
+    const liveBus = fakeBus(() => {});
+    let attempts = 0;
+    const reader = readback(onHello => {
+        const attempt = attempts++;
+        if (attempt === 1) return nextBus;
+        if (attempt === 2) return liveBus;
+        // dbus-native-victron 0.4.13 throws here when no constructor callback was supplied.
+        failHello = error => {
+            if (!onHello) throw new Error(error);
+            onHello(error);
+        };
+        return oldBus;
+    });
+    const pending = reader.read(2);
+    reader.deadline.cb();
+    await assert.rejects(pending, /D-Bus read-back timed out/);
+    assert.equal(oldBus.closed, 1);
+    const error = Object.assign(new Error('write after end'), { code: 'ERR_STREAM_WRITE_AFTER_END' });
+    assert.doesNotThrow(() => failHello(error));
+    assert.doesNotThrow(() => oldBus.connection.emit('error', error));
+    assert.deepEqual(reader.warnings, []);
+    reply(null, ['com.victronenergy.vebus.test']);
+    await flush();
+    assert.deepEqual(oldBus.calls, []);
+    assert.deepEqual(await reader.read(0), { value: 42 });
+    reader.setNow(60000);
+    oldBus.connection.emit('error', error);
+    assert.deepEqual(reader.warnings, []);
+    const live = reader.read(0);
+    liveBus.connection.emit('error', new Error('live socket failed'));
+    await assert.rejects(live, /live socket failed/);
+    assert.deepEqual(reader.warnings, ['D-Bus transport error: live socket failed']);
+});
+
+test('a writable-ended socket rejects before any invoke and premature close aborts the next read', async () => {
+    const ended = fakeBus(() => assert.fail('must not send on a writable-ended socket'));
+    ended.connection.stream.writableEnded = true;
+    const next = fakeBus(() => {});
+    const reader = readback(() => ended.closed ? next : ended);
+    await assert.rejects(reader.read(0), /D-Bus disconnected/);
+    assert.deepEqual(ended.calls, []);
+    const pending = reader.read(0);
+    next.connection.stream.destroy();
+    await assert.rejects(pending, /D-Bus disconnected/);
+    assert.equal(next.closed, 1);
+});
+
+test('a Hello write failure aborts an in-flight read before its deadline', async () => {
+    let hello;
+    let reply;
+    const bus = fakeBus((_, cb) => { reply = cb; });
+    const reader = readback(onHello => { hello = onHello; return bus; });
+    const pending = reader.read(0);
+    assert.equal(bus.calls.length, 1, 'requests remain pipelined with Hello');
+    const error = Object.assign(new Error('write after end'), { code: 'ERR_STREAM_WRITE_AFTER_END' });
+    hello(error);
+    await assert.rejects(pending, /write after end/);
+    assert.equal(reader.cleared, true);
+    assert.equal(bus.closed, 1);
+    reply(null, ['i', [42]]);
+    bus.connection.emit('error', error);
+    assert.deepEqual(reader.warnings, ['D-Bus transport error: write after end']);
+});
 const advance = new Function(`${readSource('lib/grid/feedback.js')}\nreturn advanceGridFeedback;`)();
 
 test('feedback does not write unavailable targets, but still verifies and probes prior writes', () => {
@@ -156,11 +232,11 @@ test('feedback gives a changed target a fresh retry budget and reports the read 
     assert.equal(failed.state.due, 28002);
 });
 
-function controller(bus, ready = true) {
+function controller(systemBus, ready = true) {
     let elapsed = 0;
     // Keep writer pacing independent of the tick's wall clock, including hour changes.
     const gridClock = { hrtime: { bigint: () => BigInt(elapsed) * 1000000n }, uptime: () => elapsed / 1000 };
-    const node = loadNode(file, undefined, undefined, { dbus: { systemBus: () => bus }, gridClock });
+    const node = loadNode(file, undefined, undefined, { dbus: { systemBus }, gridClock });
     const run = (topic, wall, payload, ms = elapsed) => {
         elapsed = ms;
         return node.run({ topic, payload }, { now: date + wall });
@@ -177,7 +253,7 @@ function controller(bus, ready = true) {
 }
 
 function readingBus(callback) {
-    return fakeBus(({ path }, cb) => path === '/DeviceInstance' ? cb(null, ['i', [276]]) : callback(path, cb),
+    return () => fakeBus(({ path }, cb) => path === '/DeviceInstance' ? cb(null, ['i', [276]]) : callback(path, cb),
         cb => cb(null, ['com.victronenergy.vebus.test']));
 }
 

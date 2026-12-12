@@ -22,6 +22,9 @@ tools/test-gx/fixture-synthetic/nodered/tools/
 .claude/settings.local.json
 .claude/worktrees/
 
+# Unit test dependencies
+tests/node_modules/
+
 # Dev loop Python artifacts
 tools/dev-loop/.pytest_cache/
 tools/dev-loop/**/__pycache__/

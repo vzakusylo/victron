@@ -1,5 +1,5 @@
 {
-  "i": 156,
+  "i": 157,
   "changes": [
     {
       "i": 1,
@@ -936,6 +936,12 @@
       "date": "2026-12-11",
       "pr": null,
       "what": "PC backup includes private SSH keys"
+    },
+    {
+      "i": 157,
+      "date": "2026-12-11",
+      "pr": 295,
+      "what": "Guard ended Victron D-Bus connections"
     }
   ]
 }
