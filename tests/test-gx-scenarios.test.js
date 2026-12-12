@@ -96,7 +96,7 @@ test('scenario admin sends a SolaX restart request through the injected clock', 
     assert.equal(sent.url.pathname, '/inject/solax-clock');
     assert.deepEqual(JSON.parse(sent.options.body), { __user_inject_props__: [
         { p: 'topic', v: 'solax-restart-ui', vt: 'str' },
-        { p: 'payload', v: '{}', vt: 'json' }
+        { p: 'payload', v: '{"confirmed":true}', vt: 'json' }
     ] });
 });
 

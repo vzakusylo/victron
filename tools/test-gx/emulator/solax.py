@@ -17,6 +17,7 @@ class Fixture:
         self.until = 0
         self.last = None
         self.count = 0
+        self.write_sequence = 0
         self.history = []
         self.write_history = []
 
@@ -31,6 +32,7 @@ class Fixture:
             self.until = 0
             self.last = None
             self.count = 0
+            self.write_sequence = 0
             self.history.clear()
             self.write_history.clear()
 
@@ -55,7 +57,13 @@ class Fixture:
         with self.lock:
             return dict(count=self.count, last=self.last, history=self.history[-4:],
                         target=self.target if time.monotonic() < self.until else 0,
-                        writeHistory=self.write_history[-20:], systemOn=self.system_on)
+                        writeSequence=self.write_sequence, writeHistory=self.write_history[-200:],
+                        systemOn=self.system_on)
+
+    def record_write(self, item):
+        self.write_sequence += 1
+        self.write_history.append(dict(sequence=self.write_sequence, **item))
+        del self.write_history[:-200]
 
     def exchange(self, pdu):
         with self.lock:
@@ -74,13 +82,13 @@ class Fixture:
                 self.last = watts
                 self.history.append(dict(watts=watts, at=now))
                 del self.history[:-4]
-                self.write_history.append(dict(fc=16, address=address, target=watts, release=not any(words)))
+                self.record_write(dict(fc=16, address=address, target=watts, release=not any(words)))
                 return pdu[:5]
             if fc == 6 and len(pdu) == 5:
                 value = count
                 if (address, value) not in ((0x00, 2014), (0x1c, 0), (0x1c, 1)):
                     return bytes((fc | 128, 3))
-                self.write_history.append(dict(fc=6, address=address, value=value))
+                self.record_write(dict(fc=6, address=address, value=value))
                 if address == 0x1c:
                     self.system_on = value == 1
                 return pdu

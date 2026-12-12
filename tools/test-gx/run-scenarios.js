@@ -614,7 +614,7 @@ function createAdmin(baseUrl = DEFAULT_ADMIN, fetchImpl = globalThis.fetch,
             return request('POST', '/inject/solax-clock', {
                 __user_inject_props__: [
                     { p: 'topic', v: 'solax-restart-ui', vt: 'str' },
-                    { p: 'payload', v: '{}', vt: 'json' }
+                    { p: 'payload', v: JSON.stringify({ confirmed: true }), vt: 'json' }
                 ]
             });
         },
@@ -887,7 +887,7 @@ async function runScenario(scenario, options = {}) {
 
         const solaxStart = solax ? await api.getSolax() : null;
         const solaxBaseline = solaxStart?.count ?? 0;
-        const solaxWriteBaseline = solaxStart?.writeHistory?.length ?? 0;
+        const solaxWriteBaseline = solaxStart?.writeSequence ?? 0;
         const start = Date.now();
         let inputs = { ...scenario.initial?.inputs };
         let cursor = scenario.controller ? (await api.getWrites()).length : 0;
@@ -991,7 +991,7 @@ async function runScenario(scenario, options = {}) {
                 assertView({
                     status: await admin.readContext('flow', AUTOMATIONS_FLOW, 'solaxStatus'),
                     writes: fixture.count - solaxBaseline, stepWrites: fixture.count - solaxBefore,
-                    writeHistory: fixture.writeHistory?.slice(solaxWriteBaseline) ?? [],
+                    writeHistory: fixture.writeHistory?.filter(write => write.sequence > solaxWriteBaseline) ?? [],
                     last: fixture.last, target: fixture.target,
                     previousW: previous?.watts, intervalS: latest && latest.at - previous.at,
                     decision: runtime?.decision
