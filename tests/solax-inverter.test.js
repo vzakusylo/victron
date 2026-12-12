@@ -68,7 +68,7 @@ test('delivered power uses inverter telemetry when remote real remains zero', ()
         /delivered=500 W.*target\/rawReal=0\/0 W/);
 });
 
-test('delivered power falls back to sign-reversed battery power for missing or stale AC telemetry', () => {
+test('delivered power falls back to battery power when AC is missing, and is null for stale telemetry', () => {
     const input = Array(38).fill(0);
     input[2] = undefined;
     input[22] = 65536 - 465;
@@ -76,7 +76,7 @@ test('delivered power falls back to sign-reversed battery power for missing or s
     assert.equal(state.inverterW, null);
     assert.equal(state.deliveredW, 465);
     const sample = solaxHistorySample(now, { inverterW: 500, batteryW: -465, stale: true }, grid, { watts: 0 });
-    assert.equal(sample.deliveredW, 465);
+    assert.equal(sample.deliveredW, null);
 });
 
 test('FC16 allow-list and exact signed lease and release encoding', () => {

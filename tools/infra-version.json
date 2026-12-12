@@ -1,5 +1,5 @@
 {
-  "i": 163,
+  "i": 164,
   "changes": [
     {
       "i": 1,
@@ -978,6 +978,12 @@
       "date": "2026-12-12",
       "pr": null,
       "what": "SolaX smart support Test GX scenario"
+    },
+    {
+      "i": 164,
+      "date": "2026-12-12",
+      "pr": null,
+      "what": "SolaX stale delivered-power test"
     }
   ]
 }
