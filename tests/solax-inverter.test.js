@@ -5,6 +5,7 @@ const { EventEmitter } = require('node:events');
 const solaxPerf = require('node:perf_hooks');
 const { solaxDecode, solaxReply, solaxRequest } = require('../lib/solax/protocol');
 const { solaxDecision, solaxDecisionDetail } = require('../lib/solax/control');
+const { SOLAX_RESTART_LIMIT_MS, solaxRestartBegin, solaxRestartCanStart, solaxRestartTransition } = require('../lib/solax/restart');
 const { solaxHistoryDay, solaxHistorySample, solaxAppendHistory, solaxReadHistory } = require('../lib/solax/history');
 const { loadNode, readSource, ROOT } = require('./harness');
 const { expand } = require('../tools/includes');
@@ -16,6 +17,77 @@ const grid = { at: now, budgetW: 2000, measuredW: 3300 };
 const decide = (input = {}) => solaxDecision({ mode: 'On', now, state, grid, ...input });
 const noNeed = { candidates: { tier: 0, shaving: 0, charge: 0, budget: 0 }, winner: null };
 const held = reason => ({ ...noNeed, watts: 0, reason });
+const writeRestart = (restart, at, ok = true, error = 'write failed') => solaxRestartTransition(restart,
+    { type: 'write', phase: restart.phase, ok, error }, at);
+
+test('restart state machine releases control, cycles off and on, and verifies the resumed run mode', () => {
+    let restart = solaxRestartBegin(now);
+    assert.equal(restart.command, 'release');
+    restart = writeRestart(restart, now);
+    assert.equal(restart.command, 'unlock');
+    restart = writeRestart(restart, now);
+    assert.equal(restart.command, 'off');
+    restart = writeRestart(restart, now);
+    assert.equal(restart.phase, 'wait-off');
+    restart = solaxRestartTransition(restart, { type: 'tick', runMode: 3 }, now + 1000);
+    assert.equal(restart.phase, 'wait-delay');
+    restart = solaxRestartTransition(restart, { type: 'tick', runMode: 3 }, now + 11000);
+    assert.equal(restart.command, 'unlock');
+    restart = writeRestart(restart, now + 11000);
+    assert.equal(restart.command, 'on');
+    restart = writeRestart(restart, now + 11000);
+    assert.equal(restart.phase, 'wait-on');
+    restart = solaxRestartTransition(restart, { type: 'tick', runMode: 9 }, now + 20000);
+    assert.equal(restart.status, 'done');
+    assert.equal(restart.runMode, 9);
+});
+
+test('restart continues to the safe delay when inverter-off confirmation times out', () => {
+    let restart = solaxRestartBegin(now);
+    restart = writeRestart(restart, now);
+    restart = writeRestart(restart, now);
+    restart = writeRestart(restart, now);
+    assert.equal(restart.deadlineAt, now + 30000);
+    restart = solaxRestartTransition(restart, { type: 'tick', runMode: 2 }, now + 30000);
+    assert.equal(restart.phase, 'wait-delay');
+    assert.equal(restart.offTimedOut, true);
+    assert.equal(restart.deadlineAt, now + 40000);
+});
+
+test('restart retries writes once, forces a System On attempt after earlier failures, and reports failed On writes', () => {
+    let restart = solaxRestartBegin(now);
+    restart = writeRestart(restart, now, false, 'lost acknowledgement');
+    assert.equal(restart.attempts, 1);
+    restart = writeRestart(restart, now, false, 'lost acknowledgement');
+    assert.equal(restart.phase, 'unlock-on');
+    assert.equal(restart.failure.step, 'release remote command');
+    restart = writeRestart(restart, now);
+    restart = writeRestart(restart, now);
+    restart = solaxRestartTransition(restart, { type: 'tick', runMode: 2 }, now + 1);
+    assert.equal(restart.status, 'failed');
+    assert.match(restart.message, /system on was restored/);
+
+    restart = solaxRestartBegin(now);
+    restart = writeRestart(restart, now);
+    restart = writeRestart(restart, now);
+    restart = writeRestart(restart, now);
+    restart = solaxRestartTransition(restart, { type: 'tick', runMode: 0 }, now + 1);
+    restart = solaxRestartTransition(restart, { type: 'tick', runMode: 0 }, now + 10001);
+    restart = writeRestart(restart, now + 10001);
+    restart = writeRestart(restart, now, false, 'write exception');
+    assert.equal(restart.attempts, 1);
+    restart = writeRestart(restart, now, false, 'write exception');
+    assert.equal(restart.status, 'failed');
+    assert.equal(restart.message, 'Inverter is OFF - turn on from the inverter menu');
+});
+
+test('restart rate limit blocks running requests and starts for ten minutes', () => {
+    assert.equal(SOLAX_RESTART_LIMIT_MS, 600000);
+    assert.equal(solaxRestartCanStart(false, undefined, now), true);
+    assert.equal(solaxRestartCanStart(true, undefined, now), false);
+    assert.equal(solaxRestartCanStart(false, now, now + SOLAX_RESTART_LIMIT_MS - 1), false);
+    assert.equal(solaxRestartCanStart(false, now, now + SOLAX_RESTART_LIMIT_MS), true);
+});
 
 test('Normal and Normal (R) can push or hold; Idle and Standby cannot push', () => {
     const detail = (runMode, measuredW, previousW = 0) => solaxDecisionDetail({
