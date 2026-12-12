@@ -10,6 +10,104 @@ const { loadNode, readSource, ROOT } = require('./harness');
 
 const start = Date.parse('2026-11-16T12:59:30Z');
 
+function legacyHighResolution(model) {
+    const state = context.get("gridLiveSeconds");
+    return [state?.previous, state?.current].filter(segment => segment?.over &&
+        segment.hour >= model.start && segment.hour < model.end)
+        .map(({ hour, rows }) => ({ hour, plot: rows.map(
+            ([second, gridW, loadW, , batteryW, setpointW, tierW, peakShaving, overTier]) =>
+                [second, gridW, loadW, batteryW == null ? null : Math.round(batteryW),
+                    setpointW, tierW, peakShaving, overTier].join(",")).join("\n") }));
+}
+
+test('high-resolution plots match legacy projection and cache only eligible row identities', () => {
+    const file = '01 Battery + Grid Controller.js';
+    const source = readSource(file);
+    const helper = source.split('const now = new Date();')[0];
+    let projections = 0;
+    const tracked = second => {
+        const row = [second, null, 6400, 5, second % 2 ? null : -132.6, null, 5000, 1, 0,
+            null, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+        const watts = row[4];
+        Object.defineProperty(row, 4, { get() { projections++; return watts; } });
+        return row;
+    };
+    const control = loadNode(file, helper + '\nreturn gridLiveHighResolution(msg.model);');
+    const reference = loadNode(file, `${legacyHighResolution}\nreturn legacyHighResolution(msg.model);`);
+    const HOUR = 3600000;
+    const hour = start + 30000;
+    const segment = (hour, count) => ({ hour, over: true, rows: Array.from({ length: count }, (_, i) => tracked(i)) });
+    const state = { previous: segment(hour - HOUR, 3600), current: segment(hour, 3570) };
+    for (const node of [control, reference]) node.context.set('gridLiveSeconds', state);
+    const model = { start: hour - HOUR, end: hour + HOUR };
+    function compare(count) {
+        const expected = reference.run({ model }).result;
+        projections = 0;
+        assert.deepEqual(control.run({ model }).result, expected);
+        assert.equal(projections, count);
+    }
+    state.previous.over = false;
+    model.end = hour;
+    compare(0);
+    assert.equal(control.context.get('gridLivePlotCache'), undefined);
+    state.previous.over = true;
+    model.end += HOUR;
+    compare(7170);
+    for (let second = 3570; second < 3600; second++) state.current.rows.push(tracked(second));
+    compare(30);
+    compare(0);
+    const cache = control.context.get('gridLivePlotCache');
+    assert.ok(cache instanceof WeakMap);
+    const closed = state.current;
+    assert.deepEqual(cache.get(closed.rows), { count: 3600, plot: reference.run({ model }).result[1].plot });
+    state.previous = closed;
+    state.current = { hour: hour + HOUR, over: true, rows: [tracked(4), tracked(9)] };
+    model.start += HOUR;
+    model.end += HOUR;
+    compare(2);
+    state.previous = { ...closed, rows: [...closed.rows.slice(0, -1), tracked(3598)] };
+    compare(3600);
+    assert.deepEqual(control.context.data, { gridLiveSeconds: state, gridLivePlotCache: cache });
+    assert.deepEqual(Reflect.ownKeys(cache), []);
+});
+
+test('fixed-clock recording and controller output match legacy across hourly rollover', () => {
+    const file = '01 Battery + Grid Controller.js';
+    const source = readSource(file);
+    const legacy = source.replace(/^function gridLiveHighResolution\(model\) \{[\s\S]*?^\}/m,
+        legacyHighResolution.toString().replace('legacyHighResolution', 'gridLiveHighResolution'));
+    assert.notEqual(source, legacy);
+    const pair = [loadNode(file, source), loadNode(file, legacy)];
+    let publications = 0;
+    let twoHours = false;
+    function send(topic, payload, seconds) {
+        const [after, before] = pair.map(node => node.run({ topic, payload }, { now: start + seconds * 1000 }));
+        assert.deepEqual(after, before);
+        const plots = after.result?.[9]?.payload.gridLive?.seconds;
+        if (plots?.length) publications++;
+        if (plots?.length === 2) twoHours = true;
+    }
+    send('battery-voltage', 53, 0);
+    send('battery-consumed-ah', -40, 0);
+    send('grid-power', 6200, 0);
+    send('ac-load-power', 6400, 0);
+    send('Grid live battery current', -3.25, 0);
+    for (let second = 0; second <= 90; second++) {
+        if (second % 11 === 0) send('ac-load-power', 6400, second);
+        const current = pair[0].context.get('gridLiveSeconds')?.current;
+        const prefix = current?.rows.slice();
+        const values = prefix?.map(row => [...row]);
+        if (second % 7 !== 1) send('grid-live-second', undefined, second);
+        if (current) for (const [i, row] of prefix.entries()) {
+            assert.equal(current.rows[i], row);
+            assert.deepEqual(current.rows[i], values[i]);
+        }
+        if (second % 2 === 0) send('grid-control-tick', undefined, second);
+    }
+    assert.ok(publications >= 2);
+    assert.ok(twoHours);
+});
+
 function storageFixture(t, gridLiveZlib = zlib) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'grid-live-test-'));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));

@@ -51,21 +51,35 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 
 | Order | ID | Next work |
 |---:|---|---|
-| 1 | HEALTH-D297 | `Device not connected` warns for every managed Tuya node, at any time (#275). See Done for the archived replay. |
-| 2 | HERDR-LOOP-HELP | Delivered in #275 (`health-d297`); see Done. |
-| 3 | CI-FAST-2 | Delivered in #275 (`health-d297`): full Test GX in 9:53 with both image caches cold, 9:02 warm. See Done. |
-| 4 | DEPLOY-FAST-FEEDBACK | Implemented in #276 (`deploy-fast-feedback`); see Done. |
-| 5 | TIMER-AUDIT | Implemented in #277 (`timer-audit`); see Done and Priority 1 questions. |
-| 6 | NR1-CALL-RATE-VERIFY | Offline comparison and owner-run procedure in #278. Live measurement remains in Priority 1 questions; routing shipped in #273. |
-| 7 | PERF-HEAVY-CONTROLLERS | Node 40 forecast work reduced; node 01 control unchanged. Synthetic results below; live timing not measured. |
-| 8 | MONITOR-24H (AI1) | Off-GX read-only digest, mail and timer provided; owner staging and activation remain in Priority 1 questions. |
-| 9 | TESTGX-HEAVY-LOAD | Replay the checked-in winter over-tier capture; retain B6 closed-loop FORCE-CHARGE timing. Additional captures remain in Priority 1 questions. |
-| 10 | HP-SCENARIOS | Extend T1 space-heating coverage: defrost, curve follow and restore, and kick. DHW scenarios are Priority 2. |
-| 11 | G2-SAFE | Design freshness before changing stale-grid behavior (see below). |
-| 12 | PERF-MEMORY-2 | Owner runs the documented 24-hour memory capture. |
-| 13 | F3-VOKSEN-RULE | Implement the owner-approved temperature rule for heater `4-433` (Voksen sover); see the rule and test plan below. |
+| 1 | PERF-GRIDLIVE-ENCODE | **In progress** (`perf-gridlive-encode`): encode only newly appended seconds for node 01 chart publications. See evidence and acceptance below. |
+| 2 | HEALTH-D297 | `Device not connected` warns for every managed Tuya node, at any time (#275). See Done for the archived replay. |
+| 3 | HERDR-LOOP-HELP | Delivered in #275 (`health-d297`); see Done. |
+| 4 | CI-FAST-2 | Delivered in #275 (`health-d297`): full Test GX in 9:53 with both image caches cold, 9:02 warm. See Done. |
+| 5 | DEPLOY-FAST-FEEDBACK | Implemented in #276 (`deploy-fast-feedback`); see Done. |
+| 6 | TIMER-AUDIT | Implemented in #277 (`timer-audit`); see Done and Priority 1 questions. |
+| 7 | NR1-CALL-RATE-VERIFY | Offline comparison and owner-run procedure in #278. Live measurement remains in Priority 1 questions; routing shipped in #273. |
+| 8 | PERF-HEAVY-CONTROLLERS | Node 40 forecast work reduced; node 01 control unchanged. Synthetic results below; live timing not measured. |
+| 9 | MONITOR-24H (AI1) | Off-GX read-only digest, mail and timer provided; owner staging and activation remain in Priority 1 questions. |
+| 10 | TESTGX-HEAVY-LOAD | Replay the checked-in winter over-tier capture; retain B6 closed-loop FORCE-CHARGE timing. Additional captures remain in Priority 1 questions. |
+| 11 | HP-SCENARIOS | Extend T1 space-heating coverage: defrost, curve follow and restore, and kick. DHW scenarios are Priority 2. |
+| 12 | G2-SAFE | Design freshness before changing stale-grid behavior (see below). |
+| 13 | PERF-MEMORY-2 | Owner runs the documented 24-hour memory capture. |
+| 14 | F3-VOKSEN-RULE | Implement the owner-approved temperature rule for heater `4-433` (Voksen sover); see the rule and test plan below. |
+| 15 | PERF-GRID-HOUR-SAMPLES | Later: measure `planGridHour` sample filtering before optimizing. |
+| 16 | PERF-GRID-TRACKING-WINDOW | Later: measure `advanceGridTracking` window copying before optimizing. |
 
 #### Priority 1 questions
+
+- **PERF-GRIDLIVE-ENCODE** — The requested window was 14 days; the GX retained only 6–12 Dec (7 days).
+  Node 01 accounted for 34,678 s (69.6% of instrumented handler wall time, 12.7 ms/call, roughly 6% of one
+  core in wall-time terms). This is node-level evidence, not encoder attribution. The encoder goes first because
+  one qualifying publication can project 7,200 rows for just 30 new samples.
+  Owner's post-deploy acceptance: **at least 10% lower node 01 sync ms per wall-second** at matched call rate
+  and comparable over-tier coverage, no worse control cadence p95, and no sustained RSS growth.
+  Local synthetic benchmark (`node tools/perf/bench-gx-cpu.js c1eb268 --grid-live`, Windows, Node 24.11.1):
+  3,600 previous rows and 3,570 current rows primed, then 30 appended per publication; 50 warmups and
+  200 measured cases per path/version with plot bytes consumed. Mean ms/publication: helper 2.0657 → 0.3356;
+  node 01 publication 2.9773 → 0.6265. These are local timings, not deployed savings.
 
 - **CI-FAST-2** — Should the recipe-keyed layer-cache fix (`1db34ce`) get a follow-up PR? #275 merged
   before the review-fix push updated its head; leave the fix on `health-d297` rather than mix it into item 4.
