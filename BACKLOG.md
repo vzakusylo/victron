@@ -36,8 +36,8 @@ Updated 2026-12-07.
 | Item | State |
 |---|---|
 | GX version | `d#309` (SolaX logging, #293, `1a907a0`), confirmed by successful deploy job in run 48886682848. |
-| master | `d#309 · i#156` (`d1ca8ae`); #294 did not change the deployable flow. |
-| Next | DBUS-CRASH (#295, `d#310`) awaits merge and automatic deploy. |
+| master | `d#317 · i#164` (`0a0c44b`); merged and deployed: #297 perf-attribution (`d#312`), #298 perf-gridlive-encode (`d#313`), #300 SolaX run mode 20 (`d#314`), #301 SX-SMART-SUPPORT (`d#315`), #302 Test GX SolaX smart-support scenario and delivered power display (`d#316`), #303 no delivered power from a stale SolaX reading (`d#317`). |
+| Next | Live acceptance for PERF-GRIDLIVE-ENCODE (#298). |
 
 ## 3. Production backlog
 
@@ -51,7 +51,7 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 
 | Order | ID | Next work |
 |---:|---|---|
-| 1 | PERF-GRIDLIVE-ENCODE | **PR #298 open; live acceptance pending after deploy** (`perf-gridlive-encode`, `d#313 · i#160`). Node 01 encodes only newly appended chart seconds. See evidence and acceptance below. |
+| 1 | PERF-GRIDLIVE-ENCODE | **Merged and deployed in #298; live acceptance pending.** (`perf-gridlive-encode`, `d#313 · i#160`). Node 01 encodes only newly appended chart seconds. See evidence and acceptance below. |
 | 2 | HEALTH-D297 | `Device not connected` warns for every managed Tuya node, at any time (#275). See Done for the archived replay. |
 | 3 | HERDR-LOOP-HELP | Delivered in #275 (`health-d297`); see Done. |
 | 4 | CI-FAST-2 | Delivered in #275 (`health-d297`): full Test GX in 9:53 with both image caches cold, 9:02 warm. See Done. |
