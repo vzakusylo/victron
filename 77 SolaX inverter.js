@@ -26,12 +26,15 @@ function reportSlowConfig(action, started) {
 function readRestartJournal(host, unit) {
     try {
         const journal = JSON.parse(fs.readFileSync(restartFile, 'utf8'));
+        if (!journal || typeof journal !== 'object' || Array.isArray(journal)) throw Error('Invalid restart journal');
+        const targetMismatch = typeof journal.host === 'string' && journal.host.length > 0 && journal.host !== host ||
+            Number.isInteger(journal.unit) && journal.unit !== unit;
+        if (targetMismatch) {
+            return { error: Error('Restart journal belongs to a different SolaX host or unit'), targetMismatch: true };
+        }
         if (journal && ['off-sent', 'on-attempted'].includes(journal.phase) &&
             Number.isFinite(journal.offSentAt) && Number.isFinite(journal.lastRestartAt) &&
             typeof journal.host === 'string' && journal.host.length > 0 && Number.isInteger(journal.unit)) {
-            if (journal.host !== host || journal.unit !== unit) {
-                return { error: Error('Restart journal belongs to a different SolaX host or unit'), targetMismatch: true };
-            }
             return { journal };
         }
         throw Error('Invalid restart journal');
@@ -144,16 +147,24 @@ function saveRestartCooldown(at) {
 }
 
 function clearRestartJournal() {
+    if (Number.isFinite(runtime.lastRestartAt)) {
+        try { saveRestartCooldown(runtime.lastRestartAt); }
+        catch (error) {
+            node.warn(`SolaX restart journal clear: ${error.message}`);
+            return false;
+        }
+    }
     try {
-        if (Number.isFinite(runtime.lastRestartAt)) saveRestartCooldown(runtime.lastRestartAt);
         fs.unlinkSync(restartFile);
-        syncDirectory();
     }
     catch (error) {
-        if (error.code === 'ENOENT') {
-            try { syncDirectory(); runtime.restartJournal = null; return true; }
-            catch (syncError) { node.warn(`SolaX restart journal clear: ${syncError.message}`); return false; }
+        if (error.code !== 'ENOENT') {
+            node.warn(`SolaX restart journal clear: ${error.message}`);
+            return false;
         }
+    }
+    try { syncDirectory(); }
+    catch (error) {
         node.warn(`SolaX restart journal clear: ${error.message}`);
         return false;
     }
@@ -401,7 +412,8 @@ function advanceRestart(runMode) {
     } else if (runtime.restart.status === 'failed' && !onConfirmed) pauseRestartControl();
 }
 function resumeAfterObservedRecovery() {
-    if (runtime.restartJournalBlocked || !runtime.restartControlPaused || !Number.isFinite(runtime.restartControlPauseAt) ||
+    if (runtime.restartJournalBlocked || runtime.restart?.status === 'running' || !runtime.restartControlPaused ||
+        !Number.isFinite(runtime.restartControlPauseAt) ||
         runtime.state.at <= runtime.restartControlPauseAt || ![2, 20, 9].includes(runtime.state.runMode)) return;
     if (!clearRecoveryJournal()) return;
     const recoveryResolved = runtime.restart?.status === 'failed' &&
@@ -422,7 +434,7 @@ async function driveRestartCommands() {
         node.log(`SolaX restart: ${current.step} (attempt ${current.attempts + 1}/2)`);
         let journalSaveFailed = false;
         try {
-            if (current.phase === 'system-off') {
+            if (current.phase === 'system-off' && runtime.restartJournal?.phase !== 'off-sent') {
                 try { saveRestartJournal('off-sent'); }
                 catch (error) { journalSaveFailed = true; throw error; }
                 runtime.restartRecoveryPending = true;

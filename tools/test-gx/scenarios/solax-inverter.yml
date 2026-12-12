@@ -146,6 +146,8 @@
             equals: done
           - path: status.restart.step
             equals: verify inverter on
+          - path: status.restart.message
+            equals: Restart complete
           - path: status.restartLimited
             equals: true
           - path: writeHistory.length
