@@ -49,11 +49,23 @@ test('telemetry scales registers and decodes signed low-word-first power', () =>
         9: 2, 20: 3787, 21: 65525, 22: 65091, 28: 77, 36: 15, 37: 25 });
     const remote = [1, 0, 65036, 65535, 0, 0, 65091, 65535, 0, 0, 5500, 0, 60036, 65535];
     assert.deepEqual(solaxDecode(input, remote, [3, 0, 0, 0, 0, 30, 40]), {
-        gridV: 231.2, gridA: 0.8, inverterW: -1, hz: 50.02, inverterC: 0, runMode: 2,
+        gridV: 231.2, gridA: 0.8, inverterW: -1, deliveredW: -1, hz: 50.02, inverterC: 0, runMode: 2,
         batteryV: 378.7, batteryA: -1.1, batteryW: -445, soc: 77, bmsChargeA: 1.5, bmsDischargeA: 2.5,
         remoteMode: 1, finish: 0, targetW: -500, realW: -445, upperW: 5500, lowerW: -5500,
         useMode: 3, chargeMaxA: 3, dischargeMaxA: 4
     });
+});
+
+test('delivered power uses inverter telemetry when remote real remains zero', () => {
+    const input = Object.assign(Array(38).fill(0), { 2: 500, 20: 3787, 22: 65471 });
+    const state = solaxDecode(input, Array(14).fill(0), Array(7).fill(0));
+    assert.equal(state.realW, 0);
+    assert.equal(state.inverterW, 500);
+    assert.equal(state.deliveredW, 500);
+    const sample = solaxHistorySample(now, { ...state, online: true, stale: false, mode: 'On' }, grid, { watts: 0 });
+    assert.equal(sample.deliveredW, 500);
+    assert.match(require('../lib/solax/logging').solaxLogLine({ ...state, mode: 'On' }, grid, { watts: 0 }),
+        /delivered=500 W.*target\/rawReal=0\/0 W/);
 });
 
 test('FC16 allow-list and exact signed lease and release encoding', () => {
@@ -154,8 +166,8 @@ test('telemetry summary includes measured values, decision and no-command reason
         batteryA: -1, batteryW: -350, soc: 77, useMode: 0, runMode: 2, remoteMode: 1,
         finish: 0, targetW: -500, realW: -400, mode: 'On' };
     assert.equal(solaxLogLine(sample, grid, { watts: -500 }),
-        'SolaX grid=230 V/1.2 A/50 Hz inverter=42 W battery=350 V/-1 A/-350 W SOC=77% ' +
-        'use=0 run=2 remote=1 finish=0 target/real=-500/-400 W control=On tierW=- vicBatW=- vicState=n/a ' +
+        'SolaX grid=230 V/1.2 A/50 Hz delivered=42 W inverter=42 W battery=350 V/-1 A/-350 W SOC=77% ' +
+        'use=0 run=2 remote=1 finish=0 target/rawReal=-500/-400 W control=On tierW=- vicBatW=- vicState=n/a ' +
         'tier/shaving/charge/budget=-/-/-/- W winner=- ' +
         'measured/budget=3300/2000 W decision=-500 W');
     assert.match(solaxLogLine(sample, null, { watts: null, reason: 'offline' }), /decision=no command \(offline\)$/);
@@ -281,7 +293,7 @@ test('history writes an Oslo-dated JSONL sample and prunes only files older than
     const sample = solaxHistorySample(at, { ...state, gridV: 230, gridA: 1.2, inverterW: 42, batteryA: -1,
         batteryW: -379, remoteMode: 1, targetW: -250, realW: -200, mode: 'On', stale: false },
     grid, { watts: 0, reason: 'inside deadband' });
-    assert.deepEqual(sample, { at, online: true, stale: false, mode: 'On', reason: 'inside deadband',
+    assert.deepEqual(sample, { at, online: true, stale: false, mode: 'On', reason: 'inside deadband', deliveredW: 42,
         gridV: 230, gridA: 1.2, hz: null, inverterW: 42, batteryV: 378.7, batteryA: -1, batteryW: -379,
         soc: 77, useMode: 0, runMode: 2, remoteMode: 1, finish: null, targetW: -250, realW: -200,
         tierW: null, vicBatW: null, vicState: 'n/a', winner: null,
