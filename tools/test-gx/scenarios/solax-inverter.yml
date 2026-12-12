@@ -56,6 +56,8 @@
             equals: 0
           - path: status.remoteMode
             equals: 1
+          - path: status.runMode
+            equals: 20
           - path: previousW
             equals: 0
           - path: intervalS

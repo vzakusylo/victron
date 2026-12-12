@@ -4,6 +4,7 @@
     <p ng-if="s.at">Grid: {{s.gridV}} V / {{s.gridA}} A / {{s.hz}} Hz · Inverter: {{s.inverterW}} W</p>
     <p ng-if="s.at">Battery: {{s.batteryV}} V / {{s.batteryA}} A / {{s.batteryW}} W · {{s.soc}}%</p>
     <p ng-if="s.at">Use mode: {{s.useMode === 0 ? 'Self Use' : s.useMode === 3 ? 'Manual' : s.useMode}}
+        · Run mode: {{s.runMode === 2 ? 'Normal' : s.runMode === 20 ? 'Normal (R)' : s.runMode}}
         · Remote mode: {{s.remoteMode}} · Finish: {{s.finish}} · Target / actual: {{s.targetW}} / {{s.realW}} W</p>
     <p>Control: {{s.mode}} <span ng-if="s.previewW != null">· Test: {{s.previewW}} W</span>
         <span ng-if="s.lastCommand">· Last acknowledged: {{s.lastCommand.watts === null ? 'release' : s.lastCommand.watts + ' W'}} at {{s.lastCommand.at | date:'mediumTime'}}</span></p>

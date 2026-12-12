@@ -14,6 +14,19 @@ const now = 100000;
 const state = { online: true, at: now, runMode: 2, useMode: 0, soc: 77, batteryV: 378.7 };
 const grid = { at: now, budgetW: 2000, measuredW: 3300 };
 const decide = (input = {}) => solaxDecision({ mode: 'On', now, state, grid, ...input });
+
+test('Normal and Normal (R) can push or hold; Idle and Standby cannot push', () => {
+    const detail = (runMode, measuredW) => solaxDecisionDetail({
+        mode: 'On', now, state: { ...state, runMode }, grid: { ...grid, measuredW }
+    });
+    for (const runMode of [2, 20]) {
+        assert.deepEqual(detail(runMode, 3300), { watts: -250 });
+        assert.deepEqual(detail(runMode, 2000), { watts: 0, reason: 'target at zero' });
+    }
+    for (const runMode of [9, 10]) {
+        assert.deepEqual(detail(runMode, 3300), { watts: 0, reason: 'inverter not Normal' });
+    }
+});
 const request = solaxRequest;
 const emptyStats = () => ({ count: 0, timeouts: 0, reconnects: 0 });
 const historyDisk = () => ({ mkdir: async () => {}, appendFile: async () => {}, readdir: async () => [] });

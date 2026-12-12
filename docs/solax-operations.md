@@ -1,7 +1,7 @@
 # SolaX X1-Hybrid G4 integration: handoff (2026-12-12)
 
 How the SolaX inverter is connected to the Victron GX, what was verified on the device, what runs live, and how to
-operate, check and continue it. Tasks and their state live in `BACKLOG.md` (SolaX section, SX0–SX10); this file is
+operate, check and continue it. Tasks and their state live in `BACKLOG.md` (SolaX section, SX0–SX11); this file is
 the operating and context guide.
 
 ## 1. Hardware and wiring
@@ -51,7 +51,8 @@ Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / 
   Push only while SOC > 60 % and battery voltage > 370 V. After a floor trip or a GX restart, both SOC > 62 %
   and voltage > 372 V are required. Implausible voltage (> 420 V) blocks push; this is not an overvoltage limit.
   In On with fresh Self Use telemetry, the GX renews a mode-1 lease every 10 s, holding **0 W** when push is
-  unnecessary or blocked (including missing or stale grid data or non-Normal run mode). It releases its outstanding
+  unnecessary or blocked (including missing or stale grid data or a run mode other than 2 Normal or 20 Normal (R)).
+  Mode 20 is normal under remote control, including during a 0 W hold. The GX releases its outstanding
   lease on Off / Test, stale or offline inverter telemetry, or use mode other than Self Use. Duration and timeout
   are set to 30 s; verify that timeout on hardware before unattended use.
 - **Logs:** one line per minute `SolaX grid=… battery=… SOC=… control=… measured/budget=… decision=…`, every write

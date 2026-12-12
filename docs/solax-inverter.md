@@ -8,7 +8,7 @@ to the internet or allow competing writers. The dashboard works in **Off** witho
 
 | Function | Registers | Telemetry |
 |---|---|---|
-| FC04 | `0x00`, `0x01`, `0x02`, `0x07`–`0x09` | Grid V/A ×0.1, inverter signed W, Hz ×0.01, inverter °C, run mode (2 = Normal) |
+| FC04 | `0x00`, `0x01`, `0x02`, `0x07`–`0x09` | Grid V/A ×0.1, inverter signed W, Hz ×0.01, inverter °C, run mode (2 = Normal, 20 = Normal (R) under remote control) |
 | FC04 | `0x14`–`0x16`, `0x1C`, `0x24`–`0x25` | Battery V and signed A ×0.1, signed W, SOC %, BMS charge/discharge A ×0.1 |
 | FC04 | `0x100`, `0x101`, `0x102`, `0x106`, `0x10A`, `0x10C` | Remote mode, finish flag, target, actual, upper and lower bounds |
 | FC03 | `0x8B`, `0x90`–`0x91` | Use mode (0 = Self Use, 3 = Manual), charge/discharge A ×0.1 |
