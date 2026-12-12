@@ -348,6 +348,24 @@ test('scenario actions use the approved emulator input, stale and fail endpoints
     ]);
 });
 
+test('SolaX assertions read the winning rule from the model decision', async () => {
+    const scenario = {
+        name: 'SolaX winning rule',
+        faketime: '@2026-11-16 12:00:00',
+        steps: [{ when: '0s', settle: '0s', expect: {
+            solax: [{ path: 'decision.winner', equals: 'tier' }]
+        } }]
+    };
+    const options = winner => ({
+        api: { post: async () => {}, getWrites: async () => [], getSolax: async () => ({ count: 0, history: [] }) },
+        waitReady: false, setFaketime: async () => {}, wait: async () => {},
+        admin: { solaxMode: async () => {}, readContext: async (scope, id, key) =>
+            scope === 'node' && id === 'solax-model' && key === 'solaxRuntime' ? { decision: { winner } } : undefined }
+    });
+    await runScenario(scenario, options('tier'));
+    await assert.rejects(runScenario(scenario, options('charge')), /decision\.winner expected "tier", received "charge"/);
+});
+
 test('scenario applies its settings and asserts only new SET commands', async () => {
     const calls = [];
     const scenario = {
