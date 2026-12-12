@@ -1,5 +1,5 @@
 {
-  "i": 160,
+  "i": 161,
   "changes": [
     {
       "i": 1,
@@ -960,6 +960,12 @@
       "date": "2026-12-12",
       "pr": null,
       "what": "Incremental grid live chart encoding"
+    },
+    {
+      "i": 161,
+      "date": "2026-12-12",
+      "pr": null,
+      "what": "Model SolaX remote run mode in Test GX"
     }
   ]
 }
