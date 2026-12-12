@@ -4,7 +4,7 @@
     <p ng-if="s.at">Grid: {{s.gridV}} V / {{s.gridA}} A / {{s.hz}} Hz · Delivered: {{s.deliveredW}} W</p>
     <p ng-if="s.at">Battery: {{s.batteryV}} V / {{s.batteryA}} A / {{s.batteryW}} W · {{s.soc}}%</p>
     <p ng-if="s.at">Use mode: {{s.useMode === 0 ? 'Self Use' : s.useMode === 3 ? 'Manual' : s.useMode}}
-        · Run mode: {{s.runMode === 2 ? 'Normal' : s.runMode === 20 ? 'Normal (R)' : s.runMode}}
+        · Run mode: {{s.runMode === 2 ? 'Normal' : s.runMode === 20 ? 'Normal (R)' : s.runMode === 9 ? 'Idle' : s.runMode}}
         · Remote mode: {{s.remoteMode}} · Finish: {{s.finish}} · Command target (negative = push) / delivered: {{s.targetW}} / {{s.deliveredW}} W
         · Raw real: {{s.realW}} W</p>
     <p>Control: {{s.mode}} <span ng-if="s.previewW != null">· Test: {{s.previewW}} W</span>
@@ -14,6 +14,10 @@
     <md-button ng-click="send({topic:'solax-ui',payload:{mode:'Test'}})">Test</md-button>
     <label><input type="checkbox" ng-model="solaxConfirmed"> Confirm supervised trial or verified stop</label>
     <md-button ng-disabled="!solaxConfirmed" ng-click="send({topic:'solax-ui',payload:{mode:'On',confirmed:solaxConfirmed}})">On</md-button>
+    <p>Restart: {{s.restart.status}}<span ng-if="s.restart.step"> · {{s.restart.step}}</span>
+        <span ng-if="s.restart.message"> — {{s.restart.message}}</span></p>
+    <md-button ng-disabled="!s.configured || s.restart.status === 'running' || s.restartLimited"
+        ng-click="solaxRestart()">Restart inverter</md-button>
 </div>
 <h3>Daily history</h3>
 <md-button aria-label="Previous day" ng-disabled="!solaxDay || solaxBusy" ng-click="solaxNavigate(-1)">&#9664; Previous</md-button>
@@ -45,6 +49,11 @@
 <script>
 (function (scope) {
     let requestId = 0;
+    scope.solaxRestart = function () {
+        if (window.confirm('The inverter stops for about a minute')) {
+            scope.send({ topic: 'solax-restart-ui', payload: {} });
+        }
+    };
     const timeLabel = new Intl.DateTimeFormat('en-GB', {
         timeZone: 'Europe/Oslo', hour: '2-digit', minute: '2-digit'
     });

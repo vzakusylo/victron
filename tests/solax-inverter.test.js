@@ -590,9 +590,24 @@ test('history requests reply to the requester without polling and reject unsafe 
 
 test('dashboard navigates calendar days, ignores superseded replies and preserves live status', () => {
     let onMessage;
+    let confirmResult = false;
+    const confirms = [];
     const sent = [];
     const scope = { send: msg => sent.push(msg), $watch: (_, handler) => { onMessage = handler; } };
-    vm.runInNewContext(readSource('78 SolaX inverter page.html').match(/<script>([\s\S]*?)<\/script>/)[1], { scope });
+    const page = readSource('78 SolaX inverter page.html');
+    vm.runInNewContext(page.match(/<script>([\s\S]*?)<\/script>/)[1], { scope,
+        window: { confirm: message => { confirms.push(message); return confirmResult; } } });
+    assert.match(page, /Restart inverter/);
+    assert.match(page, /s\.restartLimited/);
+    assert.match(page, /s\.runMode === 9 \? 'Idle'/);
+    scope.solaxRestart();
+    assert.deepEqual(sent, []);
+    confirmResult = true;
+    scope.solaxRestart();
+    assert.equal(sent[0].topic, 'solax-restart-ui');
+    assert.deepEqual(Object.keys(sent[0].payload), []);
+    assert.deepEqual(confirms, ['The inverter stops for about a minute', 'The inverter stops for about a minute']);
+    sent.length = 0;
     const status = { online: true };
     onMessage({ topic: 'solax-status', payload: status });
     const response = (date, requestId, points = []) => onMessage({ topic: 'solax-history-result',
