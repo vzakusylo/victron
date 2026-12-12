@@ -972,11 +972,13 @@ async function runScenario(scenario, options = {}) {
             if (step.expect.solax) {
                 const fixture = await api.getSolax();
                 const [previous, latest] = fixture.history.slice(-2);
+                const runtime = await admin.readContext('node', 'solax-model', 'solaxRuntime');
                 assertView({
                     status: await admin.readContext('flow', AUTOMATIONS_FLOW, 'solaxStatus'),
                     writes: fixture.count - solaxBaseline, stepWrites: fixture.count - solaxBefore,
                     last: fixture.last, target: fixture.target,
-                    previousW: previous?.watts, intervalS: latest && latest.at - previous.at
+                    previousW: previous?.watts, intervalS: latest && latest.at - previous.at,
+                    decision: runtime?.decision
                 }, step.expect.solax, scenario.name, index + 1);
             }
             if (step.expect.rooms) {

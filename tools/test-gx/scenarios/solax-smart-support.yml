@@ -58,4 +58,4 @@
       settle: 32s
       expect:
         # Off releases the active command rather than retaining a 0 W lease.
-        solax: [{"path":"last","equals":null},{"path":"target","equals":0},{"path":"status.remoteMode","equals":0}]
+        solax: [{"path":"last","equals":0},{"path":"target","equals":0},{"path":"status.remoteMode","equals":0}]

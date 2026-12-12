@@ -68,6 +68,17 @@ test('delivered power uses inverter telemetry when remote real remains zero', ()
         /delivered=500 W.*target\/rawReal=0\/0 W/);
 });
 
+test('delivered power falls back to sign-reversed battery power for missing or stale AC telemetry', () => {
+    const input = Array(38).fill(0);
+    input[2] = undefined;
+    input[22] = 65536 - 465;
+    const state = solaxDecode(input, Array(14).fill(0), Array(7).fill(0));
+    assert.equal(state.inverterW, null);
+    assert.equal(state.deliveredW, 465);
+    const sample = solaxHistorySample(now, { inverterW: 500, batteryW: -465, stale: true }, grid, { watts: 0 });
+    assert.equal(sample.deliveredW, 465);
+});
+
 test('FC16 allow-list and exact signed lease and release encoding', () => {
     const pdu = request(16, 0x7c, 13, -500);
     assert.equal(pdu.subarray(0, 6).toString('hex'), '10007c000d1a');
@@ -308,6 +319,17 @@ test('history writes an Oslo-dated JSONL sample and prunes only files older than
     assert.deepEqual(await solaxReadHistory(disk, folder, date, assert.fail), [sample, sample]);
 });
 
+test('history derives delivered power for legacy samples without replacing zero or new values', async () => {
+    const day = '2026-04-01';
+    const at = Date.parse('2026-04-01T10:00:00Z');
+    const points = await solaxReadHistory({ readFile: async () => [
+        JSON.stringify({ at, inverterW: 500 }),
+        JSON.stringify({ at: at + 60000, inverterW: 0 }),
+        JSON.stringify({ at: at + 120000, inverterW: 450, deliveredW: 444 })
+    ].join('\n') }, '/history', day, assert.fail);
+    assert.deepEqual(points.map(point => point.deliveredW), [500, 0, 444]);
+});
+
 test('restarting in On requires both resume thresholds before pushing', async () => {
     const model = loadSolax(undefined, { readFileSync: () => '{"mode":"On"}' });
     await model.run({ topic: 'solax-tick' }, { now }).result;
@@ -398,7 +420,7 @@ test('history requests reply to the requester without polling and reject unsafe 
         return { payload: response.payload, warnings: call.warnings };
     }
     assert.deepEqual(await read(undefined), {
-        payload: { date: '2026-04-01', today: '2026-04-01', requestId: 7, points: [{ at, batteryW: -150 }] },
+        payload: { date: '2026-04-01', today: '2026-04-01', requestId: 7, points: [{ at, batteryW: -150, deliveredW: 150 }] },
         warnings: ['SolaX history: skipped 1 invalid sample(s) for 2026-04-01']
     });
     assert.deepEqual((await read('2026-03-31')).payload.points, []);

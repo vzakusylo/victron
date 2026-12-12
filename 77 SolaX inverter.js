@@ -65,7 +65,8 @@ function publish() {
         status.configured !== configured || status.error !== runtime.configError;
     if (changed) {
         status = { ...runtime.state, mode: runtime.mode, lastCommand: runtime.lastCommand,
-            previewW: runtime.previewW, stale, configured, error: runtime.configError };
+            previewW: runtime.previewW, stale, configured, error: runtime.configError,
+            deliveredW: solaxDeliveredW({ ...runtime.state, stale }) };
         runtime.publishedStatus = status;
         runtime.publishedState = runtime.state;
         flow.set('solaxStatus', status);

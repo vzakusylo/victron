@@ -55,7 +55,7 @@ Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / 
   Mode 20 is normal under remote control, including during a 0 W hold. The GX releases its outstanding
   lease on Off / Test, stale or offline inverter telemetry, or use mode other than Self Use. Duration and timeout
   are set to 30 s; verify that timeout on hardware before unattended use.
-- **Logs:** one line per minute `SolaX grid=… delivered=… battery=… SOC=… control=… measured/budget=… decision=…`; delivered power uses the inverter AC reading (with battery DC fallback), while `real` remains a raw diagnostic field; every write
+- **Logs:** one line per minute `SolaX grid=… delivered=… battery=… SOC=… control=… measured/budget=… decision=…`; delivered power prefers fresh inverter AC power and falls back to sign-reversed battery DC power when AC is missing or stale (`real` remains raw); every write
   attempt, state changes, and a timeout summary at most every 5 min (`/var/log/node-red-venus/current`).
 - **History:** one sample per minute in `/data/home/nodered/grid-control-config/solax-history/YYYY-MM-DD.jsonl`.
   The page shows one Oslo calendar day with Previous / Today / Next buttons. It retains today plus 30 previous days.
