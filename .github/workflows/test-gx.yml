@@ -243,6 +243,7 @@ jobs:
                 'heat-pump-er03-valve-guards.yml;grid-tariff.yml',
                 'charging-guards-forecast.yml;stua-socket.yml;stua-cold.yml',
                 'anenji-inverter.yml;solax-inverter.yml;dhw-protection.yml;heat-pump-er03.yml',
+                'solax-smart-support.yml',
                 'charging-guards.yml;heating-curve-monitor.yml;grid-edges-autumn.yml',
                 'dhw-defrost.yml;heating-warmup.yml;force-charge-tier-spike.yml',
                 'charging-forecast.yml;charging-force.yml;heat-pump-er03-guards.yml',
