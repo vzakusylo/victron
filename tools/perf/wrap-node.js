@@ -1,26 +1,14 @@
 'use strict';
 
-const { Script } = require('node:vm');
+const { hasTopLevelAwait, instrumentAsync } = require('./instrument-async');
 
 const perfLib = { var: '__perfProcess', module: 'process' };
 const stallSources = new Set(['Battery + Grid Controller', 'Heat pump automations', 'Grid bookkeeping', 'SolaX inverter']);
 
-function hasTopLevelAwait(code) {
-    try {
-        new Script(`(function (msg) {\n${code}\n})`);
-        return false;
-    } catch (error) {
-        // A handler can require async scope only if the same body parses as an async function.
-        if (!(error instanceof SyntaxError)) throw error;
-        new Script(`(async function (msg) {\n${code}\n})`);
-        return true;
-    }
-}
-
-function beginTrace(proc, name, candidate, now) {
+function beginTrace(proc, name, candidate, now, async) {
     const clock = proc.hrtime.bigint;
-    let parent, start, epoch;
     const first = clock();
+    let finished = false;
     function currentEpoch(at) {
         const state = proc.perfNodes;
         if (state?.version === 2 && at - state.since < 86400000) return state;
@@ -34,63 +22,87 @@ function beginTrace(proc, name, candidate, now) {
         }
         return row;
     }
-    function flush(end) {
-        const duration = end - start;
-        if (proc.perfNodes === epoch) {
-            const row = entry(epoch);
-            if (row) row.syncMs += Number(duration) / 1e6;
-            if (duration >= (candidate ? 50000000n : 1000000000n)) {
-                const candidates = proc.perfStallCandidates ??= [];
-                candidates.push({ name, start, end });
-                if (candidates.length > 50) candidates.shift();
+    function frame() {
+        let parent, start, epoch;
+        const trace = {
+            owner: entry,
+            flush(end) {
+                const duration = end - start;
+                if (proc.perfNodes === epoch) {
+                    const row = entry(epoch);
+                    if (row) row.syncMs += Number(duration) / 1e6;
+                    if (duration >= (candidate ? 50000000n : 1000000000n)) {
+                        const candidates = proc.perfStallCandidates ??= [];
+                        candidates.push({ name, start, end });
+                        if (candidates.length > 50) candidates.shift();
+                    }
+                }
+            },
+            continueAt(at) { epoch = currentEpoch(now()); start = at; },
+            resume(at) {
+                if (finished || proc.perfActiveTrace === trace) return;
+                at ??= clock();
+                parent = proc.perfActiveTrace;
+                if (parent) parent.flush(at);
+                trace.continueAt(at);
+                proc.perfActiveTrace = trace;
+            },
+            pause(at) {
+                if (proc.perfActiveTrace !== trace) return;
+                at ??= clock();
+                trace.flush(at);
+                proc.perfActiveTrace = parent;
+                if (parent) parent.continueAt(at);
+                parent = undefined;
             }
-        }
+        };
+        return trace;
     }
-    function enter(at) {
-        parent = proc.perfActiveTrace;
-        if (parent) parent.flush(at);
-        epoch = currentEpoch(now());
-        start = at;
-        proc.perfActiveTrace = trace;
-    }
-    function leave(at) {
-        flush(at);
-        proc.perfActiveTrace = parent;
-        if (parent) parent.continueAt(at);
-        parent = undefined;
-    }
-    const trace = {
-        flush,
-        continueAt(at) { epoch = currentEpoch(now()); start = at; },
-        pause() { if (proc.perfActiveTrace === trace) leave(clock()); },
-        resume() { if (proc.perfActiveTrace !== trace) enter(clock()); },
-        finish() {
-            const end = clock();
-            if (proc.perfActiveTrace === trace) leave(end);
-            if (proc.perfNodes !== callEpoch) return;
-            const row = entry(callEpoch);
-            if (!row) return;
-            const elapsed = Number(end - first) / 1e6;
-            row.calls++;
-            row.totalMs += elapsed;
-            row.maxMs = Math.max(row.maxMs, elapsed);
-            row.lastMs = elapsed;
-        }
+    const trace = frame();
+    trace.resume(first);
+    const callEpoch = proc.perfNodes;
+    if (async) trace.fork = () => {
+        if (proc.perfActiveTrace?.owner !== entry) return null;
+        const child = frame();
+        child.resume();
+        return child;
     };
-    enter(first);
-    const callEpoch = epoch;
+    trace.finish = () => {
+        const end = clock();
+        trace.pause(end);
+        finished = true;
+        if (proc.perfNodes !== callEpoch) return;
+        const row = entry(callEpoch);
+        if (!row) return;
+        const elapsed = Number(end - first) / 1e6;
+        row.calls++;
+        row.totalMs += elapsed;
+        row.maxMs = Math.max(row.maxMs, elapsed);
+        row.lastMs = elapsed;
+    };
     return trace;
 }
 
 function wrapNode(code, name) {
-    // Native await is left in place. Async handlers mark waits locally with pause/resume.
-    const trace = hasTopLevelAwait(code) ? '__perfAsyncTrace' : '__perfTrace';
-    return `const ${trace} = env.get('PERF_NODES_ENABLED') === 'false' ? null :
-    (${beginTrace})(__perfProcess, ${JSON.stringify(name)}, ${stallSources.has(name)}, () => Date.now());
+    const transformed = instrumentAsync(code);
+    const begin = `(${beginTrace})(__perfProcess, ${JSON.stringify(name)}, ${stallSources.has(name)}, () => Date.now(), ${transformed !== null})`;
+    if (transformed !== null) {
+        return `if (env.get('PERF_NODES_ENABLED') === 'false') {
+${code}
+} else {
+    const __perfTrace = ${begin};
+    const __perfPauseValue = (frame, value) => { frame?.pause(); return value; };
+    const __perfResumeValue = (frame, value) => { frame?.resume(); return value; };
+    try {
+${transformed}
+    } finally { __perfTrace.finish(); }
+}`;
+    }
+    return `const __perfTrace = env.get('PERF_NODES_ENABLED') === 'false' ? null : ${begin};
 try {
 ${code}
 } finally {
-    ${trace}?.finish();
+    __perfTrace?.finish();
 }`;
 }
 

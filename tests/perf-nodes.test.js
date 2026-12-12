@@ -35,6 +35,7 @@ test('scope check ignores comments, strings and nested awaits and disabled profi
     `;
     assert.equal(hasTopLevelAwait(body), false);
     assert.equal(hasTopLevelAwait('return await msg.pending;'), true);
+    assert.equal(hasTopLevelAwait('await\nmsg.pending;'), true);
     assert.equal(hasTopLevelAwait('for await (const x of msg.values) node.send(x);'), true);
     const noClock = { hrtime: { bigint: assert.fail } };
     const sync = loadNode('', wrapNode(body, 'sync'), undefined, { __perfProcess: noClock });
@@ -44,14 +45,15 @@ test('scope check ignores comments, strings and nested awaits and disabled profi
     assert.deepEqual(call.sent, [{ label: 'await' }]);
 
     const order = [];
-    const source = 'msg.order.push("before"); await 0; msg.order.push("after");';
+    const source = 'msg.order.push("before"); await 0; msg.order.push("after"); return 42;';
     const handler = vm.runInNewContext(`(async msg => { ${wrapNode(source, 'async')} })`,
         { __perfProcess: noClock, env: { get: () => 'false' } });
     const pending = handler({ order });
     order.push('caller');
-    await pending;
+    queueMicrotask(() => order.push('queued'));
+    assert.equal(await pending, 42);
     order.push('settled');
-    assert.deepEqual(order, ['before', 'caller', 'after', 'settled']);
+    assert.deepEqual(order, ['before', 'caller', 'after', 'queued', 'settled']);
 });
 
 test('handler-local tracing excludes overlapping waits and counts both sides of a rejection', async () => {
@@ -59,12 +61,13 @@ test('handler-local tracing excludes overlapping waits and counts both sides of 
     const clock = { hrtime: { bigint: () => ns } };
     function handler(name) {
         return vm.runInNewContext(`(async msg => { ${wrapNode(`
-            mark(1);
-            __perfAsyncTrace.pause();
-            try { await msg.pending; }
-            catch { __perfAsyncTrace.resume(); mark(2); }
-            __perfAsyncTrace.resume();
-            mark(3);
+            async function nested() {
+                mark(1);
+                try { await msg.pending; }
+                catch { mark(2); }
+                mark(3);
+            }
+            await nested();
             mark(4);
             return msg;
         `, name)} })`, { __perfProcess: clock, env: { get: () => undefined },
@@ -93,7 +96,7 @@ test('handler-local tracing excludes overlapping waits and counts both sides of 
 test('long SolaX wait is not a stall candidate but its long resumed code is', async () => {
     let time = 0n, release;
     const clock = { hrtime: { bigint: () => time } };
-    const body = '__perfAsyncTrace.pause(); await msg.wait; __perfAsyncTrace.resume(); msg.block();';
+    const body = 'await msg.wait; msg.block();';
     const handler = vm.runInNewContext(`(async msg => { ${wrapNode(body, 'SolaX inverter')} })`,
         { __perfProcess: clock, env: { get: () => undefined } });
     const wait = new Promise(resolve => { release = resolve; });
@@ -118,14 +121,85 @@ test('nested wrapped handlers each get exclusive sync time', () => {
     assert.equal(clock.perfNodes.nodes.B.syncMs, 10);
 });
 
+test('a sync handler started during a 50 ms wait does not flush or inherit the suspended trace', async () => {
+    let ms = 0, release;
+    const clock = { hrtime: { bigint: () => BigInt(ms) * 1000000n } };
+    const a = vm.runInNewContext(`(async msg => { ${wrapNode(`
+        msg.mark(1);
+        await msg.wait;
+        msg.mark(2);
+    `, 'A')} })`, { __perfProcess: clock, env: { get: () => undefined } });
+    const b = loadNode('', wrapNode('msg.mark(10);', 'B'), undefined, { __perfProcess: clock });
+    const mark = n => { ms += n; };
+    const pending = a({ mark, wait: new Promise(resolve => { release = resolve; }) });
+    assert.equal(clock.perfActiveTrace, undefined);
+    const row = clock.perfNodes.nodes.A;
+    assert.equal(row.syncMs, 1);
+    ms = 25;
+    b.run({ mark });
+    assert.equal(row.syncMs, 1);
+    assert.equal(clock.perfNodes.nodes.B.syncMs, 10);
+    assert.equal(clock.perfActiveTrace, undefined);
+    ms = 51;
+    release();
+    await pending;
+    assert.equal(row.syncMs, 3);
+    assert.equal(row.totalMs, 53);
+});
+
+test('for-await does not trace iterator waits and preserves labelled continue and async cleanup', async () => {
+    let ms = 0;
+    const clock = { hrtime: { bigint: () => BigInt(ms) * 1000000n } };
+    const handler = vm.runInNewContext(`(async msg => { ${wrapNode(`
+        outer: for await (const num of msg.iterator) {
+            msg.mark(num);
+            if (num === 1) continue outer;
+            break;
+        }
+        msg.mark(3);
+    `, 'iterator')} })`, { __perfProcess: clock, env: { get: () => undefined } });
+    let num = 0, closed = false;
+    const iterator = {
+        [Symbol.asyncIterator]() { return this; },
+        async next() {
+            assert.equal(clock.perfActiveTrace, undefined);
+            ms += 50;
+            return { value: ++num, done: false };
+        },
+        async return() {
+            assert.equal(clock.perfActiveTrace, undefined);
+            ms += 50;
+            closed = true;
+            return { done: true };
+        }
+    };
+    await handler({ iterator, mark: n => { ms += n; } });
+    assert.equal(closed, true);
+    assert.equal(clock.perfNodes.nodes.iterator.syncMs, 6);
+    assert.equal(clock.perfNodes.nodes.iterator.totalMs, 156);
+});
+
+test('parenthesized async arrow awaits keep native values and release the trace', async () => {
+    let ms = 0, release;
+    const clock = { hrtime: { bigint: () => BigInt(ms) * 1000000n } };
+    const handler = vm.runInNewContext(`(async msg => { ${wrapNode(`
+        const read = async () => (await (msg.mark(1), msg.wait));
+        return (await read()) + 1;
+    `, 'arrow')} })`, { __perfProcess: clock, env: { get: () => undefined } });
+    const pending = handler({ wait: new Promise(resolve => { release = resolve; }), mark: n => { ms += n; } });
+    assert.equal(clock.perfActiveTrace, undefined);
+    ms = 51;
+    release(41);
+    assert.equal(await pending, 42);
+    assert.equal(clock.perfNodes.nodes.arrow.syncMs, 1);
+});
+
 test('Health sees sync segments before settlement and excludes pre-reset time after resumption', async () => {
     let elapsed = 0, wall = 100, release;
     const clock = { hrtime: { bigint: () => BigInt(elapsed) * 1000000n } };
     const handler = vm.runInNewContext(`(async msg => { ${wrapNode(`
         msg.mark(500);
-        __perfAsyncTrace.pause();
         await msg.wait;
-        __perfAsyncTrace.resume();
         msg.mark(3);
     `, 'pending')} })`, { __perfProcess: clock, env: { get: () => undefined }, Date: { now: () => wall } });
     const health = loadNode('66 Read deploy health.js', undefined, undefined,

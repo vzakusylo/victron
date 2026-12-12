@@ -7,8 +7,10 @@ storage, and GC; it is not OS CPU time. **Sync share** divides by all measured n
 sync time, not by process time. **Elapsed ms** (`totalMs` in the logs) includes waits
 in the handler and can overlap other handlers. Work handed off to an uninstrumented
 async helper, timer, socket callback or detached task is not measured past handoff.
-SolaX marks its own suspension and resumption around native awaits without adding
-process-wide promise hooks. Sync counters are posted as segments end, so a snapshot
+The flow generator parses handler-scope awaits and inserts local suspension and
+resumption around them without installing process-wide promise hooks. `for await`
+times the loop body separately from the iterator protocol. Sync counters are
+posted as segments end, so a snapshot
 can include sync time before any call has completed. A call crossing a counter
 reset contributes only its post-reset sync segments, not its completed-call or
 elapsed sample. The daily JSONL keeps all tracked node rows (up to 100), capped at
