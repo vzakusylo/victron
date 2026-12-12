@@ -18,7 +18,7 @@ test('Health Storage template binds directly to the node output', () => {
     const resolve = name => name?.split('.').reduce((value, key) => value?.[key], scope);
     assert.equal(resolve(block[1]), scope.msg.payload.storage);
     assert.equal(resolve(at), 123);
-    assert.deepEqual(resolve(rows)?.map(row => Object.keys(row)), Array(3).fill(['label', 'count', 'bytes', 'partial']));
+    assert.deepEqual(resolve(rows)?.map(row => Object.keys(row)), Array(4).fill(['label', 'count', 'bytes', 'partial']));
 });
 
 test('Health countdown wakes only at displayed minute changes and stops on finish or teardown', () => {
@@ -63,11 +63,13 @@ test('Health samples only allowlisted files and caps directory work until the ne
     const files = new Map([
         ['.node-red/context/global/global.json', 12],
         ['grid-control-config/payback.json', 20],
+        ['grid-control-config/solax-history/2026-04-01.jsonl', 40],
         ['grid-control-backups/gx.backup.tar.gz', 30]
     ]);
     const dirs = new Map([
         ['.node-red/context', [['global', true], ['private files', true]]],
         ['.node-red/context/global', [['global.json', false], ['secret.txt', false]]],
+        ['grid-control-config/solax-history', [['2026-04-01.jsonl', false], ['secret.txt', false]]],
         ['grid-control-backups', [['gx.backup.tar.gz', false], ...Array.from({ length: 300 }, () => ['incomplete.part', false])]]
     ]);
     let reads = 0;
@@ -95,10 +97,10 @@ test('Health samples only allowlisted files and caps directory work until the ne
     const node = loadNode('66 Read deploy health.js', undefined, undefined, { __perfProcess: {}, fs });
     const sample = now => node.run({ topic: 'health', error: { message: 'ENOENT' } }, { now }).result.payload.storage;
     assert.deepEqual(sample(1).rows.map(({ count, bytes, partial }) => [count, bytes, partial]),
-        [[1, 12, false], [1, 20, false], [1, 30, true]]);
-    assert.equal(reads, 262);
+        [[1, 12, false], [1, 20, false], [1, 40, false], [1, 30, true]]);
+    assert.equal(reads, 265);
     assert.equal(sample(600000).at, 1);
-    assert.equal(reads, 262);
+    assert.equal(reads, 265);
     assert.equal(sample(600001).at, 600001);
-    assert.equal(reads, 524);
+    assert.equal(reads, 530);
 });

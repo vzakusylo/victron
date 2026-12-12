@@ -1,4 +1,4 @@
-<div ng-repeat="s in [msg.payload] track by $index">
+<div ng-repeat="s in [solaxStatus] track by $index">
     <h3>SolaX X1-Hybrid G4</h3>
     <p>{{!s.configured ? 'Not configured' : !s.online ? 'Offline' : s.stale ? 'Stale' : 'Online'}}</p>
     <p ng-if="s.at">Grid: {{s.gridV}} V / {{s.gridA}} A / {{s.hz}} Hz · Inverter: {{s.inverterW}} W</p>
@@ -6,10 +6,111 @@
     <p ng-if="s.at">Use mode: {{s.useMode === 0 ? 'Self Use' : s.useMode === 3 ? 'Manual' : s.useMode}}
         · Remote mode: {{s.remoteMode}} · Finish: {{s.finish}} · Target / actual: {{s.targetW}} / {{s.realW}} W</p>
     <p>Control: {{s.mode}} <span ng-if="s.previewW != null">· Test: {{s.previewW}} W</span>
-        <span ng-if="s.lastCommand">· Last acknowledged: {{s.lastCommand.watts}} W at {{s.lastCommand.at | date:'mediumTime'}}</span></p>
+        <span ng-if="s.lastCommand">· Last acknowledged: {{s.lastCommand.watts === null ? 'release' : s.lastCommand.watts + ' W'}} at {{s.lastCommand.at | date:'mediumTime'}}</span></p>
     <p>{{s.error}}</p>
     <md-button ng-click="send({topic:'solax-ui',payload:{mode:'Off'}})">Off</md-button>
     <md-button ng-click="send({topic:'solax-ui',payload:{mode:'Test'}})">Test</md-button>
     <label><input type="checkbox" ng-model="solaxConfirmed"> Confirm supervised trial or verified stop</label>
     <md-button ng-disabled="!solaxConfirmed" ng-click="send({topic:'solax-ui',payload:{mode:'On',confirmed:solaxConfirmed}})">On</md-button>
 </div>
+<h3>Daily history</h3>
+<md-button aria-label="Previous day" ng-disabled="!solaxDay || solaxBusy" ng-click="solaxNavigate(-1)">&#9664; Previous</md-button>
+<md-button ng-click="solaxNavigate(0)">Today</md-button>
+<md-button aria-label="Next day" ng-disabled="!solaxDay || solaxDay >= solaxToday || solaxBusy" ng-click="solaxNavigate(1)">Next &#9654;</md-button>
+<strong>{{solaxDay}}</strong>
+<p ng-if="solaxBusy">Loading history...</p>
+<p ng-if="!solaxBusy && solaxHistoryError">{{solaxHistoryError}}</p>
+<p ng-if="!solaxBusy && !solaxHistoryError && !solaxPlot">No history for this day.</p>
+<div ng-if="!solaxBusy && solaxPlot">
+    <svg viewBox="0 0 760 242" style="width: 100%; height: auto" role="img" aria-label="SolaX daily power, SOC and voltage">
+        <g ng-repeat="tick in solaxPlot.ticks">
+            <path ng-attr-d="M 65 {{tick.y}} H 660" stroke="currentColor" opacity=".2"></path>
+            <text x="60" ng-attr-y="{{tick.y + 4}}" fill="currentColor" text-anchor="end">{{tick.w}}</text>
+            <text x="665" ng-attr-y="{{tick.y + 4}}" fill="#a16bdb">{{tick.v}}</text>
+            <text x="710" ng-attr-y="{{tick.y + 4}}" fill="#168456">{{tick.soc}}</text>
+        </g>
+        <text x="60" y="16" fill="currentColor" text-anchor="end">W</text>
+        <text x="665" y="16" fill="#a16bdb">V</text>
+        <text x="710" y="16" fill="#168456">%</text>
+        <g ng-repeat="tick in solaxPlot.times">
+            <text ng-attr-x="{{tick.x}}" y="229" fill="currentColor" text-anchor="middle">{{tick.label}}</text>
+        </g>
+        <path ng-repeat="series in solaxPlot.series" ng-attr-d="{{series.path}}" ng-attr-stroke="{{series.color}}"
+            fill="none" stroke-width="2" stroke-linecap="round"></path>
+    </svg>
+    <span ng-repeat="series in solaxPlot.series" ng-style="{color:series.color}" style="margin-right: 1em">{{series.label}}</span>
+</div>
+<script>
+(function (scope) {
+    let requestId = 0;
+    const timeLabel = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Europe/Oslo', hour: '2-digit', minute: '2-digit'
+    });
+    const fields = [
+        ['batteryW', 'Battery W', '#c46815', 'w'],
+        ['inverterW', 'Inverter W', '#277cbe', 'w'],
+        ['decisionW', 'GX target W', '#bb467a', 'w'],
+        ['batteryV', 'Battery V', '#a16bdb', 'v'],
+        ['soc', 'SOC %', '#168456', 'soc']
+    ];
+    function plot(points) {
+        if (!points.length) return null;
+        const samples = points.slice().sort((a, b) => a.at - b.at);
+        const start = samples[0].at;
+        const span = Math.max(60000, samples[samples.length - 1].at - start);
+        const values = key => samples.filter(p => p.online && !p.stale && Number.isFinite(p[key])).map(p => p[key]);
+        const power = fields.filter(f => f[3] === 'w').flatMap(f => values(f[0]));
+        const voltage = values('batteryV');
+        const ranges = {
+            w: [Math.floor(Math.min(-100, ...power) / 100) * 100, Math.ceil(Math.max(100, ...power) / 100) * 100],
+            v: [Math.floor(Math.min(370, ...voltage) / 5) * 5, Math.ceil(Math.max(375, ...voltage) / 5) * 5],
+            soc: [0, 100]
+        };
+        const ticks = Array.from({ length: 5 }, (_, i) => {
+            const tick = { y: 205 - 45 * i };
+            for (const [key, [min, max]] of Object.entries(ranges)) tick[key] = min + (max - min) * i / 4;
+            return tick;
+        });
+        const times = Array.from({ length: 5 }, (_, i) =>
+            ({ x: 65 + 595 * i / 4, label: timeLabel.format(start + span * i / 4) }));
+        const series = fields.map(([key, label, color, axis]) => {
+            const [min, max] = ranges[axis];
+            let last = -Infinity;
+            const path = samples.map(p => {
+                if (!p.online || p.stale || !Number.isFinite(p[key])) { last = -Infinity; return ''; }
+                const x = (65 + 595 * (p.at - start) / span).toFixed(2);
+                const y = (205 - 180 * (p[key] - min) / (max - min)).toFixed(2);
+                const segment = p.at - last <= 90000 ? `L${x},${y}` : `M${x},${y}h0`;
+                last = p.at;
+                return segment;
+            }).join(' ');
+            return { label, color, path };
+        });
+        return { ticks, times, series };
+    }
+    scope.solaxNavigate = function (offset) {
+        let date;
+        if (offset) {
+            const day = new Date(scope.solaxDay + 'T00:00:00Z');
+            day.setUTCDate(day.getUTCDate() + offset);
+            date = day.toISOString().slice(0, 10);
+        }
+        scope.solaxBusy = true;
+        scope.send({ topic: 'solax-history', payload: { date, requestId: ++requestId } });
+    };
+    scope.$watch('msg', function (msg) {
+        if (!msg) return;
+        if (msg.topic === 'solax-status') {
+            scope.solaxStatus = msg.payload;
+            if (!requestId) scope.solaxNavigate(0);
+        }
+        if (msg.topic === 'solax-history-result' && msg.payload.requestId === requestId) {
+            scope.solaxDay = msg.payload.date;
+            scope.solaxToday = msg.payload.today;
+            scope.solaxHistoryError = msg.payload.error;
+            scope.solaxPlot = plot(msg.payload.points);
+            scope.solaxBusy = false;
+        }
+    });
+})(scope);
+</script>

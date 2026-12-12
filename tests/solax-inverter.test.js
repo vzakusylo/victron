@@ -1,14 +1,19 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const vm = require('node:vm');
 const { solaxDecode, solaxReply, solaxRequest } = require('../lib/solax/protocol');
-const { solaxDecision } = require('../lib/solax/control');
+const { solaxDecision, solaxDecisionDetail } = require('../lib/solax/control');
+const { solaxHistoryDay, solaxHistorySample, solaxAppendHistory, solaxReadHistory } = require('../lib/solax/history');
 const { loadNode, readSource } = require('./harness');
 
 const now = 100000;
-const state = { online: true, at: now, runMode: 2, useMode: 0, soc: 77 };
+const state = { online: true, at: now, runMode: 2, useMode: 0, soc: 77, batteryV: 378.7 };
 const grid = { at: now, budgetW: 2000, measuredW: 3300 };
-const decide = (input = {}) => solaxDecision({ mode: 'On', now, state, grid, packC: 5, ...input });
+const decide = (input = {}) => solaxDecision({ mode: 'On', now, state, grid, ...input });
 const request = solaxRequest;
+const historyDisk = () => ({ mkdir: async () => {}, appendFile: async () => {}, readdir: async () => [] });
+const loadSolax = (disk = historyDisk()) => loadNode('77 SolaX inverter.js',
+    `return (async () => { ${readSource('77 SolaX inverter.js')}\n })();`, undefined, { fs: { promises: disk } });
 
 test('telemetry scales registers and decodes signed low-word-first power', () => {
     const input = Object.assign(Array(38).fill(0), { 0: 2312, 1: 8, 2: 65535, 7: 5002,
@@ -27,12 +32,15 @@ test('FC16 allow-list and exact signed lease and release encoding', () => {
     assert.equal(pdu.subarray(0, 6).toString('hex'), '10007c000d1a');
     assert.deepEqual(Array.from({ length: 13 }, (_, i) => pdu.readUInt16BE(6 + 2 * i)),
         [1, 1, 65036, 65535, 0, 0, 30, 0, 0, 0, 0, 0, 30]);
-    assert.deepEqual(request(16, 0x7c, 13, 0).subarray(6), Buffer.alloc(26));
+    const hold = request(16, 0x7c, 13, 0);
+    assert.deepEqual(Array.from({ length: 13 }, (_, i) => hold.readUInt16BE(6 + 2 * i)),
+        [1, 1, 0, 0, 0, 0, 30, 0, 0, 0, 0, 0, 30]);
+    assert.deepEqual(request(16, 0x7c, 13, null).subarray(6), Buffer.alloc(26));
     for (let fc = 0; fc < 256; fc++) {
-        if (fc !== 16) assert.throws(() => request(fc, 0x7c, 13, 1), /denied/);
+        if (fc !== 16) assert.throws(() => request(fc, 0x7c, 13, -1), /denied/);
     }
-    for (const [address, count, watts] of [[0x7b, 13, 1], [0x7d, 13, 1], [0x7c, 12, 1],
-        [0x7c, 14, 1], [0x7c, 13, 501], [0x7c, 13, -501], [0x7c, 13, 1.5]]) {
+    for (const [address, count, watts] of [[0x7b, 13, -1], [0x7d, 13, -1], [0x7c, 12, -1],
+        [0x7c, 14, -1], [0x7c, 13, 1], [0x7c, 13, -501], [0x7c, 13, -1.5], [0x7c, 13, undefined]]) {
         assert.throws(() => request(16, address, count, watts), /denied/);
     }
 });
@@ -43,7 +51,7 @@ test('Modbus replies validate transaction, exceptions, lengths and write acknowl
     assert.throws(() => solaxReply(Buffer.from('000100000003018402', 'hex'), 1, 1, read), /exception 2/);
     assert.throws(() => solaxReply(Buffer.from('0002000000050104020908', 'hex'), 1, 1, read), /header/);
     assert.throws(() => solaxReply(Buffer.from('0001000000050104040908', 'hex'), 1, 1, read), /read length/);
-    const write = request(16, 0x7c, 13, 500);
+    const write = request(16, 0x7c, 13, -500);
     assert.equal(solaxReply(Buffer.from('0001000000060110007c000d', 'hex'), 1, 1, write), undefined);
     assert.throws(() => solaxReply(Buffer.from('0001000000060110007d000d', 'hex'), 1, 1, write), /acknowledgement/);
 });
@@ -52,7 +60,17 @@ test('slow incremental control clamps, unwinds and backs off on export', () => {
     assert.equal(decide(), -250);
     assert.equal(decide({ previousW: -450 }), -500);
     assert.equal(decide({ grid: { ...grid, measuredW: 2410 } }), -110);
-    assert.equal(decide({ previousW: 450, grid: { ...grid, measuredW: 100 } }), 500);
+});
+
+test('no grid condition or previous charge target can produce a positive target', () => {
+    for (const previousW of [-500, -250, 0, 250, 500, NaN]) {
+        for (const measuredW of [-1000, 100, 2200, 2300, 2400, 2410, 3300]) {
+            for (const soc of [77, 80, 95, 100]) {
+                const watts = decide({ previousW, grid: { ...grid, measuredW }, state: { ...state, soc } });
+                assert.ok(Number.isInteger(watts) && watts >= -500 && watts <= 0);
+            }
+        }
+    }
 });
 
 test('push holds through the inclusive deadband across successive cycles', () => {
@@ -67,22 +85,31 @@ test('push unwinds by 250 W per cycle below the deadband or on export', () => {
     for (const sample of [{ ...grid, measuredW: 2199 }, { ...grid, measuredW: -1 }]) {
         const previousW = decide({ previousW: -500, grid: sample });
         assert.equal(previousW, -250);
-        assert.equal(decide({ previousW, grid: sample }), null);
+        assert.equal(decide({ previousW, grid: sample }), 0);
     }
-    assert.equal(decide({ previousW: -150, grid: { ...grid, measuredW: -1 } }), null);
+    assert.equal(decide({ previousW: -150, grid: { ...grid, measuredW: -1 } }), 0);
 });
 
-test('Off, stale/offline inputs, use/run mode, SOC and temperature guards', () => {
+test('only Off/Test, stale/offline telemetry or non-Self Use release instead of holding', () => {
     for (const input of [{ mode: 'Off' }, { mode: 'Test' }, { state: { ...state, online: false } },
-        { state: { ...state, at: now - 30001 } }, { state: { ...state, useMode: 3 } },
+        { state: { ...state, at: now - 30001 } }, { state: { ...state, useMode: 3 } }]) assert.equal(decide(input), null);
+    for (const input of [
         { state: { ...state, runMode: 1 } }, { state: { ...state, soc: 20 } },
-        { grid: { ...grid, at: now - 10001 } }, { grid: null }]) assert.equal(decide(input), null);
-    const chargeGrid = { ...grid, measuredW: 100 };
-    for (const packC of [null, 4.99]) {
-        assert.equal(decide({ grid: chargeGrid, packC, previousW: 500 }), null);
+        { grid: { ...grid, at: now - 10001 } }, { grid: null }]) assert.equal(decide(input), 0);
+});
+
+test('floor trips at either boundary and both resume thresholds are strict', () => {
+    for (const [soc, batteryV, floorBlocked, reason] of [
+        [60, 378, false, 'low SOC'], [77, 370, false, 'low battery voltage'],
+        [62, 373, true, 'low SOC'], [63, 372, true, 'low battery voltage'],
+        [77, NaN, false, 'invalid battery voltage']
+    ]) {
+        const detail = solaxDecisionDetail({ mode: 'On', now, grid, previousW: -500,
+            state: { ...state, soc, batteryV }, floorBlocked });
+        assert.deepEqual(detail, { watts: 0, reason });
     }
-    assert.equal(decide({ grid: chargeGrid, state: { ...state, soc: 95 } }), null);
-    assert.equal(decide({ grid: chargeGrid, state: { ...state, soc: 94 } }), 250);
+    assert.equal(decide({ state: { ...state, soc: 61, batteryV: 370.1 } }), -250);
+    assert.equal(decide({ state: { ...state, soc: 63, batteryV: 372.1 }, floorBlocked: true }), -250);
 });
 
 test('telemetry summary includes measured values, decision and no-command reason', () => {
@@ -97,8 +124,7 @@ test('telemetry summary includes measured values, decision and no-command reason
 });
 
 test('node limits telemetry and aggregates timeouts without hiding state changes', async () => {
-    const model = loadNode('77 SolaX inverter.js',
-        `return (async () => { ${readSource('77 SolaX inverter.js')}\n })();`);
+    const model = loadSolax();
     const runtime = { mode: 'On', state: { online: true, at: now, remoteMode: 1 }, next: 0, failures: 0,
         client: { async exchange() { throw Object.assign(Error('SolaX request timed out'), { code: 'SOLAX_TIMEOUT' }); } } };
     model.context.set('solaxRuntime', runtime);
@@ -125,20 +151,22 @@ test('node limits telemetry and aggregates timeouts without hiding state changes
 });
 
 test('node polls at ten seconds, refreshes the cap and releases only once', async () => {
-    const source = readSource('77 SolaX inverter.js');
-    const model = loadNode('77 SolaX inverter.js', `return (async () => { ${source}\n })();`);
+    const model = loadSolax();
     const writes = [];
-    let active = 0;
+    let active = null;
+    let soc = 77;
+    let batteryV = 3787;
+    let useMode = 0;
     let loseAck = false;
     const runtime = { mode: 'Off', state: {}, next: 0, failures: 0, client: { async exchange(pdu) {
         if (pdu[0] === 16) {
-            active = (pdu.readUInt16BE(12) << 16) | pdu.readUInt16BE(10);
+            active = pdu.readUInt16BE(6) === 0 ? null : (pdu.readUInt16BE(12) << 16) | pdu.readUInt16BE(10);
             writes.push(active);
-            if (active && loseAck) throw Error('Lost acknowledgement');
+            if (active !== null && loseAck) throw Error('Lost acknowledgement');
         } else if (pdu.readUInt16BE(1) === 0x100) {
-            return [Number(Boolean(active)), 0, active & 65535, active >>> 16, ...Array(10).fill(0)];
-        } else if (pdu[0] === 3) return Array(7).fill(0);
-        else return Object.assign(Array(38).fill(0), { 9: 2, 28: 77 });
+            return [Number(active !== null), 0, active & 65535, active >>> 16, ...Array(10).fill(0)];
+        } else if (pdu[0] === 3) return [useMode, ...Array(6).fill(0)];
+        else return Object.assign(Array(38).fill(0), { 9: 2, 20: batteryV, 28: soc });
     } } };
     model.context.set('solaxRuntime', runtime);
     async function tick(offset, warnings = []) {
@@ -158,15 +186,124 @@ test('node polls at ten seconds, refreshes the cap and releases only once', asyn
     assert.ok(command.logs.includes('SolaX write attempt -250 W'));
     for (const offset of [29999, 30000, 39999, 40000]) await tick(offset);
     assert.deepEqual(writes, [-250, -500, -500]);
-    runtime.mode = 'Off';
-    assert.ok((await tick(50000)).logs.includes('SolaX write attempt release'));
+    batteryV = 3700;
+    assert.ok((await tick(50000)).logs.includes('SolaX write attempt 0 W'));
+    batteryV = 3720;
     await tick(60000);
-    assert.deepEqual(writes, [-250, -500, -500, 0]);
+    soc = 62;
+    batteryV = 3721;
+    await tick(70000);
+    soc = 63;
+    await tick(80000);
+    assert.deepEqual(writes, [-250, -500, -500, 0, 0, 0, -250]);
+    useMode = 3;
+    assert.ok((await tick(90000)).logs.includes('SolaX write attempt release'));
+    await tick(100000);
+    useMode = 0;
+    soc = 60;
+    await tick(110000);
+    runtime.mode = 'Test';
+    await tick(120000);
     runtime.mode = 'On';
+    await tick(130000);
+    runtime.mode = 'Off';
+    await tick(140000);
+    assert.deepEqual(writes.slice(7), [null, 0, null, 0, null]);
+    runtime.mode = 'On';
+    soc = 77;
     loseAck = true;
-    const failed = await tick(70000, ['SolaX communication: Lost acknowledgement']);
+    const failed = await tick(150000, ['SolaX communication: Lost acknowledgement']);
     assert.equal(failed.sent.at(-1).payload.online, false);
-    assert.equal(failed.sent.at(-1).payload.lastCommand.watts, 0);
-    await tick(79999);
-    assert.deepEqual(writes, [-250, -500, -500, 0, -250, 0]);
+    assert.equal(failed.sent.at(-1).payload.lastCommand.watts, null);
+    await tick(159999);
+    assert.deepEqual(writes.slice(12), [-250, null]);
+});
+
+test('history writes an Oslo-dated JSONL sample and prunes only files older than 31 calendar days', async () => {
+    const at = Date.parse('2026-03-31T22:30:00Z');
+    const date = '2026-04-01';
+    const folder = '/history';
+    const file = `${folder}/${date}.jsonl`;
+    const removed = [];
+    let text = '';
+    let scans = 0;
+    const disk = {
+        mkdir: async () => {},
+        appendFile: async (path, line) => { assert.equal(path, file); text += line; },
+        readFile: async path => { assert.equal(path, file); return text; },
+        readdir: async () => {
+            scans++;
+            return ['2026-03-01.jsonl', '2026-03-02.jsonl', '2026-02-30.jsonl', 'README'].map(name =>
+                ({ name, isFile: () => true }));
+        },
+        unlink: async path => { removed.push(path); }
+    };
+    const sample = solaxHistorySample(at, { ...state, gridV: 230, gridA: 1.2, inverterW: 42, batteryA: -1,
+        batteryW: -379, remoteMode: 1, targetW: -250, realW: -200, mode: 'On', stale: false },
+    grid, { watts: 0, reason: 'inside deadband' });
+    assert.deepEqual(sample, { at, online: true, stale: false, mode: 'On', reason: 'inside deadband',
+        gridV: 230, gridA: 1.2, hz: null, inverterW: 42, batteryV: 378.7, batteryA: -1, batteryW: -379,
+        soc: 77, useMode: 0, runMode: 2, remoteMode: 1, finish: null, targetW: -250, realW: -200,
+        decisionW: 0, previewW: null, measuredW: 3300, budgetW: 2000 });
+    assert.equal(solaxHistoryDay(at - 3600000), '2026-03-31');
+    const writtenDay = await solaxAppendHistory(disk, folder, sample);
+    assert.equal(writtenDay, date);
+    await solaxAppendHistory(disk, folder, sample, writtenDay);
+    assert.deepEqual(removed, [`${folder}/2026-03-01.jsonl`]);
+    assert.equal(scans, 1);
+    assert.deepEqual(await solaxReadHistory(disk, folder, date, assert.fail), [sample, sample]);
+});
+
+test('history requests reply to the requester without polling and reject unsafe dates', async () => {
+    const at = Date.parse('2026-04-01T10:00:00Z');
+    const reads = [];
+    const model = loadSolax({ readFile: async file => {
+        reads.push(file);
+        if (file.endsWith('2026-04-01.jsonl')) return `{"at":${at},"batteryW":-150}\nbad json\n`;
+        throw Object.assign(Error('Missing'), { code: 'ENOENT' });
+    } });
+    model.context.set('solaxRuntime', { client: { exchange: assert.fail } });
+    async function read(date) {
+        const call = model.run({ topic: 'solax-history', socketid: 'requester', payload: { date, requestId: 7 } }, { now: at });
+        await call.result;
+        const [response] = call.sent;
+        assert.equal(response.topic, 'solax-history-result');
+        assert.equal(response.socketid, 'requester');
+        assert.equal(response.payload.requestId, 7);
+        return { payload: response.payload, warnings: call.warnings };
+    }
+    assert.deepEqual(await read(undefined), {
+        payload: { date: '2026-04-01', today: '2026-04-01', requestId: 7, points: [{ at, batteryW: -150 }] },
+        warnings: ['SolaX history: skipped 1 invalid sample(s) for 2026-04-01']
+    });
+    assert.deepEqual((await read('2026-03-31')).payload.points, []);
+    assert.equal((await read('../secrets')).payload.error, 'Could not read SolaX history.');
+    assert.equal((await read('2026-02-30')).payload.error, 'Could not read SolaX history.');
+    assert.equal(reads.length, 2);
+    assert.match(reads[0], /\/solax-history\/2026-04-01\.jsonl$/);
+});
+
+test('dashboard navigates calendar days, ignores superseded replies and preserves live status', () => {
+    let onMessage;
+    const sent = [];
+    const scope = { send: msg => sent.push(msg), $watch: (_, handler) => { onMessage = handler; } };
+    vm.runInNewContext(readSource('78 SolaX inverter page.html').match(/<script>([\s\S]*?)<\/script>/)[1], { scope });
+    const status = { online: true };
+    onMessage({ topic: 'solax-status', payload: status });
+    const response = (date, requestId, points = []) => onMessage({ topic: 'solax-history-result',
+        payload: { date, today: '2026-04-01', requestId, points } });
+    assert.equal(sent[0].payload.date, undefined);
+    response('2026-04-01', 1);
+    scope.solaxNavigate(-1);
+    assert.equal(sent[1].payload.date, '2026-03-31');
+    response('2026-03-31', 2, [{ at: Date.parse('2026-03-31T10:00:00Z'), online: true, batteryW: -150 }]);
+    assert.match(scope.solaxPlot.series[0].path, /^M/);
+    scope.solaxNavigate(1);
+    assert.equal(sent[2].payload.date, '2026-04-01');
+    scope.solaxNavigate(0);
+    response('2026-03-31', 3);
+    assert.equal(scope.solaxBusy, true);
+    response('2026-04-01', 4);
+    assert.equal(scope.solaxDay, '2026-04-01');
+    assert.equal(scope.solaxStatus, status);
 });

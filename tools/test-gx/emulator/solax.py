@@ -9,6 +9,7 @@ class Fixture:
     def __init__(self):
         self.lock = threading.Lock()
         self.use_mode = 0
+        self.soc = 77
         self.offline = False
         self.target = 0
         self.until = 0
@@ -22,6 +23,8 @@ class Fixture:
                 self.use_mode = 3 if body['manual'] else 0
             if 'offline' in body:
                 self.offline = body['offline']
+            if 'soc' in body:
+                self.soc = body['soc']
 
     def snapshot(self):
         with self.lock:
@@ -36,11 +39,11 @@ class Fixture:
             if (fc, address, count) == (16, 0x7c, 13) and len(pdu) == 32 and pdu[5] == 26:
                 words = struct.unpack('>13H', pdu[6:])
                 watts = struct.unpack('<i', struct.pack('<HH', *words[2:4]))[0]
-                if any(words) and (not 0 < abs(watts) <= 500 or words[:2] != (1, 1)
+                if any(words) and (not -500 <= watts <= 0 or words[:2] != (1, 1)
                         or words[4:] != (0, 0, 30, 0, 0, 0, 0, 0, 30)):
                     return bytes((fc | 128, 3))
                 now = time.monotonic()
-                self.target, self.until = watts, now + 30
+                self.target, self.until = watts, now + (30 if any(words) else 0)
                 self.count += 1
                 self.last = watts
                 self.history.append(dict(watts=watts, at=now))
@@ -48,10 +51,11 @@ class Fixture:
                 return pdu[:5]
             if (fc, address, count) == (4, 0, 0x26):
                 values = {0: 2312, 1: 8, 2: 190, 7: 5002, 8: 15, 9: 2,
-                          0x14: 3787, 0x15: 0xfff5, 0x16: 0xfe43, 0x1c: 77, 0x24: 15, 0x25: 15}
+                          0x14: 3787, 0x15: 0xfff5, 0x16: 0xfe43, 0x1c: self.soc, 0x24: 15, 0x25: 15}
             elif (fc, address, count) == (4, 0x100, 14):
-                watts = self.target if time.monotonic() < self.until else 0
-                values = {0: int(watts != 0), 1: int(watts == 0),
+                leased = time.monotonic() < self.until
+                watts = self.target if leased else 0
+                values = {0: int(leased), 1: int(not leased),
                           2: watts & 65535, 3: (watts >> 16) & 65535}
             elif (fc, address, count) == (3, 0x8b, 7):
                 values = {0: self.use_mode, 5: 30, 6: 30}
