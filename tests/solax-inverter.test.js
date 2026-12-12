@@ -377,6 +377,69 @@ test('node polls at ten seconds, refreshes the cap and releases only once', asyn
     assert.deepEqual(writes.slice(12), [-250, null]);
 });
 
+test('node restart releases first, pauses control writes, and resumes after System On is observed', async () => {
+    const model = loadSolax();
+    const writes = [];
+    let runMode = 2;
+    const runtime = { mode: 'On', state: { ...state, remoteMode: 0, targetW: 0 }, floorBlocked: false,
+        next: 0, failures: 0, client: { takeStats: emptyStats, async exchange(pdu) {
+            const fc = pdu[0];
+            const address = pdu.readUInt16BE(1);
+            if (fc === 16) {
+                const words = Array.from({ length: 13 }, (_, i) => pdu.readUInt16BE(6 + i * 2));
+                const target = words[0] === 0 ? null : (words[3] << 16) | words[2];
+                writes.push({ fc, address, target });
+            } else if (fc === 6) {
+                const value = pdu.readUInt16BE(3);
+                writes.push({ fc, address, value });
+                if (address === 0x1c) runMode = value === 0 ? 0 : 2;
+            } else if (fc === 4 && address === 0) {
+                return Object.assign(Array(38).fill(0), { 9: runMode, 20: 3787, 28: 77 });
+            } else if (fc === 4 && address === 0x100) return Array(14).fill(0);
+            else if (fc === 3) return Array(7).fill(0);
+            else assert.fail(`Unexpected SolaX request ${fc}/${address}`);
+        } } };
+    model.context.set('solaxRuntime', runtime);
+    const tick = async offset => {
+        model.flow.set('solaxGrid', { ...grid, at: now + offset });
+        const call = model.run({ topic: offset === 0 ? 'solax-restart-ui' : 'solax-tick' }, { now: now + offset });
+        await call.result;
+        return call;
+    };
+    const requested = await tick(0);
+    assert.equal(requested.sent.at(-1).payload.restart.status, 'running');
+    assert.deepEqual(writes, [
+        { fc: 16, address: 0x7c, target: null },
+        { fc: 6, address: 0x00, value: 2014 },
+        { fc: 6, address: 0x1c, value: 0 }
+    ]);
+    await tick(10000);
+    assert.deepEqual(writes.slice(3), [
+        { fc: 6, address: 0x00, value: 2014 },
+        { fc: 6, address: 0x1c, value: 1 }
+    ]);
+    const completed = await tick(20000);
+    assert.equal(completed.sent.at(-1).payload.restart.status, 'done');
+    assert.deepEqual(writes.at(-1), { fc: 16, address: 0x7c, target: -250 });
+    const limited = model.run({ topic: 'solax-restart-ui' }, { now: now + 20001 });
+    await limited.result;
+    assert.equal(limited.sent.at(-1).payload.restartLimited, true);
+    assert.equal(limited.sent.at(-1).payload.restart.message, 'Restart is limited to once every 10 minutes.');
+});
+
+test('node refuses to restart while SolaX push control is active', async () => {
+    const model = loadSolax();
+    const runtime = { mode: 'On', state: { ...state, remoteMode: 1, targetW: -250 },
+        leaseUntil: now + 30000, lastCommand: { watts: -250, at: now }, client: {
+            takeStats: emptyStats, exchange: assert.fail
+        } };
+    model.context.set('solaxRuntime', runtime);
+    const call = model.run({ topic: 'solax-restart-ui' }, { now });
+    await call.result;
+    assert.equal(call.sent.at(-1).payload.restart.status, 'idle');
+    assert.equal(call.sent.at(-1).payload.restart.message, 'Stop active SolaX push control before restarting.');
+});
+
 test('history writes an Oslo-dated JSONL sample and prunes only files older than 31 calendar days', async () => {
     const at = Date.parse('2026-03-31T22:30:00Z');
     const date = '2026-04-01';
