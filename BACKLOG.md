@@ -41,10 +41,6 @@ Updated 2026-12-07.
 
 ## 3. Production backlog
 
-| Task | State | Notes |
-|---|---|---|
-| PERF-ATTRIBUTION | in progress (`perf-attribution`, `d#312 · i#159`) | Separate Function handler time from waits, correlate stalls with CPU/RSS offline, and measure SolaX link and settings I/O without changing control timing. Synthetic node 01 profiling identified dashboard status/snapshot formatting, output staging and live recording ahead of the decision function; no control change. Median fixture timings were about 0.007–0.015 ms for repeated telemetry and 0.040 ms for scheduled decisions on Windows/Node 24. No live config-I/O/stall correlation established. |
-
 ### Plan 2026-12-07
 
 Speed up CI, Test GX and deploy feedback. Review the last 24 hours of logs daily; measure GX CPU, memory and slow
@@ -422,6 +418,13 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+- **PERF-ATTRIBUTION** — #297, `d#312 · i#159`. Separate Function sync time from waits, log UTC stall candidates,
+  and correlate sync time with process CPU/RSS offline. SolaX coalesces unchanged status and reports link latency
+  and slow settings I/O while preserving #296 control and history. Synthetic node 01 profiling put dashboard
+  formatting, output staging and live recording ahead of the decision function; no control change. Isolated
+  median fixture timings were about 0.007–0.015 ms for repeated telemetry and 0.040 ms for scheduled decisions
+  on Windows/Node 24. No live settings-I/O/stall correlation established.
 
 - **DBUS-CRASH** — #295, `d#310`. On 9 Dec, an uncaught D-Bus `ERR_STREAM_WRITE_AFTER_END` exited Node-RED;
   supervision restored control after ~35 s. Nodes 01 and 30 now abort expired connections, ignore late replies,
