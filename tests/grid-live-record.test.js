@@ -68,6 +68,9 @@ test('high-resolution plots match legacy projection and cache only eligible row 
     compare(2);
     state.previous = { ...closed, rows: [...closed.rows.slice(0, -1), tracked(3598)] };
     compare(3600);
+    state.current.rows.pop();
+    compare(1);
+    compare(0);
     assert.deepEqual(control.context.data, { gridLiveSeconds: state });
     assert.deepEqual(Reflect.ownKeys(cache), []);
 
