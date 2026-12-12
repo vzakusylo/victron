@@ -63,9 +63,10 @@ Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / 
   (Normal (R)), or 9 (Idle). Run mode 9 is named Idle on the page but does not by itself authorize push control.
   The Off confirmation timeout does not abort the attempt to turn the system back on. Each write is retried once.
   A failure before System On skips the remaining Off work and starts a best-effort unlock/On recovery. If the On write
-  itself fails twice, the page says **Inverter is OFF - turn on from the inverter menu** and GX control remains paused
-  until Normal or Idle telemetry returns. Other failures are reported with the failed step, even if recovery On is
-  confirmed. If both System Off acknowledgements are lost, it still waits for stop telemetry (or the bounded timeout)
+  fails twice, the page says System On is unconfirmed and directs the operator to check the inverter and turn it On
+  locally if it is Off. GX control remains paused until Normal or Idle telemetry returns. If System Off is not observed
+  before its timeout, a later confirmed On is reported as an unverified restart rather than a successful restart.
+  Other failures are reported with the failed step, even if recovery On is confirmed. If both System Off acknowledgements are lost, it still waits for stop telemetry (or the bounded timeout)
   and the 10-second delay before attempting On. Before sending System Off, the node writes a mode-0600 journal to
   `/data/home/nodered/grid-control-config/solax-restart.json` through an exclusive mode-0600 temporary file, file
   `fsync`, atomic rename, and directory `fsync`. It records the phase, Off-attempt time, last restart time, and inverter host / unit identity.
@@ -73,7 +74,9 @@ Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / 
   restored. Before sending System On it durably records `on-attempted`; on a later Node-RED start that phase is
   verification-only, so a possibly accepted On command is never replayed. A pending `off-sent` journal waits a full
   10 seconds from Node-RED start on a monotonic clock, then unlocks and attempts System On once (never System Off).
-  Recovery is logged and normal control remains paused until fresh On telemetry arrives. An unreadable journal blocks
+  All in-process restart deadlines use monotonic time. Recovery is logged and normal control remains paused until fresh
+  On telemetry arrives; a verification timeout asks the operator to check the inverter and turn it On locally if it is Off.
+  An unreadable journal blocks
   automatic restart recovery and is shown on the page;
   normal control remains paused until the operator inspects the inverter and explicitly confirms On on the page.
   A journal for a different configured target cannot be acknowledged; restore its original host and unit first.
@@ -93,13 +96,15 @@ Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / 
 - Restart: click **Restart inverter**, confirm the dialog, and watch the restart status until done or failed. Do not
   start while GX control is actively pushing; stop push control first. The sequence writes only the unlock register
   `0x00` (value 2014) and System On/Off register `0x1C` (values 0/1), in addition to releasing the existing remote
-  command at `0x7C`. These are the only FC06 writes allowed by the protocol guard. If the System On write fails twice,
-  use the inverter menu as directed by the page. If Node-RED restarts while the journal is pending, watch the recovery
+  command at `0x7C`. These are the only FC06 writes allowed by the protocol guard. If System On is unconfirmed, check
+  the inverter and use the inverter menu to turn it On if it is Off. If Node-RED restarts while the journal is pending, watch the recovery
   status and do not issue another restart. A pending Off phase waits 10 seconds after Node-RED starts, then makes one
   unlock/System On attempt; a persisted On attempt is only verified, not replayed. An unreadable journal requires
   manual inspection. The cooldown remains across completed restarts and Node-RED restarts. If the journal is unreadable, inspect the inverter and use
   **I verified the inverter is On**; do not acknowledge a journal for a different host or unit. Allow at least
   10 minutes before another request.
+- Restart and journal acknowledgement use the same dashboard access controls as the existing SolaX On/Off/Test
+  controls; they do not add a separate authorization mechanism. Restrict dashboard access to trusted operators.
 - Live check from the PC: `ssh` to the GX (see `docs/gx-access-paths.md`), then
   `grep "SolaX grid=" /var/log/node-red-venus/current | tail` and `grep "SolaX write" … | tail`.
 - After a deploy: confirm the `d#`, the per-minute lines, that `decision=` is sensible, and on the SolaX app graph
