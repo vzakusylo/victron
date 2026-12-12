@@ -51,7 +51,7 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 
 | Order | ID | Next work |
 |---:|---|---|
-| 1 | PERF-GRIDLIVE-ENCODE | **In progress** (`perf-gridlive-encode`): encode only newly appended seconds for node 01 chart publications. See evidence and acceptance below. |
+| 1 | PERF-GRIDLIVE-ENCODE | **PR #298 open; live acceptance pending after deploy** (`perf-gridlive-encode`, `d#313 · i#160`). Node 01 encodes only newly appended chart seconds. See evidence and acceptance below. |
 | 2 | HEALTH-D297 | `Device not connected` warns for every managed Tuya node, at any time (#275). See Done for the archived replay. |
 | 3 | HERDR-LOOP-HELP | Delivered in #275 (`health-d297`); see Done. |
 | 4 | CI-FAST-2 | Delivered in #275 (`health-d297`): full Test GX in 9:53 with both image caches cold, 9:02 warm. See Done. |
