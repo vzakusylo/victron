@@ -16,6 +16,8 @@
     <md-button ng-disabled="!solaxConfirmed" ng-click="send({topic:'solax-ui',payload:{mode:'On',confirmed:solaxConfirmed}})">On</md-button>
     <p>Restart: {{s.restart.status}}<span ng-if="s.restart.step"> · {{s.restart.step}}</span>
         <span ng-if="s.restart.message"> — {{s.restart.message}}</span></p>
+    <md-button ng-if="s.restartJournalBlocked" ng-disabled="!s.online || s.stale"
+        ng-click="solaxRestartAcknowledge()">I verified the inverter is On</md-button>
     <md-button ng-disabled="!s.configured || s.restart.status === 'running' || s.restartLimited || s.restartRecoveryPending"
         ng-click="solaxRestart()">Restart inverter</md-button>
 </div>
@@ -52,6 +54,11 @@
     scope.solaxRestart = function () {
         if (window.confirm('The inverter stops for about a minute')) {
             scope.send({ topic: 'solax-restart-ui', payload: { confirmed: true } });
+        }
+    };
+    scope.solaxRestartAcknowledge = function () {
+        if (window.confirm('Only continue after manually verifying that the inverter is On. This clears the blocked restart journal.')) {
+            scope.send({ topic: 'solax-restart-ack-ui', payload: { confirmed: true } });
         }
     };
     const timeLabel = new Intl.DateTimeFormat('en-GB', {
