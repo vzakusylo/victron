@@ -1,5 +1,7 @@
 # SolaX X1-Hybrid G4 on the GX
 
+See the [operating handoff](solax-operations.md) for wiring, device-test observations and operating procedures.
+
 Set `VICTRON_SOLAX_HOST` in the private `settings-user.js` startup environment and optionally set
 `VICTRON_SOLAX_UNIT` (default 1). The GX connects on the LAN to TCP port 502. Do not expose Modbus TCP
 to the internet or allow competing writers. The dashboard works in **Off** without sending writes.

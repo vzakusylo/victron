@@ -1,0 +1,88 @@
+# SolaX X1-Hybrid G4 integration: handoff (2026-12-12)
+
+How the SolaX inverter is connected to the Victron GX, what was verified on the device, what runs live, and how to
+operate, check and continue it. Tasks and their state live in `BACKLOG.md` (SolaX section, SX0–SX10); this file is
+the operating and context guide.
+
+## 1. Hardware and wiring
+- **Inverter:** SolaX X1-Hybrid G4 (single phase, likely 5 kW: check the label). Modbus unit 1.
+- **Dongle:** SolaX WiFi+LAN 2.0 on the DIR LAN, DHCP-reserved address (see the private home-network notes).
+  Modbus TCP port 502 works; the dongle HTTP "local API" is off. Ping from the GX ~120 ms; occasional timeouts.
+- **Battery:** Battery-Emulator (LilyGo T_2CAN, fw v12.4.0) presents a Nissan LEAF AZE0 triple pack (17 kWh, SOH
+  81 %, 96s NMC) to the inverter as "SolaX Triple Power LFP" over CAN. Its web page shows SOC, cell voltages,
+  temperature, limits and events. Owner set max charge / discharge current to 3 A (manual); the inverter then sees
+  1.5 A / 1.5 A (half). The pack was at about −6 °C on 11–12 Dec.
+- **Wiring:** separate circuit, same utility meter as the house. The Victron grid CT is on the house grid input; the
+  SolaX circuit branches off **downstream** of that CT, so the Victron CT already sees the SolaX. The SolaX has its
+  own CT on its circuit input. Nothing else writes to the SolaX.
+
+## 2. Inverter settings changed on 11 Dec (owner approved)
+| Register (holding) | Value | Meaning | Undo |
+|---|---|---|---|
+| `0x00` | 2014 | unlock settings (needed before setting writes) | — |
+| `0x1F` | 0 | use mode Self Use (was 3 = Manual) | 3 |
+| `0x24` | 30 | battery charge max 3.0 A (was 0) | 0 |
+| `0x25` | 30 | battery discharge max 3.0 A (was 10.0 A) | 100 |
+Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / `0x91` (not `0x24` / `0x25`).
+
+## 3. What the device tests showed (SX6, 11 Dec)
+- Remote power control: one FC16 write of 13 words at `0x7C`: `[1, 1, P_lo, P_hi, 0, 0, duration_s, 0, 0, 0, 0, 0,
+  timeout_s]`, P = S32 watts, **low word first**, negative = battery → grid. Release = 13 zeros.
+  Read-back: input `0x100` mode, `0x101` finish flag, `0x102` target, `0x106` real, `0x10A` / `0x10C` upper / lower.
+- In **Manual** use mode the target is accepted but nothing happens (upper / lower 0). In **Self Use** a −500 W /
+  60 s / 60 s command gave about −445 W at the battery for 60 s, then finish flag 1, target 0, and remote mode back to 0
+  on its own. Self Use is required.
+- Register layout source: `homeassistant-solax-modbus` (`plugin_solax.py`, Gen4 direct VPP mode 1). The official SolaX
+  PDF could not be downloaded; cross-check when it is available.
+- In Self Use, without a GX command, the inverter charged the cold pack in ~190 W bursts all night, alternating with
+  ~130 W consumption (SolaX app graph, 12 Dec). Cause not confirmed (own CT direction, or the emulated BMS asking for
+  charge). The idle 0 W hold (below) is meant to stop it.
+
+## 4. What the integration runs
+- Nodes `77 SolaX inverter.js` and `77 SolaX inverter.stop.js`, libraries `lib/solax/{protocol,client,control,logging,history}.js`, page
+  `78 SolaX inverter page.html` (dashboard tab "SolaX inverter").
+- Host and optional unit from the private `.node-red/settings-user.js`: `VICTRON_SOLAX_HOST`, `VICTRON_SOLAX_UNIT`
+  (defaults to 1).
+- Poll every 10 s (4 s per-request timeout, backoff). Control defaults to Off and is saved as Off / Test / On in
+  `/data/home/nodered/grid-control-config/solax-control.json` (On requires confirmation on the page).
+- **Control (this PR, SX9):** push only. Node 01 publishes `flow.solaxGrid` (`measuredW` = house CT, `budgetW` =
+  scheduled tier target). Every 10 s: excess = measured − budget − 300 W margin; push more in 250 W steps when excess
+  > 100 W, hold inside the ±100 W deadband, unwind when below or when the CT shows export. Clamp −500…0 W.
+  Push only while SOC > 60 % and battery voltage > 370 V. After a floor trip or a GX restart, both SOC > 62 %
+  and voltage > 372 V are required. Implausible voltage (> 420 V) blocks push; this is not an overvoltage limit.
+  In On with fresh Self Use telemetry, the GX renews a mode-1 lease every 10 s, holding **0 W** when push is
+  unnecessary or blocked (including missing or stale grid data or non-Normal run mode). It releases its outstanding
+  lease on Off / Test, stale or offline inverter telemetry, or use mode other than Self Use. Duration and timeout
+  are set to 30 s; verify that timeout on hardware before unattended use.
+- **Logs:** one line per minute `SolaX grid=… battery=… SOC=… control=… measured/budget=… decision=…`, every write
+  attempt, state changes, and a timeout summary at most every 5 min (`/var/log/node-red-venus/current`).
+- **History:** one sample per minute in `/data/home/nodered/grid-control-config/solax-history/YYYY-MM-DD.jsonl`.
+  The page shows one Oslo calendar day with Previous / Today / Next buttons. It retains today plus 30 previous days.
+
+## 5. Operate and check
+- Turn on / off: the SolaX page (Off / Test / On). Test previews the target without acquiring a lease; switching to
+  Test from On can send a release. If Off or Test cannot be saved, it still takes effect now, but the prior setting
+  can return after a restart. Check the dashboard for the save error.
+- Live check from the PC: `ssh` to the GX (see `docs/gx-access-paths.md`), then
+  `grep "SolaX grid=" /var/log/node-red-venus/current | tail` and `grep "SolaX write" … | tail`.
+- After a deploy: confirm the `d#`, the per-minute lines, that `decision=` is sensible, and on the SolaX app graph
+  that the overnight charge / discharge cycling has stopped while control is On.
+- To stop GX control, set Off on the page; it attempts to release its outstanding lease and can retry before expiry.
+  Release ends the remote command, not autonomous Self Use operation. If communication fails, the inverter-side
+  timeout is the fallback; use an independent local stop during commissioning.
+
+## 6. Open items
+- **SX10:** a real low-power "wait" state for the inverter needs a supervised bench test (Manual / stop modes write
+  settings and block remote control).
+- Verify the 0 W hold on hardware and measure the 30 s timeout from the last accepted write. Verify remote mode
+  and commanded power clear; distinguish any autonomous Self Use power afterward.
+- Pack temperature is not integrated (charging is never commanded anyway); a cold-pack warning on the page would help.
+- The GX never commands charging. The owner must limit autonomous charging to 80% and verify independent
+  cold-charge protection: the inverter can charge in Self Use whenever the GX is not holding 0 W.
+- Dongle timeouts: if they grow, use a wired RS485 → TCP gateway on the inverter COM port.
+- SX1 (24 h capture) and SX8 (Venus D-Bus view in VRM) are optional.
+
+## 7. Rules for whoever continues
+- Claude plans and reviews; Copilot workers (Herdr) implement on a branch from `origin/master`; one open PR at a time.
+- Every write to the inverter needs the owner's explicit yes; only `0x7C` remote control is written by the code.
+- No private IPs, MACs or serials in the repository.

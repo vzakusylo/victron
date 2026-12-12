@@ -190,6 +190,8 @@ scenarios cover frequency/current separately; combined and actual field protecti
 
 ### SolaX X1-Hybrid G4 inverter, integration (plan 2026-12-11)
 
+See the [SolaX operating handoff](docs/solax-operations.md) for wiring, commissioning observations and procedures.
+
 **Device facts (read 11 Dec over Modbus TCP, read functions only).** SolaX X1-Hybrid G4, serial on file
 (holding registers 0x00–0x14: serial, "Solax", "X1-Hybrid G4"). WiFi+LAN 2.0 dongle at its private LAN address
 , Modbus TCP port 502, unit id 1; the dongle HTTP local API is off ("Local Access").
