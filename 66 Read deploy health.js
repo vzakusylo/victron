@@ -8,6 +8,7 @@ const enabled = env.get('PERF_NODES_ENABLED') !== 'false';
 if (msg.topic === 'perf-reset') {
     delete __perfProcess.perfNodes;
     delete __perfProcess.perfStalls;
+    delete __perfProcess.perfStallCandidates;
     return { payload: { perf: { enabled, since: now, rows: [], memory: [], sizes: [], stallCount: 0 }, perfOnly: true } };
 }
 if (msg.socketid || msg.topic !== 'health') {
@@ -15,7 +16,8 @@ if (msg.socketid || msg.topic !== 'health') {
     return null;
 }
 
-const state = __perfProcess.perfNodes ??= { since: now, nodes: Object.create(null) };
+const state = __perfProcess.perfNodes?.version === 2 ? __perfProcess.perfNodes
+    : (__perfProcess.perfNodes = { version: 2, since: now, nodes: Object.create(null) });
 const cpu = __perfProcess.gxCpuHealth ??= {};
 if (typeof fs.promises?.readdir === 'function' && !cpu.pending && (cpu.at === undefined || now - cpu.at >= 60000)) {
     cpu.at = now;
@@ -82,18 +84,21 @@ if (enabled && (state.sampledAt === undefined || now - state.sampledAt >= 600000
 }
 const all = now - state.since < 86400000 ? Object.entries(state.nodes) : [];
 const total = all.reduce((sum, [, entry]) => sum + entry.totalMs, 0);
+const syncTotal = all.reduce((sum, [, entry]) => sum + (entry.syncMs ?? 0), 0);
+const rows = all.sort((a, b) => (b[1].syncMs ?? 0) - (a[1].syncMs ?? 0) || b[1].totalMs - a[1].totalMs)
+    .map(([name, entry]) => ({
+        name, ...entry, avgMs: entry.totalMs / entry.calls, share: total ? 100 * entry.totalMs / total : 0,
+        syncShare: syncTotal && entry.syncMs !== undefined ? 100 * entry.syncMs / syncTotal : undefined
+    }));
 const perf = {
-    enabled, since: all.length ? state.since : now,
-    rows: all.sort((a, b) => b[1].totalMs - a[1].totalMs).slice(0, 15).map(([name, entry]) => ({
-        name, ...entry, avgMs: entry.totalMs / entry.calls, share: total ? 100 * entry.totalMs / total : 0
-    })),
+    enabled, since: now - state.since < 86400000 ? state.since : now, rows: rows.slice(0, 15),
     memory: memory.filter(point => point.at > now - 86400000),
     sizes: state.sizes || [],
     stallCount: __perfProcess.perfStalls?.count || 0,
     stalls: __perfProcess.perfStalls?.recent || [],
     cpu: cpu.result && now - cpu.result.at <= 90000 ? cpu.result : null
 };
-logPerfSnapshot(fs, __perfProcess, '/data/home/nodered/grid-control-logs/perf', now, perf, text => node.warn(text));
+logPerfSnapshot(fs, __perfProcess, '/data/home/nodered/grid-control-logs/perf', now, perf, rows, text => node.warn(text));
 const gridUsage = flow.get('gridUsageSummary');
 
 const filename = '/data/home/nodered/post-deploy-health.json';

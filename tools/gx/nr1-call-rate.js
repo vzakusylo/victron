@@ -35,9 +35,15 @@ function compare(snapshots, from, to) {
     if (!calls) throw new Error(`No ${NODE} calls in the measured interval`);
     const measured = { callsPerSecond: 1000 * calls / durationMs, msPerCall: totalMs / calls,
         functionCorePct: 100 * totalMs / durationMs };
+    if (counts.some(({ syncMs }, i) => syncMs !== undefined &&
+        (!valid(syncMs) || syncMs < counts[i - 1]?.syncMs))) {
+        throw new Error('Invalid or reset sync counters inside the window');
+    }
+    const sync = counts.every(count => count.syncMs !== undefined) ? counts.at(-1).syncMs - counts[0].syncMs : undefined;
     const delta = Object.fromEntries(Object.entries(measured).map(([key, value]) => [key, value - BASELINE[key]]));
     return { from: new Date(first.at).toISOString(), to: new Date(last.at).toISOString(),
-        samples: window.length, calls, totalMs, baseline: BASELINE, measured, delta };
+        samples: window.length, calls, totalMs, baseline: BASELINE, measured, delta,
+        sync: sync === undefined ? undefined : { totalMs: sync, msPerCall: sync / calls, coreTimePct: 100 * sync / durationMs } };
 }
 
 function instant(value) {

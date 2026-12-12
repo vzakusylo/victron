@@ -41,6 +41,10 @@ Updated 2026-12-07.
 
 ## 3. Production backlog
 
+| Task | State | Notes |
+|---|---|---|
+| PERF-ATTRIBUTION | in progress (`perf-attribution`, `d#312 · i#159`) | Separate Function handler time from waits, correlate stalls with CPU/RSS offline, and measure SolaX link and settings I/O without changing control timing. Synthetic node 01 profiling identified dashboard status/snapshot formatting, output staging and live recording ahead of the decision function; no control change. Median fixture timings were about 0.007–0.015 ms for repeated telemetry and 0.040 ms for scheduled decisions on Windows/Node 24. No live config-I/O/stall correlation established. |
+
 ### Plan 2026-12-07
 
 Speed up CI, Test GX and deploy feedback. Review the last 24 hours of logs daily; measure GX CPU, memory and slow

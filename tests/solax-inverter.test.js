@@ -1,20 +1,24 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
+const { EventEmitter } = require('node:events');
+const solaxPerf = require('node:perf_hooks');
 const { solaxDecode, solaxReply, solaxRequest } = require('../lib/solax/protocol');
 const { solaxDecision, solaxDecisionDetail } = require('../lib/solax/control');
 const { solaxHistoryDay, solaxHistorySample, solaxAppendHistory, solaxReadHistory } = require('../lib/solax/history');
-const { loadNode, readSource } = require('./harness');
+const { loadNode, readSource, ROOT } = require('./harness');
+const { expand } = require('../tools/includes');
 
 const now = 100000;
 const state = { online: true, at: now, runMode: 2, useMode: 0, soc: 77, batteryV: 378.7 };
 const grid = { at: now, budgetW: 2000, measuredW: 3300 };
 const decide = (input = {}) => solaxDecision({ mode: 'On', now, state, grid, ...input });
 const request = solaxRequest;
+const emptyStats = () => ({ count: 0, timeouts: 0, reconnects: 0 });
 const historyDisk = () => ({ mkdir: async () => {}, appendFile: async () => {}, readdir: async () => [] });
-const loadSolax = (disk = historyDisk(), settings = {}) => loadNode('77 SolaX inverter.js',
+const loadSolax = (disk = historyDisk(), settings = {}, timing = solaxPerf) => loadNode('77 SolaX inverter.js',
     `return (async () => { ${readSource('77 SolaX inverter.js')}\n })();`, undefined,
-    { fs: { promises: disk, ...settings } });
+    { fs: { promises: disk, ...settings }, solaxPerf: timing });
 
 function fixtureReply(pdu, { soc = 77, volts = 3787 } = {}) {
     if (pdu[0] === 3) return Array(7).fill(0);
@@ -140,7 +144,9 @@ test('telemetry summary includes measured values, decision and no-command reason
 test('node limits telemetry and aggregates timeouts without hiding state changes', async () => {
     const model = loadSolax();
     const runtime = { mode: 'On', state: { online: true, at: now, remoteMode: 1 }, next: 0, failures: 0,
-        client: { async exchange() { throw Object.assign(Error('SolaX request timed out'), { code: 'SOLAX_TIMEOUT' }); } } };
+        client: { takeStats: emptyStats, async exchange() {
+            throw Object.assign(Error('SolaX request timed out'), { code: 'SOLAX_TIMEOUT' });
+        } } };
     model.context.set('solaxRuntime', runtime);
     async function tick(offset) {
         const call = model.run({ topic: 'solax-tick' }, { now: now + offset });
@@ -172,7 +178,7 @@ test('node polls at ten seconds, refreshes the cap and releases only once', asyn
     let batteryV = 3787;
     let useMode = 0;
     let loseAck = false;
-    const runtime = { mode: 'Off', state: {}, next: 0, failures: 0, client: { async exchange(pdu) {
+    const runtime = { mode: 'Off', state: {}, next: 0, failures: 0, client: { takeStats: emptyStats, async exchange(pdu) {
         if (pdu[0] === 16) {
             active = pdu.readUInt16BE(6) === 0 ? null : (pdu.readUInt16BE(12) << 16) | pdu.readUInt16BE(10);
             writes.push(active);
@@ -274,7 +280,7 @@ test('restarting in On requires both resume thresholds before pushing', async ()
     const runtime = model.context.get('solaxRuntime');
     let battery;
     const targets = [];
-    runtime.client = { async exchange(pdu) {
+    runtime.client = { takeStats: emptyStats, async exchange(pdu) {
         if (pdu[0] === 16) targets.push((pdu.readUInt16BE(12) << 16) | pdu.readUInt16BE(10));
         else return fixtureReply(pdu, battery);
     } };
@@ -294,7 +300,7 @@ test('disabling mode stops an active lease even when saving the setting fails', 
         const model = loadSolax(undefined, settings);
         const writes = [];
         const runtime = { mode: 'On', state, next: now + 10000, leaseUntil: now + 30000,
-            client: { async exchange(pdu) { writes.push(pdu.subarray(6)); } } };
+            client: { takeStats: emptyStats, async exchange(pdu) { writes.push(pdu.subarray(6)); } } };
         model.context.set('solaxRuntime', runtime);
         const call = model.run({ topic: 'solax-ui', payload: { mode } }, { now });
         await call.result;
@@ -309,7 +315,7 @@ test('a lost idle-hold acknowledgement permits release retries only within the p
         const model = loadSolax();
         const writes = [];
         let connected = false;
-        const runtime = { mode: 'On', state, next: 0, failures: 0, client: { async exchange(pdu) {
+        const runtime = { mode: 'On', state, next: 0, failures: 0, client: { takeStats: emptyStats, async exchange(pdu) {
             if (pdu[0] === 16) {
                 writes.push(pdu.readUInt16BE(6));
                 if (!connected) throw Error('Lost acknowledgement');
@@ -330,7 +336,7 @@ test('history never invents a target on an On transition before the control poll
     const disk = { ...historyDisk(), appendFile: async (_, line) => samples.push(JSON.parse(line)) };
     const model = loadSolax(disk, { mkdirSync() {}, writeFileSync() {}, renameSync() {} });
     const runtime = { mode: 'Test', floorBlocked: true, state: { ...state, soc: 61, batteryV: 371 },
-        next: now + 10000, client: { exchange: assert.fail } };
+        next: now + 10000, client: { takeStats: emptyStats, exchange: assert.fail } };
     model.context.set('solaxRuntime', runtime);
     model.flow.set('solaxGrid', grid);
     await model.run({ topic: 'solax-ui', payload: { mode: 'On', confirmed: true } }, { now }).result;
@@ -391,4 +397,91 @@ test('dashboard navigates calendar days, ignores superseded replies and preserve
     response('2026-04-01', 4);
     assert.equal(scope.solaxDay, '2026-04-01');
     assert.equal(scope.solaxStatus, status);
+});
+
+test('busy and not-due ticks coalesce unchanged status but publish fresh telemetry, stale and offline', async () => {
+    const model = loadSolax();
+    let fail;
+    const runtime = { mode: 'Off', state: { online: true, at: now, gridV: 230 }, next: now + 31000,
+        failures: 0, client: { takeStats: emptyStats, exchange: () => new Promise((_, reject) => { fail = reject; }) } };
+    model.context.set('solaxRuntime', runtime);
+    const tick = offset => model.run({ topic: 'solax-tick' }, { now: now + offset });
+    const first = tick(0);
+    assert.equal(first.sent[0].payload.gridV, 230);
+    assert.equal(tick(1000).sent.length, 0);
+    runtime.state = { ...runtime.state, gridV: 231 };
+    assert.equal(tick(2000).sent[0].payload.gridV, 231);
+    runtime.busy = true;
+    assert.equal(tick(30000).sent.length, 0);
+    assert.equal(tick(30001).sent[0].payload.stale, true);
+    runtime.busy = false;
+    const poll = tick(31000);
+    assert.equal(tick(32000).sent.length, 0);
+    fail(Error('Socket closed'));
+    await poll.result;
+    assert.equal(poll.sent[0].payload.online, false);
+    assert.equal(tick(33000).sent.length, 0);
+    const laterPoll = tick(59000);
+    const minute = tick(60000);
+    assert.equal(minute.sent.length, 0);
+    assert.match(minute.logs.at(-1), /exchanges=0 p95Ms=- maxMs=- timeouts=0 reconnects=0$/);
+    fail(Error('Socket closed'));
+    await laterPoll.result;
+});
+
+test('Modbus summary drains durations, timeout count and reconnects without changing the timeout', async () => {
+    let clock = 0, timer, socket, frame;
+    const net = { createConnection() {
+        socket = new EventEmitter();
+        socket.destroy = () => {};
+        socket.write = buffer => { frame = buffer; };
+        return socket;
+    } };
+    const source = expand('// #include lib/solax/protocol.js\n// #include lib/solax/client.js', ROOT);
+    const model = loadNode('', `${source}\nreturn solaxClient('fixture', 1, 4000, msg.clock);`, undefined, { net });
+    const call = model.run({ clock: () => clock });
+    const client = call.result;
+    const read = request(4, 0, 1);
+    function reply() {
+        const response = Buffer.from('0000000000050104020908', 'hex');
+        frame.copy(response, 0, 0, 2);
+        socket.emit('data', response);
+    }
+    for (let i = 0; i < 19; i++) {
+        const pending = client.exchange(read);
+        clock += 35;
+        reply();
+        assert.deepEqual(await pending, [2312]);
+    }
+    let pending = client.exchange(read);
+    ({ cb: timer } = call.timers.at(-1));
+    assert.equal(call.timers.at(-1).ms, 4000);
+    clock += 4000;
+    timer();
+    await assert.rejects(pending, { code: 'SOLAX_TIMEOUT' });
+    pending = client.exchange(read);
+    clock += 200;
+    reply();
+    await pending;
+    assert.deepEqual(client.takeStats(), { count: 21, p95Ms: 200, maxMs: 4000, timeouts: 1, reconnects: 1 });
+    assert.deepEqual(client.takeStats(), { count: 0, p95Ms: undefined, maxMs: undefined, timeouts: 0, reconnects: 0 });
+});
+
+test('SolaX warns only above 50 ms for synchronous settings I/O, including a failed save', async () => {
+    let clock = 0, slow = false;
+    const disk = {
+        readFileSync: () => { clock += 51; return '{"mode":"Off"}'; },
+        mkdirSync() {},
+        writeFileSync() { clock += 30; },
+        renameSync() {
+            clock += slow ? 21 : 20;
+            if (slow) throw Error('disk error');
+        }
+    };
+    const model = loadSolax(undefined, disk, { performance: { now: () => clock } });
+    assert.deepEqual(model.run({ topic: 'solax-tick' }).warnings, ['SolaX settings read took 51.0 ms']);
+    const ui = { topic: 'solax-ui', payload: { mode: 'On', confirmed: true } };
+    assert.deepEqual(model.run(ui).warnings, []);
+    slow = true;
+    assert.deepEqual(model.run(ui).warnings, ['SolaX settings save took 51.0 ms', 'Could not save SolaX setting: disk error']);
 });

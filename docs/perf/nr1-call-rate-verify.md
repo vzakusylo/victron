@@ -31,6 +31,9 @@ Node-RED process CPU percentage.
    and ends at actual snapshots **inside** the requested range, normally about 50 minutes
    for a 60-minute run with ten-minute snapshots. A gap, absent node
    row, deploy, or counter reset warrants a repeat or a separately reported window.
+   New snapshots also report a separate `sync` block. `measured` and `delta` still use
+   elapsed time for comparison with the historical baseline. See [Function attribution](node-attribution.md)
+   to correlate sync time with process samples and stalls.
 4. Report only aggregate output, the deployed d#, relevant load conditions, and
    `summary.cpuPct` from the sampler (whole Node-RED process). Recheck the
    [d#293 thresholds](gx-cpu-after-d293.md): under 6 calls/s and under 5% of one

@@ -1,4 +1,4 @@
-// #libs [{"var":"net","module":"net"},{"var":"fs","module":"fs"}]
+// #libs [{"var":"net","module":"net"},{"var":"fs","module":"fs"},{"var":"solaxPerf","module":"perf_hooks"}]
 // #include lib/solax/protocol.js
 // #include lib/solax/control.js
 // #include lib/solax/client.js
@@ -14,15 +14,24 @@ const modes = ['Off', 'Test', 'On'];
 const summaryMs = 60000;
 const timeoutSummaryMs = 300000;
 const now = Date.now();
+const ioClock = () => solaxPerf.performance.now();
+function reportSlowConfig(action, started) {
+    const ms = ioClock() - started;
+    if (ms > 50) node.warn(`SolaX settings ${action} took ${ms.toFixed(1)} ms`);
+}
 let runtime = context.get('solaxRuntime');
 if (!runtime) {
     const host = env.get('VICTRON_SOLAX_HOST');
     const unit = Number(env.get('VICTRON_SOLAX_UNIT') ?? 1);
     runtime = { mode: 'Off', state: { online: false }, floorBlocked: true, next: 0, failures: 0 };
-    if (host && Number.isInteger(unit) && unit >= 1 && unit <= 247) runtime.client = solaxClient(host, unit, 4000);
+    if (host && Number.isInteger(unit) && unit >= 1 && unit <= 247) runtime.client = solaxClient(host, unit, 4000, ioClock);
     else if (host) node.warn('Invalid SolaX unit ID');
     try {
-        const { mode } = JSON.parse(fs.readFileSync(file, 'utf8'));
+        const started = ioClock();
+        let contents;
+        try { contents = fs.readFileSync(file, 'utf8'); }
+        finally { reportSlowConfig('read', started); }
+        const { mode } = JSON.parse(contents);
         if (!modes.includes(mode)) throw Error('Invalid SolaX mode');
         runtime.mode = mode;
     } catch (error) {
@@ -47,26 +56,40 @@ function reportProblem(error, label) {
 
 function publish() {
     if (runtime.stopped) return;
-    const status = { ...runtime.state, mode: runtime.mode, lastCommand: runtime.lastCommand,
-        previewW: runtime.previewW, stale: !runtime.state.at || Date.now() - runtime.state.at > SOLAX.staleMs,
-        configured: Boolean(runtime.client), error: runtime.configError };
-    flow.set('solaxStatus', status);
+    const at = Date.now();
+    const stale = !runtime.state.at || at - runtime.state.at > SOLAX.staleMs;
+    const configured = Boolean(runtime.client);
+    let status = runtime.publishedStatus;
+    const changed = !status || runtime.publishedState !== runtime.state || status.mode !== runtime.mode ||
+        status.lastCommand !== runtime.lastCommand || status.previewW !== runtime.previewW || status.stale !== stale ||
+        status.configured !== configured || status.error !== runtime.configError;
+    if (changed) {
+        status = { ...runtime.state, mode: runtime.mode, lastCommand: runtime.lastCommand,
+            previewW: runtime.previewW, stale, configured, error: runtime.configError };
+        runtime.publishedStatus = status;
+        runtime.publishedState = runtime.state;
+        flow.set('solaxStatus', status);
+    }
     if (status.configured) {
-        const at = Date.now();
         reportTimeouts(at);
-        const health = { online: status.online, stale: status.stale, remoteMode: status.remoteMode };
-        const changes = Object.entries(health)
-            .filter(([key, value]) => value !== undefined && value !== runtime.loggedHealth?.[key])
-            .map(([key, value]) => `${key}=${value}`);
-        if (changes.length) node.log(`SolaX state ${changes.join(' ')}`);
-        runtime.loggedHealth = health;
+        if (changed) {
+            const health = { online: status.online, stale: status.stale, remoteMode: status.remoteMode };
+            const changes = Object.entries(health)
+                .filter(([key, value]) => value !== undefined && value !== runtime.loggedHealth?.[key])
+                .map(([key, value]) => `${key}=${value}`);
+            if (changes.length) node.log(`SolaX state ${changes.join(' ')}`);
+            runtime.loggedHealth = health;
+        }
         if (at - (runtime.summaryAt ?? -Infinity) >= summaryMs) {
             const grid = flow.get('solaxGrid');
             const decision = status.online && !status.stale && runtime.decisionMode === runtime.mode
                 ? runtime.decision : { watts: null, reason: runtime.mode !== 'On' ? `control ${runtime.mode}`
                     : !status.online ? 'offline' : status.stale ? 'stale telemetry' : 'awaiting control poll' };
             const previewW = runtime.mode === 'Test' && status.online && !status.stale ? runtime.previewW : null;
-            node.log(solaxLogLine(status, grid, decision, previewW));
+            const stats = runtime.client.takeStats();
+            const ms = value => value === undefined ? '-' : value.toFixed(1);
+            node.log(solaxLogLine(status, grid, decision, previewW) + ` exchanges=${stats.count} p95Ms=${ms(stats.p95Ms)}` +
+                ` maxMs=${ms(stats.maxMs)} timeouts=${stats.timeouts} reconnects=${stats.reconnects}`);
             runtime.summaryAt = at;
             const sample = solaxHistorySample(at, status, grid, decision, previewW);
             runtime.historyWrite = Promise.resolve(runtime.historyWrite).then(async () => {
@@ -74,6 +97,7 @@ function publish() {
             }).catch(error => node.warn(`SolaX history write: ${error.message}`));
         }
     }
+    if (!changed) return;
     node.status({ fill: status.online && !status.stale ? 'green' : 'grey', shape: 'dot',
         text: !status.configured ? 'not configured' : !status.online ? 'offline' : status.stale ? 'stale' : status.mode });
     node.send({ topic: 'solax-status', payload: status });
@@ -106,9 +130,12 @@ if (msg.topic === 'solax-ui') {
             runtime.decisionMode = null;
         }
         try {
-            fs.mkdirSync(dir, { recursive: true });
-            fs.writeFileSync(file + '.tmp', JSON.stringify({ mode }) + '\n', { mode: 0o600 });
-            fs.renameSync(file + '.tmp', file);
+            const started = ioClock();
+            try {
+                fs.mkdirSync(dir, { recursive: true });
+                fs.writeFileSync(file + '.tmp', JSON.stringify({ mode }) + '\n', { mode: 0o600 });
+                fs.renameSync(file + '.tmp', file);
+            } finally { reportSlowConfig('save', started); }
             runtime.mode = mode;
             if (mode !== 'Test') runtime.previewW = null;
             runtime.configError = null;
@@ -168,7 +195,7 @@ try {
 } catch (error) {
     if (!runtime.stopped) {
         reportProblem(error, 'SolaX communication');
-        runtime.state.online = false;
+        if (runtime.state.online !== false) runtime.state = { ...runtime.state, online: false };
         runtime.failures++;
         runtime.next = Date.now() + SOLAX.cadenceMs * Math.min(6, runtime.failures);
         if (hasLease() && !releaseAttempted) {
