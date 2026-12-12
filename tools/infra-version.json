@@ -1,5 +1,5 @@
 {
-  "i": 161,
+  "i": 162,
   "changes": [
     {
       "i": 1,
@@ -966,6 +966,12 @@
       "date": "2026-12-12",
       "pr": null,
       "what": "Model SolaX remote run mode in Test GX"
+    },
+    {
+      "i": 162,
+      "date": "2026-12-12",
+      "pr": null,
+      "what": "SolaX smart support tests"
     }
   ]
 }
