@@ -12,8 +12,15 @@ const grid = { at: now, budgetW: 2000, measuredW: 3300 };
 const decide = (input = {}) => solaxDecision({ mode: 'On', now, state, grid, ...input });
 const request = solaxRequest;
 const historyDisk = () => ({ mkdir: async () => {}, appendFile: async () => {}, readdir: async () => [] });
-const loadSolax = (disk = historyDisk()) => loadNode('77 SolaX inverter.js',
-    `return (async () => { ${readSource('77 SolaX inverter.js')}\n })();`, undefined, { fs: { promises: disk } });
+const loadSolax = (disk = historyDisk(), settings = {}) => loadNode('77 SolaX inverter.js',
+    `return (async () => { ${readSource('77 SolaX inverter.js')}\n })();`, undefined,
+    { fs: { promises: disk, ...settings } });
+
+function fixtureReply(pdu, { soc = 77, volts = 3787 } = {}) {
+    if (pdu[0] === 3) return Array(7).fill(0);
+    if (pdu.readUInt16BE(1) === 0x100) return Array(14).fill(0);
+    return Object.assign(Array(38).fill(0), { 9: 2, 20: volts, 28: soc });
+}
 
 test('telemetry scales registers and decodes signed low-word-first power', () => {
     const input = Object.assign(Array(38).fill(0), { 0: 2312, 1: 8, 2: 65535, 7: 5002,
@@ -110,6 +117,13 @@ test('floor trips at either boundary and both resume thresholds are strict', () 
     }
     assert.equal(decide({ state: { ...state, soc: 61, batteryV: 370.1 } }), -250);
     assert.equal(decide({ state: { ...state, soc: 63, batteryV: 372.1 }, floorBlocked: true }), -250);
+});
+
+test('implausible raw voltage cannot authorize push', () => {
+    const raw = fixtureReply(request(4, 0, 38), { volts: 0xffff });
+    const decoded = solaxDecode(raw, Array(14).fill(0), Array(7).fill(0));
+    assert.deepEqual(solaxDecisionDetail({ mode: 'On', now, grid, state: { ...state, ...decoded } }),
+        { watts: 0, reason: 'invalid battery voltage' });
 });
 
 test('telemetry summary includes measured values, decision and no-command reason', () => {
@@ -252,6 +266,77 @@ test('history writes an Oslo-dated JSONL sample and prunes only files older than
     assert.deepEqual(removed, [`${folder}/2026-03-01.jsonl`]);
     assert.equal(scans, 1);
     assert.deepEqual(await solaxReadHistory(disk, folder, date, assert.fail), [sample, sample]);
+});
+
+test('restarting in On requires both resume thresholds before pushing', async () => {
+    const model = loadSolax(undefined, { readFileSync: () => '{"mode":"On"}' });
+    await model.run({ topic: 'solax-tick' }, { now }).result;
+    const runtime = model.context.get('solaxRuntime');
+    let battery;
+    const targets = [];
+    runtime.client = { async exchange(pdu) {
+        if (pdu[0] === 16) targets.push((pdu.readUInt16BE(12) << 16) | pdu.readUInt16BE(10));
+        else return fixtureReply(pdu, battery);
+    } };
+    for (const [i, soc, volts] of [[0, 61, 3710], [1, 63, 3710], [2, 62, 3721], [3, 63, 3721]]) {
+        battery = { soc, volts };
+        const at = now + i * 10000;
+        model.flow.set('solaxGrid', { ...grid, at });
+        await model.run({ topic: 'solax-tick' }, { now: at }).result;
+    }
+    assert.deepEqual(targets, [0, 0, 0, -250]);
+});
+
+test('disabling mode stops an active lease even when saving the setting fails', async () => {
+    for (const [mode, failedOperation] of [['Test', 'writeFileSync'], ['Off', 'renameSync']]) {
+        const settings = { mkdirSync() {}, writeFileSync() {}, renameSync() {} };
+        settings[failedOperation] = () => { throw Error('Read-only disk'); };
+        const model = loadSolax(undefined, settings);
+        const writes = [];
+        const runtime = { mode: 'On', state, next: now + 10000, leaseUntil: now + 30000,
+            client: { async exchange(pdu) { writes.push(pdu.subarray(6)); } } };
+        model.context.set('solaxRuntime', runtime);
+        const call = model.run({ topic: 'solax-ui', payload: { mode } }, { now });
+        await call.result;
+        assert.equal(runtime.mode, mode);
+        assert.match(call.warnings[0], /could not save the setting for restart/);
+        assert.deepEqual(writes, [Buffer.alloc(26)]);
+    }
+});
+
+test('a lost idle-hold acknowledgement permits release retries only within the possible lease', async () => {
+    for (const [reconnectDelay, expected] of [[20000, [1, 0, 0]], [30000, [1, 0]]]) {
+        const model = loadSolax();
+        const writes = [];
+        let connected = false;
+        const runtime = { mode: 'On', state, next: 0, failures: 0, client: { async exchange(pdu) {
+            if (pdu[0] === 16) {
+                writes.push(pdu.readUInt16BE(6));
+                if (!connected) throw Error('Lost acknowledgement');
+            } else return fixtureReply(pdu);
+        } } };
+        model.context.set('solaxRuntime', runtime);
+        await model.run({ topic: 'solax-tick' }, { now }).result;
+        assert.deepEqual(writes, [1, 0]);
+        runtime.mode = 'Off';
+        connected = true;
+        await model.run({ topic: 'solax-tick' }, { now: now + reconnectDelay }).result;
+        assert.deepEqual(writes, expected);
+    }
+});
+
+test('history never invents a target on an On transition before the control poll', async () => {
+    const samples = [];
+    const disk = { ...historyDisk(), appendFile: async (_, line) => samples.push(JSON.parse(line)) };
+    const model = loadSolax(disk, { mkdirSync() {}, writeFileSync() {}, renameSync() {} });
+    const runtime = { mode: 'Test', floorBlocked: true, state: { ...state, soc: 61, batteryV: 371 },
+        next: now + 10000, client: { exchange: assert.fail } };
+    model.context.set('solaxRuntime', runtime);
+    model.flow.set('solaxGrid', grid);
+    await model.run({ topic: 'solax-ui', payload: { mode: 'On', confirmed: true } }, { now }).result;
+    await runtime.historyWrite;
+    assert.equal(samples[0].decisionW, null);
+    assert.equal(samples[0].reason, 'awaiting control poll');
 });
 
 test('history requests reply to the requester without polling and reject unsafe dates', async () => {

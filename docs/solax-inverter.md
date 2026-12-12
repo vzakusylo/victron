@@ -28,7 +28,9 @@ Export takes the unwind path immediately on the next decision. The write range i
 
 Discharge requires both **SOC >60% and pack voltage >370.0 V** measured at the inverter.
 If either guard trips, the target goes straight to zero and push resumes only above **62% and
-372.0 V**. Voltage is an additional guard against incorrect emulated LEAF SOC, not a substitute
+372.0 V**. A GX restart also requires both resume thresholds. Readings above 420 V are implausible
+for this 96-cell pack and block push; this is a telemetry validity check, not an overvoltage limit.
+Voltage is an additional guard against incorrect emulated LEAF SOC, not a substitute
 for independent BMS limits. The owner must limit the inverter's autonomous charging to **80%**
 and verify independent cold-charge protection. Self Use can charge when the GX is not holding.
 
@@ -54,7 +56,8 @@ dates and retain today plus the previous 30 days.
 Leave normal operation Off until the owner has verified the 30 s deadline on this firmware. During
 an attended commissioning window, verify independent battery limits, use Test to inspect the proposed
 target, and enable On only for the supervised trial with a local way to stop the inverter. Confirm
-negative remote and battery power and the corresponding reduction at the house CT. Interrupt
+negative remote and battery power and the corresponding reduction at the house CT. Verify that a 0 W hold
+prevents autonomous charging and discharging, including outside Normal, before unattended use. Interrupt
 GX-to-SolaX communication while a nonzero command is active so no release can arrive. Measure from
 the last accepted write: remote mode and target must return to zero within 30 s, and commanded power
 must stop. Distinguish any autonomous Self Use behavior from remote power. Disable control if any

@@ -18,7 +18,7 @@ let runtime = context.get('solaxRuntime');
 if (!runtime) {
     const host = env.get('VICTRON_SOLAX_HOST');
     const unit = Number(env.get('VICTRON_SOLAX_UNIT') ?? 1);
-    runtime = { mode: 'Off', state: { online: false }, next: 0, failures: 0 };
+    runtime = { mode: 'Off', state: { online: false }, floorBlocked: true, next: 0, failures: 0 };
     if (host && Number.isInteger(unit) && unit >= 1 && unit <= 247) runtime.client = solaxClient(host, unit, 4000);
     else if (host) node.warn('Invalid SolaX unit ID');
     try {
@@ -62,9 +62,9 @@ function publish() {
         runtime.loggedHealth = health;
         if (at - (runtime.summaryAt ?? -Infinity) >= summaryMs) {
             const grid = flow.get('solaxGrid');
-            const decision = !status.online || status.stale || runtime.decisionMode !== runtime.mode
-                ? solaxDecisionDetail({ mode: runtime.mode, now: at, grid, state: status })
-                : runtime.decision;
+            const decision = status.online && !status.stale && runtime.decisionMode === runtime.mode
+                ? runtime.decision : { watts: null, reason: runtime.mode !== 'On' ? `control ${runtime.mode}`
+                    : !status.online ? 'offline' : status.stale ? 'stale telemetry' : 'awaiting control poll' };
             const previewW = runtime.mode === 'Test' && status.online && !status.stale ? runtime.previewW : null;
             node.log(solaxLogLine(status, grid, decision, previewW));
             runtime.summaryAt = at;
@@ -100,6 +100,11 @@ if (msg.topic === 'solax-ui') {
         runtime.configError = 'Invalid setting or missing confirmation';
         node.warn(runtime.configError);
     } else {
+        if (mode !== 'On' && mode !== runtime.mode) {
+            runtime.mode = mode;
+            runtime.previewW = null;
+            runtime.decisionMode = null;
+        }
         try {
             fs.mkdirSync(dir, { recursive: true });
             fs.writeFileSync(file + '.tmp', JSON.stringify({ mode }) + '\n', { mode: 0o600 });
@@ -108,9 +113,9 @@ if (msg.topic === 'solax-ui') {
             if (mode !== 'Test') runtime.previewW = null;
             runtime.configError = null;
         } catch (error) {
-            runtime.configError = 'Could not save SolaX setting';
+            runtime.configError = mode === 'On' ? 'Could not save SolaX setting'
+                : `SolaX is ${mode} now, but could not save the setting for restart`;
             node.warn(`${runtime.configError}: ${error.message}`);
-            if (mode === 'Off') runtime.mode = 'Off';
         }
     }
     publish();
@@ -123,16 +128,21 @@ if (!runtime.client || runtime.busy || (now < runtime.next && msg.topic !== 'sol
 runtime.busy = true;
 const exchange = (fc, address, count, watts) =>
     runtime.client.exchange(solaxRequest(fc, address, count, watts));
+const hasLease = () => Date.now() < runtime.leaseUntil;
+let releaseAttempted = false;
 async function write(watts) {
-    // Record attempts before exchange: a lost acknowledgement does not mean the write failed.
-    if (watts !== null) runtime.releaseNeeded = true;
+    if (watts === null) releaseAttempted = true;
     node.log(`SolaX write attempt ${watts === null ? 'release' : `${watts} W`}`);
-    await exchange(16, SOLAX_WRITE_ADDRESS, SOLAX_WRITE_COUNT, watts);
-    if (watts === null) runtime.releaseNeeded = false;
+    try { await exchange(16, SOLAX_WRITE_ADDRESS, SOLAX_WRITE_COUNT, watts); }
+    finally {
+        // A lost acknowledgement may still leave a lease. Bound release retries from the end of the attempt.
+        if (watts !== null) runtime.leaseUntil = Date.now() + SOLAX.leaseS * 1000;
+    }
+    if (watts === null) runtime.leaseUntil = 0;
     runtime.lastCommand = { watts, at: Date.now() };
 }
 try {
-    if (runtime.releaseNeeded && runtime.mode !== 'On') await write(null);
+    if (hasLease() && runtime.mode !== 'On') await write(null);
     if (now < runtime.next) return;
     runtime.next = runtime.next && now - runtime.next < SOLAX.cadenceMs
         ? runtime.next + SOLAX.cadenceMs : now + SOLAX.cadenceMs;
@@ -153,7 +163,7 @@ try {
     runtime.previewW = runtime.mode === 'Test'
         ? solaxDecision({ ...inputState, mode: 'On', previousW: runtime.previewW ?? 0 }) : null;
     if (watts !== null) await write(watts);
-    if (!runtime.stopped && runtime.releaseNeeded && (runtime.mode !== 'On' || watts === null)) await write(null);
+    if (!runtime.stopped && hasLease() && (runtime.mode !== 'On' || watts === null)) await write(null);
     runtime.failures = 0;
 } catch (error) {
     if (!runtime.stopped) {
@@ -161,7 +171,7 @@ try {
         runtime.state.online = false;
         runtime.failures++;
         runtime.next = Date.now() + SOLAX.cadenceMs * Math.min(6, runtime.failures);
-        if (runtime.releaseNeeded) {
+        if (hasLease() && !releaseAttempted) {
             try { await write(null); }
             catch (releaseError) { reportProblem(releaseError, 'SolaX release failed; relying on lease'); }
         }
