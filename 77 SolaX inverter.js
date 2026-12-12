@@ -81,8 +81,9 @@ function publish() {
             runtime.loggedHealth = health;
         }
         if (at - (runtime.summaryAt ?? -Infinity) >= summaryMs) {
-            const grid = flow.get('solaxGrid');
-            const decision = status.online && !status.stale && runtime.decisionMode === runtime.mode
+            const current = status.online && !status.stale && runtime.decisionMode === runtime.mode;
+            const grid = current && runtime.decision?.grid !== undefined ? runtime.decision.grid : flow.get('solaxGrid');
+            const decision = current
                 ? runtime.decision : { watts: null, reason: runtime.mode !== 'On' ? `control ${runtime.mode}`
                     : !status.online ? 'offline' : status.stale ? 'stale telemetry' : 'awaiting control poll' };
             const previewW = runtime.mode === 'Test' && status.online && !status.stale ? runtime.previewW : null;
@@ -183,12 +184,13 @@ try {
     const inputState = { mode: runtime.mode, now: Date.now(), grid: flow.get('solaxGrid'),
         state: runtime.state, floorBlocked: runtime.floorBlocked, previousW };
     runtime.floorBlocked = Boolean(solaxBatteryBlock(runtime.state, inputState.floorBlocked));
-    runtime.decision = solaxDecisionDetail(inputState);
+    // Keep the grid record and time the decision was evaluated against, for the minute log and history.
+    runtime.decision = { ...solaxDecisionDetail(inputState), grid: inputState.grid, at: inputState.now };
     runtime.decisionMode = runtime.mode;
     const { watts } = runtime.decision;
     if (runtime.stopped) return;
     runtime.previewW = runtime.mode === 'Test'
-        ? solaxDecision({ ...inputState, mode: 'On', previousW: runtime.previewW ?? 0 }) : null;
+        ? solaxDecision({ ...inputState, mode: 'On', previousW: runtime.previewW ?? 0, appliedW: previousW }) : null;
     if (watts !== null) await write(watts);
     if (!runtime.stopped && hasLease() && (runtime.mode !== 'On' || watts === null)) await write(null);
     runtime.failures = 0;

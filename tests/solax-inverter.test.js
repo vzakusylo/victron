@@ -14,18 +14,21 @@ const now = 100000;
 const state = { online: true, at: now, runMode: 2, useMode: 0, soc: 77, batteryV: 378.7 };
 const grid = { at: now, budgetW: 2000, measuredW: 3300 };
 const decide = (input = {}) => solaxDecision({ mode: 'On', now, state, grid, ...input });
+const noNeed = { candidates: { tier: 0, shaving: 0, charge: 0, budget: 0 }, winner: null };
+const held = reason => ({ ...noNeed, watts: 0, reason });
 
 test('Normal and Normal (R) can push or hold; Idle and Standby cannot push', () => {
     const detail = (runMode, measuredW, previousW = 0) => solaxDecisionDetail({
         mode: 'On', now, state: { ...state, runMode }, grid: { ...grid, measuredW }, previousW
     });
     for (const runMode of [2, 20]) {
-        assert.deepEqual(detail(runMode, 3300), { watts: -250 });
-        assert.deepEqual(detail(runMode, 2000), { watts: 0, reason: 'target at zero' });
+        assert.deepEqual(detail(runMode, 3300), { watts: -250, winner: 'budget',
+            candidates: { ...noNeed.candidates, budget: 1000 } });
+        assert.deepEqual(detail(runMode, 2000), held('target at zero'));
     }
     for (const runMode of [9, 10]) {
-        assert.deepEqual(detail(runMode, 3300), { watts: 0, reason: 'inverter not Normal' });
-        assert.deepEqual(detail(runMode, 3300, -250), { watts: 0, reason: 'inverter not Normal' });
+        assert.deepEqual(detail(runMode, 3300), held('inverter not Normal'));
+        assert.deepEqual(detail(runMode, 3300, -250), held('inverter not Normal'));
     }
 });
 const request = solaxRequest;
@@ -132,7 +135,7 @@ test('floor trips at either boundary and both resume thresholds are strict', () 
     ]) {
         const detail = solaxDecisionDetail({ mode: 'On', now, grid, previousW: -500,
             state: { ...state, soc, batteryV }, floorBlocked });
-        assert.deepEqual(detail, { watts: 0, reason });
+        assert.deepEqual(detail, held(reason));
     }
     assert.equal(decide({ state: { ...state, soc: 61, batteryV: 370.1 } }), -250);
     assert.equal(decide({ state: { ...state, soc: 63, batteryV: 372.1 }, floorBlocked: true }), -250);
@@ -142,7 +145,7 @@ test('implausible raw voltage cannot authorize push', () => {
     const raw = fixtureReply(request(4, 0, 38), { volts: 0xffff });
     const decoded = solaxDecode(raw, Array(14).fill(0), Array(7).fill(0));
     assert.deepEqual(solaxDecisionDetail({ mode: 'On', now, grid, state: { ...state, ...decoded } }),
-        { watts: 0, reason: 'invalid battery voltage' });
+        held('invalid battery voltage'));
 });
 
 test('telemetry summary includes measured values, decision and no-command reason', () => {
@@ -152,7 +155,9 @@ test('telemetry summary includes measured values, decision and no-command reason
         finish: 0, targetW: -500, realW: -400, mode: 'On' };
     assert.equal(solaxLogLine(sample, grid, { watts: -500 }),
         'SolaX grid=230 V/1.2 A/50 Hz inverter=42 W battery=350 V/-1 A/-350 W SOC=77% ' +
-        'use=0 run=2 remote=1 finish=0 target/real=-500/-400 W control=On measured/budget=3300/2000 W decision=-500 W');
+        'use=0 run=2 remote=1 finish=0 target/real=-500/-400 W control=On tierW=- vicBatW=- vicState=n/a ' +
+        'tier/shaving/charge/budget=-/-/-/- W winner=- ' +
+        'measured/budget=3300/2000 W decision=-500 W');
     assert.match(solaxLogLine(sample, null, { watts: null, reason: 'offline' }), /decision=no command \(offline\)$/);
 });
 
@@ -279,6 +284,8 @@ test('history writes an Oslo-dated JSONL sample and prunes only files older than
     assert.deepEqual(sample, { at, online: true, stale: false, mode: 'On', reason: 'inside deadband',
         gridV: 230, gridA: 1.2, hz: null, inverterW: 42, batteryV: 378.7, batteryA: -1, batteryW: -379,
         soc: 77, useMode: 0, runMode: 2, remoteMode: 1, finish: null, targetW: -250, realW: -200,
+        tierW: null, vicBatW: null, vicState: 'n/a', winner: null,
+        candidates: { tier: null, shaving: null, charge: null, budget: null },
         decisionW: 0, previewW: null, measuredW: 3300, budgetW: 2000 });
     assert.equal(solaxHistoryDay(at - 3600000), '2026-03-31');
     const writtenDay = await solaxAppendHistory(disk, folder, sample);
@@ -540,4 +547,75 @@ test('SolaX warns only above 50 ms for synchronous settings I/O, including a fai
     assert.deepEqual(model.run(ui).warnings, []);
     slow = true;
     assert.deepEqual(model.run(ui).warnings, ['SolaX settings save took 51.0 ms', 'Could not save SolaX setting: disk error']);
+});
+
+const supportDetail = (sample, previousW = 0) => solaxDecisionDetail({ mode: 'On', now, state, previousW,
+    grid: { at: now, measuredW: 4800, budgetW: 6849, tierW: 5000, obsAt: now, ...sample } });
+
+test('support rules act independently and select the strongest request without adding', () => {
+    for (const [sample, winner, need] of [
+        [{ measuredW: 5010, budgetW: null }, 'tier', 310],
+        [{ shavingW: 220, tierW: null }, 'shaving', 110],
+        [{ forceCharge: true, batteryW: -140 }, 'charge', 140],
+        [{ budgetW: 4320 }, 'budget', 180]
+    ]) {
+        const detail = supportDetail(sample);
+        assert.equal(detail.winner, winner);
+        assert.equal(detail.watts, -Math.min(250, need));
+        assert.deepEqual(detail.candidates, { ...noNeed.candidates, [winner]: need });
+    }
+    const mixed = supportDetail({ shavingW: 220, forceCharge: true, batteryW: -140, budgetW: 4320 });
+    assert.deepEqual(mixed, { watts: -180, winner: 'budget', candidates: { tier: 0, shaving: 110, charge: 140, budget: 180 } });
+});
+
+test('closed-loop shaving shares the unsupported need up to the cap', () => {
+    for (const [need, settled] of [[600, -300], [2000, -500]]) {
+        let previousW = 0;
+        for (const expected of [-250, settled, settled]) {
+            // Grid stays at the Victron setpoint, well below the tier, so only the shaving share applies.
+            previousW = supportDetail({ shavingW: need + previousW, measuredW: 4000 }, previousW).watts;
+            assert.equal(previousW, expected);
+        }
+    }
+});
+
+test('09:57 tier support stays active as measured import falls', () => {
+    let previousW = 0;
+    for (const expected of [-250, -500, -500]) {
+        const detail = supportDetail({ measuredW: 6078 + previousW, forceCharge: true, batteryW: -689, loadW: 5258 }, previousW);
+        assert.deepEqual(detail.candidates, { tier: 1378, shaving: 0, charge: 689, budget: 0 });
+        assert.equal(detail.winner, 'tier');
+        assert.equal(previousW = detail.watts, expected);
+    }
+});
+
+test('export overrides support; stale observations disable only shaving and charge', () => {
+    const live = { shavingW: 600, batteryW: -689, forceCharge: true };
+    assert.equal(supportDetail({ ...live, measuredW: -1 }, -500).watts, -250);
+    const stale = { ...live, obsAt: now - 10001, measuredW: 5050, budgetW: 4600 };
+    assert.deepEqual(supportDetail(stale).candidates, { tier: 350, shaving: 0, charge: 0, budget: 150 });
+});
+
+test('Test-mode preview ramps from the preview but measures against the applied push', () => {
+    let previewW = 0;
+    for (const expected of [-250, -300, -300, -300]) {
+        // Nothing is written in Test mode, so the Victron keeps shaving the full 600 W.
+        previewW = solaxDecisionDetail({ mode: 'On', now, state, previousW: previewW, appliedW: 0,
+            grid: { at: now, measuredW: 4000, budgetW: 6849, tierW: 5000, obsAt: now, shavingW: 600 } }).watts;
+        assert.equal(previewW, expected);
+    }
+});
+
+test('fractional support requests are quantized toward zero', () => {
+    const detail = supportDetail({ shavingW: 221.5, measuredW: 4000 });
+    assert.equal(detail.candidates.shaving, 110.75);
+    assert.equal(detail.watts, -110);
+});
+
+test('support fields judge observations at the decision time, not publication time', () => {
+    const { solaxSupportFields } = require('../lib/solax/logging');
+    const gridAtPoll = { tierW: 5000, obsAt: now, batteryW: 400, shavingW: 300 };
+    const decision = { watts: -150, candidates: { tier: 0, shaving: 150, charge: 0, budget: 0 }, winner: 'shaving', at: now };
+    assert.deepEqual(solaxSupportFields(gridAtPoll, decision, now + 60000),
+        { tierW: 5000, vicBatW: 400, vicState: 'shaving', candidates: decision.candidates, winner: 'shaving' });
 });
