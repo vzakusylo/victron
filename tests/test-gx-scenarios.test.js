@@ -77,6 +77,29 @@ test('scenario settings reject unsupported fields and rule modes', () => {
     assert.throws(() => validateScenario({ ...scenario, settings: { master: true, modes: {}, heatCurve: { p23: 41, p24: 4 } } }), /valid p23 and p24/);
 });
 
+test('SolaX restart scenario actions require boolean intent and an observed SolaX result', () => {
+    const scenario = { name: 'restart', faketime: '@2026-11-16 12:00:00', steps: [{ when: '1s', solaxRestart: true,
+        expect: { solax: [{ path: 'status.restart.status', equals: 'done' }] } }] };
+    assert.doesNotThrow(() => validateScenario(scenario));
+    assert.throws(() => validateScenario({ ...scenario, steps: [{ ...scenario.steps[0], solaxRestart: 'yes' }] }), /solaxRestart/);
+    assert.throws(() => validateScenario({ ...scenario, steps: [{ when: '1s', solaxRestart: true,
+        expect: { writes: [] } }] }), /solaxRestart/);
+});
+
+test('scenario admin sends a SolaX restart request through the injected clock', async () => {
+    let sent;
+    const admin = createAdmin('http://127.0.0.1:1881', async (url, options) => {
+        sent = { url, options };
+        return new Response('');
+    });
+    await admin.solaxRestart();
+    assert.equal(sent.url.pathname, '/inject/solax-clock');
+    assert.deepEqual(JSON.parse(sent.options.body), { __user_inject_props__: [
+        { p: 'topic', v: 'solax-restart-ui', vt: 'str' },
+        { p: 'payload', v: '{}', vt: 'json' }
+    ] });
+});
+
 test('DHW scenario controls accept only boolean dashboard actions and finite cooldown seeds', () => {
     const scenario = {
         name: 'DHW controls',

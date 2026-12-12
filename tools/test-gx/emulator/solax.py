@@ -9,6 +9,7 @@ class Fixture:
     def __init__(self):
         self.lock = threading.Lock()
         self.use_mode = 0
+        self.system_on = True
         self.soc = 77
         self.battery_decivolts = 3787
         self.offline = False
@@ -17,6 +18,21 @@ class Fixture:
         self.last = None
         self.count = 0
         self.history = []
+        self.write_history = []
+
+    def reset(self):
+        with self.lock:
+            self.use_mode = 0
+            self.system_on = True
+            self.soc = 77
+            self.battery_decivolts = 3787
+            self.offline = False
+            self.target = 0
+            self.until = 0
+            self.last = None
+            self.count = 0
+            self.history.clear()
+            self.write_history.clear()
 
     def configure(self, body):
         bounds = {'soc': 100, 'batteryDecivolts': 65535}
@@ -38,7 +54,8 @@ class Fixture:
     def snapshot(self):
         with self.lock:
             return dict(count=self.count, last=self.last, history=self.history[-4:],
-                        target=self.target if time.monotonic() < self.until else 0)
+                        target=self.target if time.monotonic() < self.until else 0,
+                        writeHistory=self.write_history[-20:], systemOn=self.system_on)
 
     def exchange(self, pdu):
         with self.lock:
@@ -57,10 +74,20 @@ class Fixture:
                 self.last = watts
                 self.history.append(dict(watts=watts, at=now))
                 del self.history[:-4]
+                self.write_history.append(dict(fc=16, address=address, target=watts, release=not any(words)))
                 return pdu[:5]
+            if fc == 6 and len(pdu) == 5:
+                value = count
+                if (address, value) not in ((0x00, 2014), (0x1c, 0), (0x1c, 1)):
+                    return bytes((fc | 128, 3))
+                self.write_history.append(dict(fc=6, address=address, value=value))
+                if address == 0x1c:
+                    self.system_on = value == 1
+                return pdu
             leased = time.monotonic() < self.until
             if (fc, address, count) == (4, 0, 0x26):
-                values = {0: 2312, 1: 8, 2: 190, 7: 5002, 8: 15, 9: 20 if leased else 2,
+                run_mode = 0 if not self.system_on else 20 if leased else 2
+                values = {0: 2312, 1: 8, 2: 190, 7: 5002, 8: 15, 9: run_mode,
                           0x14: self.battery_decivolts, 0x15: 0xfff5, 0x16: 0xfe43,
                           0x1c: self.soc, 0x24: 15, 0x25: 15}
             elif (fc, address, count) == (4, 0x100, 14):

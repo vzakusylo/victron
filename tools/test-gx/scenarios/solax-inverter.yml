@@ -126,3 +126,47 @@
             equals: -500
           - path: target
             equals: 0
+
+- name: SolaX supervised restart releases, stops, and turns the inverter back on
+  faketime: '@2026-11-16 12:00:00 x60'
+  steps:
+    - when: 5s
+      settle: 15s
+      solaxMode: Off
+      expect:
+        solax:
+          - path: status.online
+            equals: true
+    - when: 21s
+      settle: 8s
+      solaxRestart: true
+      expect:
+        solax:
+          - path: status.restart.status
+            equals: done
+          - path: status.restart.step
+            equals: verify inverter on
+          - path: status.restartLimited
+            equals: true
+          - path: writeHistory.0.fc
+            equals: 16
+          - path: writeHistory.0.release
+            equals: true
+          - path: writeHistory.1.fc
+            equals: 6
+          - path: writeHistory.1.address
+            equals: 0
+          - path: writeHistory.1.value
+            equals: 2014
+          - path: writeHistory.2.address
+            equals: 28
+          - path: writeHistory.2.value
+            equals: 0
+          - path: writeHistory.3.address
+            equals: 0
+          - path: writeHistory.3.value
+            equals: 2014
+          - path: writeHistory.4.address
+            equals: 28
+          - path: writeHistory.4.value
+            equals: 1

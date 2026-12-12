@@ -283,6 +283,10 @@ function validateScenario(scenario, source = 'scenario') {
                 !step.expect.solax?.length : !Array.isArray(step.expect.writes))) {
             throw new Error(`${source} step ${index + 1} requires an expect.writes sequence or nonempty expect.outputs or expect.grid`);
         }
+        if (step.solaxRestart !== undefined && (typeof step.solaxRestart !== 'boolean' ||
+            step.solaxRestart && !step.expect.solax?.length)) {
+            throw new Error(`${source} step ${index + 1} solaxRestart must be boolean and requires expect.solax`);
+        }
         if (step.expect.outputs !== undefined && (!Array.isArray(step.expect.outputs) ||
             step.expect.outputs.some(item => !item || typeof item !== 'object' || Array.isArray(item) ||
                 Object.keys(item).some(key => !['service', 'path', 'value', 'lessThan', 'greaterThan'].includes(key)) ||
@@ -606,6 +610,14 @@ function createAdmin(baseUrl = DEFAULT_ADMIN, fetchImpl = globalThis.fetch,
                 ]
             });
         },
+        async solaxRestart() {
+            return request('POST', '/inject/solax-clock', {
+                __user_inject_props__: [
+                    { p: 'topic', v: 'solax-restart-ui', vt: 'str' },
+                    { p: 'payload', v: '{}', vt: 'json' }
+                ]
+            });
+        },
         async anenjiUi(payload) {
             return request('POST', '/inject/anenji-clock', {
                 __user_inject_props__: [
@@ -873,7 +885,9 @@ async function runScenario(scenario, options = {}) {
             await applyActions(api, scenario.initial || {});
         }
 
-        const solaxBaseline = solax ? (await api.getSolax()).count : 0;
+        const solaxStart = solax ? await api.getSolax() : null;
+        const solaxBaseline = solaxStart?.count ?? 0;
+        const solaxWriteBaseline = solaxStart?.writeHistory?.length ?? 0;
         const start = Date.now();
         let inputs = { ...scenario.initial?.inputs };
         let cursor = scenario.controller ? (await api.getWrites()).length : 0;
@@ -915,6 +929,7 @@ async function runScenario(scenario, options = {}) {
             if (step.anenjiUi) await admin.anenjiUi(step.anenjiUi);
             if (step.solaxFixture) await api.post('/solax', step.solaxFixture);
             if (step.solaxMode) await admin.solaxMode(step.solaxMode);
+            if (step.solaxRestart) await admin.solaxRestart();
             if (step.controller) await controller.apply(step.controller);
             if (step.heating) await heating.apply(step.heating);
             if (step.rooms) await admin.injectRoomAction('rooms-set', step.rooms, 'rooms-ui-input');
@@ -976,6 +991,7 @@ async function runScenario(scenario, options = {}) {
                 assertView({
                     status: await admin.readContext('flow', AUTOMATIONS_FLOW, 'solaxStatus'),
                     writes: fixture.count - solaxBaseline, stepWrites: fixture.count - solaxBefore,
+                    writeHistory: fixture.writeHistory?.slice(solaxWriteBaseline) ?? [],
                     last: fixture.last, target: fixture.target,
                     previousW: previous?.watts, intervalS: latest && latest.at - previous.at,
                     decision: runtime?.decision

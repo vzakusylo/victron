@@ -518,6 +518,8 @@ class Api(BaseHTTPRequestHandler):
                     else:
                         raise KeyError('mode must be invalid, offline or ok')
                 elif self.path == '/reset':
+                    from solax import fixture
+                    fixture.reset()
                     state.clear()
                     state.update(DEFAULTS)
                     forced.clear()

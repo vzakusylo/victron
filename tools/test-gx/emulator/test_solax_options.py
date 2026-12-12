@@ -26,11 +26,36 @@ def post(options):
 
 
 class SolaxOptionsTest(unittest.TestCase):
+    def setUp(self):
+        fixture.reset()
+
     def test_scenario_options_reach_modbus_registers(self):
         self.assertEqual(post({'manual': True, 'offline': False, 'soc': 60, 'batteryDecivolts': 3700}), 200)
         pdu = fixture.exchange(struct.pack('>BHH', 4, 0, 0x26))
         registers = struct.unpack('>38H', pdu[2:])
         self.assertEqual((registers[0x1c], registers[0x14]), (60, 3700))
+
+    def test_fc06_system_off_and_on_writes_are_modeled(self):
+        unlock = struct.pack('>BHH', 6, 0x00, 2014)
+        off = struct.pack('>BHH', 6, 0x1c, 0)
+        on = struct.pack('>BHH', 6, 0x1c, 1)
+        self.assertEqual(fixture.exchange(unlock), unlock)
+        self.assertEqual(fixture.exchange(off), off)
+        registers = struct.unpack('>38H', fixture.exchange(struct.pack('>BHH', 4, 0, 0x26))[2:])
+        self.assertEqual(registers[9], 0)
+        self.assertEqual(fixture.exchange(unlock), unlock)
+        self.assertEqual(fixture.exchange(on), on)
+        registers = struct.unpack('>38H', fixture.exchange(struct.pack('>BHH', 4, 0, 0x26))[2:])
+        self.assertEqual(registers[9], 2)
+        self.assertEqual([item['value'] for item in fixture.snapshot()['writeHistory'] if item['fc'] == 6],
+                         [2014, 0, 2014, 1])
+
+    def test_fc06_rejects_other_registers_and_values(self):
+        for address, value in [(0x00, 0), (0x00, 2015), (0x1c, 2), (0x1d, 0)]:
+            with self.subTest(address=address, value=value):
+                reply = fixture.exchange(struct.pack('>BHH', 6, address, value))
+                self.assertEqual(reply, bytes((0x86, 3)))
+        self.assertEqual(fixture.snapshot()['writeHistory'], [])
 
     def test_invalid_options_are_rejected_without_partial_updates(self):
         self.assertEqual(post({'soc': 77}), 200)
