@@ -1,5 +1,7 @@
 # SolaX X1-Hybrid G4 on the GX
 
+See the [operating handoff](solax-operations.md) for wiring, device-test observations and operating procedures.
+
 Set `VICTRON_SOLAX_HOST` in the private `settings-user.js` startup environment and optionally set
 `VICTRON_SOLAX_UNIT` (default 1). The GX connects on the LAN to TCP port 502. Do not expose Modbus TCP
 to the internet or allow competing writers. The dashboard works in **Off** without sending writes.
@@ -21,29 +23,43 @@ separates the last acknowledged write from the inverter's reported remote target
 Node 01 publishes its existing scheduled setpoint (the hour-budget target when active) and its measured
 house CT sample. The CT already includes SolaX power, including in the export guard. Nothing is added
 to that reading and the MultiPlus ESS retains its fast loop. Every 10 s SolaX can take a further step of
-up to 250 W toward discharge if import minus budget minus 300 W exceeds 100 W. Below budget by
-more than 600 W it can step toward charge if allowed. Inside the ±100 W deadband it holds the
-previous target; below the deadband it otherwise steps toward zero. Export while pushing takes the
-unwind path immediately on the next decision. Limits are ±500 W.
+up to 250 W toward discharge if import minus budget minus 300 W exceeds 100 W. If that difference
+falls below −100 W it steps toward zero. Inside the ±100 W deadband it holds the previous target.
+Export takes the unwind path immediately on the next decision. The write range is −500 to 0 W;
+**the GX never commands charging**.
 
-The GX sends no commands with a stale CT, stale/offline telemetry, non-normal run mode, or non-Self Use
-mode. Discharge requires SOC above 20%; charge requires SOC below 95% and trusted pack temperature
-of at least +5 °C. No Battery-Emulator pack temperature source is integrated, so **remote charging is
-disabled**. Inverter temperature is not pack temperature. The inverter can still charge autonomously
-in Self Use; the GX's charge guard does not protect against that. Verify independent BMS cold-charge
-protection before enabling Self Use.
+Discharge requires both **SOC >60% and pack voltage >370.0 V** measured at the inverter.
+If either guard trips, the target goes straight to zero and push resumes only above **62% and
+372.0 V**. A GX restart also requires both resume thresholds. Readings above 420 V are implausible
+for this 96-cell pack and block push; this is a telemetry validity check, not an overvoltage limit.
+Voltage is an additional guard against incorrect emulated LEAF SOC, not a substitute
+for independent BMS limits. The owner must limit the inverter's autonomous charging to **80%**
+and verify independent cold-charge protection. Self Use can charge when the GX is not holding.
 
 **Off** (default), **Test** (log only), and **On** persist in `grid-control-config/solax-control.json`.
-On sends a new 30 s lease every 10 s, even at the power cap. Off/Test or a guard trip after commanding
-triggers one explicit release; after loss of communication the lease is the fallback. No software timer
-on the GX can guarantee stopping an inverter it cannot reach.
+On sends a new mode-1 lease every 10 s with a 30 s duration and timeout, even at the power cap.
+With fresh Self Use telemetry but no push (including a stale grid budget or non-Normal run mode),
+it holds **0 W** to prevent autonomous charging and discharging while remaining ready. This is
+not the all-zero release. Off/Test, stale or offline inverter telemetry, or leaving Self Use
+releases an outstanding lease; if a release cannot reach the inverter, the timeout is the fallback.
+
+A true low-power wait state is not implemented. Manual/stop mode changes write EEPROM settings
+and block remote control (SX6 run 4); a different wait strategy needs a supervised bench test (SX10).
+
+## Daily history
+
+The SolaX page plots inverter and battery power, the GX target, pack voltage and SOC; use Previous,
+Today and Next to select the day. Samples follow the per-minute telemetry summary and are written
+as JSONL under `/data/home/nodered/grid-control-config/solax-history`. Files use Oslo calendar
+dates and retain today plus the previous 30 days.
 
 ## Owner commissioning (not yet verified on hardware)
 
 Leave normal operation Off until the owner has verified the 30 s deadline on this firmware. During
 an attended commissioning window, verify independent battery limits, use Test to inspect the proposed
 target, and enable On only for the supervised trial with a local way to stop the inverter. Confirm
-negative remote and battery power and the corresponding reduction at the house CT. Interrupt
+negative remote and battery power and the corresponding reduction at the house CT. Verify that a 0 W hold
+prevents autonomous charging and discharging, including outside Normal, before unattended use. Interrupt
 GX-to-SolaX communication while a nonzero command is active so no release can arrive. Measure from
 the last accepted write: remote mode and target must return to zero within 30 s, and commanded power
 must stop. Distinguish any autonomous Self Use behavior from remote power. Disable control if any

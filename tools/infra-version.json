@@ -1,5 +1,5 @@
 {
-  "i": 157,
+  "i": 158,
   "changes": [
     {
       "i": 1,
@@ -942,6 +942,12 @@
       "date": "2026-12-11",
       "pr": 295,
       "what": "Guard ended Victron D-Bus connections"
+    },
+    {
+      "i": 158,
+      "date": "2026-12-12",
+      "pr": null,
+      "what": "Test SolaX push-only control and daily history"
     }
   ]
 }

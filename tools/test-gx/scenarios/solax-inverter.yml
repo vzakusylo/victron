@@ -54,16 +54,62 @@
             equals: 0
           - path: last
             equals: 0
-          - path: stepWrites
+          - path: status.remoteMode
+            equals: 1
+          - path: previousW
             equals: 0
+          - path: intervalS
+            greaterThan: 9
+          - path: intervalS
+            lessThan: 12
     - when: 98s
       settle: 24s
+      solaxFixture: {"soc":60}
       inputs: {"grid_w":6300,"load_w":6300}
+      expect:
+        solax:
+          - path: status.soc
+            equals: 60
+          - path: target
+            equals: 0
+          - path: status.remoteMode
+            equals: 1
+    - when: 123s
+      settle: 24s
+      solaxFixture: {"soc":77}
       expect:
         solax:
           - path: target
             equals: -500
-    - when: 123s
+    - when: 148s
+      settle: 24s
+      solaxFixture: {"batteryDecivolts":3700}
+      expect:
+        solax:
+          - path: status.batteryV
+            equals: 370
+          - path: target
+            equals: 0
+          - path: status.remoteMode
+            equals: 1
+    - when: 173s
+      settle: 15s
+      solaxMode: Off
+      expect:
+        solax:
+          - path: status.remoteMode
+            equals: 0
+          - path: stepWrites
+            equals: 1
+    - when: 189s
+      settle: 25s
+      solaxMode: On
+      solaxFixture: {"batteryDecivolts":3787}
+      expect:
+        solax:
+          - path: target
+            equals: -500
+    - when: 215s
       settle: 35s
       solaxFixture: {"offline":true}
       expect:

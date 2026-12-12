@@ -190,6 +190,8 @@ scenarios cover frequency/current separately; combined and actual field protecti
 
 ### SolaX X1-Hybrid G4 inverter, integration (plan 2026-12-11)
 
+See the [SolaX operating handoff](docs/solax-operations.md) for wiring, commissioning observations and procedures.
+
 **Device facts (read 11 Dec over Modbus TCP, read functions only).** SolaX X1-Hybrid G4, serial on file
 (holding registers 0x00–0x14: serial, "Solax", "X1-Hybrid G4"). WiFi+LAN 2.0 dongle at its private LAN address
 , Modbus TCP port 502, unit id 1; the dongle HTTP local API is off ("Local Access").
@@ -219,6 +221,8 @@ fails on any other function code), then control (SX5–SX7) behind an opt-in swi
 | SX8 | Optional, later: read-only Venus D-Bus service so the SolaX shows as a device in VRM | SX2 | idea | Never for control; ESS cannot control a third-party inverter. |
 | SX-LOGGING | Log SolaX telemetry and decision once a minute, plus each write attempt and link or remote mode change. | SX7 | in progress (`solax-logging`) | Use a 4 s Modbus request timeout and aggregate timeout warnings at most once per 5 min. |
 | SX-DEADBAND | Hold the SolaX target inside the inclusive deadband to eliminate the 250 W sawtooth found in #291 review. | SX7 | in progress (`solax-deadband-fix`, `d#308`) | Unwind below the deadband or on export while pushing; guards still stop control. |
+| SX9 | Push-only support with a 60–80% operating window, battery voltage and restart guards, an idle 0 W lease, and daily history. | SX7 | in progress (`solax-push-only`, #296, `d#311`) | Test GX `/solax` now validates and applies synthetic SOC and voltage. Unit tests cover the endpoint; the scenario covers idle refresh, both battery floors and Off release. Owner limits autonomous charging. |
+| SX10 | Owner + Claude: supervised bench test for a true low-power inverter wait state, including remote-control recovery. | SX9 | not started | Manual/stop switching writes EEPROM settings and blocks remote control (SX6 run 4); no production writes for this feature. |
 
 **SX6 prepared 11 Dec (not run; needs the owner's yes).** Register layout from `homeassistant-solax-modbus`
 `plugin_solax.py` (Gen4 direct VPP, mode 1; the official SolaX PDF could not be fetched, so cross-check against it when
