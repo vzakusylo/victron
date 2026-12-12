@@ -1,0 +1,73 @@
+- name: Winter SolaX shares shaving, supports the tier and releases its command
+  faketime: '@2026-12-04 23:34:55'
+  controller: {"hourBudget":false,"protection":{"exportGuardEnabled":false,"forceChargeEnabled":false}}
+  observe: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint"}]
+  # Prescribed Victron readings, not feedback from the SolaX endpoint.
+  initial:
+    inputs: {"grid_w":4300,"grid_sample_dither_w":1,"load_w":5100,"batt_v":50,"batt_a":-16,"consumed_ah":-40,"pv_w":0}
+  steps:
+    - when: 0s
+      settle: 20s
+      solaxMode: Off
+      solaxFixture: {"soc":77,"batteryDecivolts":3787,"manual":false,"offline":false}
+      expect:
+        outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","greaterThan":4301}]
+        grid: [{"path":"gridLiveView.latestPeakShaving","equals":true},{"path":"gridLiveView.batteryW","equals":800},{"path":"gridLiveView.tierW","equals":5000}]
+        solax: [{"path":"status.online","equals":true},{"path":"target","equals":0}]
+    - when: 21s
+      settle: 34s
+      solaxMode: On
+      expect:
+        # Open loop: the prescribed 800 W of Victron shaving stays, so (800 + active push) / 2 climbs past the cap over
+        # several 10 s polls (-250, then -500). Grid is under the tier, so only the shaving share can request this.
+        grid: [{"path":"gridLiveView.latestPeakShaving","equals":true},{"path":"gridLiveView.batteryW","equals":800}]
+        solax: [{"path":"last","equals":-500},{"path":"previousW","equals":-500},{"path":"target","equals":-500}]
+    - when: 56s
+      inputs: {"load_w":6300,"batt_a":-40}
+      solaxFixture: {"soc":60}
+      settle: 15s
+      expect:
+        grid: [{"path":"gridLiveView.latestPeakShaving","equals":true},{"path":"gridLiveView.batteryW","equals":2000}]
+        solax: [{"path":"status.soc","equals":60},{"path":"last","equals":0},{"path":"target","equals":0}]
+    - when: 72s
+      solaxFixture: {"soc":77}
+      settle: 25s
+      expect:
+        grid: [{"path":"gridLiveView.gridW","lessThan":4500}]
+        solax: [{"path":"last","equals":-500},{"path":"target","equals":-500}]
+    - when: 98s
+      inputs: {"grid_w":500,"load_w":500,"batt_a":0}
+      settle: 24s
+      expect:
+        grid: [{"path":"gridLiveView.latestPeakShaving","equals":false},{"path":"gridLiveView.gridW","lessThan":5010}]
+        solax: [{"path":"last","equals":0},{"path":"target","equals":0}]
+    - when: 123s
+      inputs: {"grid_w":5500,"load_w":5500}
+      settle: 24s
+      expect:
+        outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","greaterThan":5501}]
+        grid: [{"path":"gridLiveView.tierW","equals":5000},{"path":"gridLiveView.gridW","greaterThan":5000},{"path":"gridLiveView.batteryW","equals":0},{"path":"gridLiveView.latestPeakShaving","equals":false}]
+        solax: [{"path":"last","equals":-500},{"path":"target","equals":-500}]
+    - when: 148s
+      inputs: {"grid_w":-700,"load_w":300,"pv_w":1000}
+      settle: 24s
+      expect:
+        grid: [{"path":"gridLiveView.gridW","lessThan":0}]
+        solax: [{"path":"last","equals":0},{"path":"target","equals":0}]
+    - when: 173s
+      controller: {"protection":{"forceChargeEnabled":true,"forceChargeGridW":1353,"forceChargeLimiterEnabled":true,"exportGuardEnabled":false}}
+      inputs: {"grid_w":4720,"load_w":4470,"pv_w":0,"batt_a":5,"soc":40,"consumed_ah":-105}
+      settle: 24s
+      expect:
+        # Even including the 250 W push, unsupported import is below 5000.
+        outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","greaterThan":4721}]
+        grid: [{"path":"gridLiveView.batteryW","equals":-250},{"path":"gridLiveView.latestPeakShaving","equals":false}]
+        solax: [{"path":"last","equals":-250},{"path":"target","equals":-250}]
+    - when: 198s
+      inputs: {"grid_w":6100,"load_w":5410,"batt_v":53,"batt_a":13}
+      settle: 32s
+      expect:
+        # Both charge and tier qualify here; tier requests more than 689 W.
+        outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","greaterThan":6101}]
+        grid: [{"path":"gridLiveView.gridW","greaterThan":6000},{"path":"gridLiveView.batteryW","equals":-689}]
+        solax: [{"path":"stepWrites","greaterThan":1},{"path":"previousW","equals":-500},{"path":"last","equals":-500},{"path":"target","equals":-500}]
