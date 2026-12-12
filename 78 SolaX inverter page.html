@@ -15,7 +15,8 @@
     <label><input type="checkbox" ng-model="solaxConfirmed"> Confirm supervised trial or verified stop</label>
     <md-button ng-disabled="!solaxConfirmed" ng-click="send({topic:'solax-ui',payload:{mode:'On',confirmed:solaxConfirmed}})">On</md-button>
     <p>Restart: {{s.restart.status}}<span ng-if="s.restart.step"> · {{s.restart.step}}</span>
-        <span ng-if="s.restart.message"> — {{s.restart.message}}</span></p>
+        <span ng-if="s.restart.message"> — {{s.restart.message}}</span>
+        <span ng-if="s.restartRequestError && s.restart.message !== s.restartRequestError"> — {{s.restartRequestError}}</span></p>
     <md-button ng-if="s.restartJournalBlocked" ng-disabled="!s.online || s.stale"
         ng-click="solaxRestartAcknowledge()">I verified the inverter is On</md-button>
     <md-button ng-disabled="!s.configured || s.restart.status === 'running' || s.restartLimited || s.restartRecoveryPending"
