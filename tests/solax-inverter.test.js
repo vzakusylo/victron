@@ -169,6 +169,26 @@ test('FC16 allow-list and exact signed lease and release encoding', () => {
     }
 });
 
+test('FC06 allow-list permits only the unlock and System Off/On register values', () => {
+    assert.equal(request(6, 0x00, 1, 2014).toString('hex'), '06000007de');
+    assert.equal(request(6, 0x1c, 1, 0).toString('hex'), '06001c0000');
+    assert.equal(request(6, 0x1c, 1, 1).toString('hex'), '06001c0001');
+    for (let address = 0; address <= 0xffff; address++) {
+        if (address !== 0x00 && address !== 0x1c) assert.throws(() => request(6, address, 1, 2014), /denied/);
+    }
+    for (let value = 0; value <= 0xffff; value++) {
+        if (value !== 2014) assert.throws(() => request(6, 0x00, 1, value), /denied/);
+        if (value !== 0 && value !== 1) assert.throws(() => request(6, 0x1c, 1, value), /denied/);
+    }
+    for (let fc = 0; fc < 256; fc++) {
+        if (fc !== 6) assert.throws(() => request(fc, 0x1c, 1, 0), /denied/);
+    }
+    for (const [address, count, value] of [[0x00, 0, 2014], [0x00, 2, 2014],
+        [0x1c, 1, -1], [0x1c, 1, 2], [0x1c, 1, 1.5]]) {
+        assert.throws(() => request(6, address, count, value), /denied/);
+    }
+});
+
 test('Modbus replies validate transaction, exceptions, lengths and write acknowledgements', () => {
     const read = request(4, 0, 1);
     assert.deepEqual(solaxReply(Buffer.from('0001000000050104020908', 'hex'), 1, 1, read), [2312]);
@@ -178,6 +198,9 @@ test('Modbus replies validate transaction, exceptions, lengths and write acknowl
     const write = request(16, 0x7c, 13, -500);
     assert.equal(solaxReply(Buffer.from('0001000000060110007c000d', 'hex'), 1, 1, write), undefined);
     assert.throws(() => solaxReply(Buffer.from('0001000000060110007d000d', 'hex'), 1, 1, write), /acknowledgement/);
+    const registerWrite = request(6, 0x1c, 1, 0);
+    assert.equal(solaxReply(Buffer.from('0001000000060106001c0000', 'hex'), 1, 1, registerWrite), undefined);
+    assert.throws(() => solaxReply(Buffer.from('0001000000060106001c0001', 'hex'), 1, 1, registerWrite), /acknowledgement/);
 });
 
 test('slow incremental control clamps, unwinds and backs off on export', () => {
