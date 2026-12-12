@@ -32,7 +32,8 @@ test('high-resolution plots match legacy projection and cache only eligible row 
         Object.defineProperty(row, 4, { get() { projections++; return watts; } });
         return row;
     };
-    const control = loadNode(file, helper + '\nreturn gridLiveHighResolution(msg.model);');
+    const sourceWithProbe = helper + '\nreturn msg.model ? gridLiveHighResolution(msg.model) : globalThis.gridLivePlotCache;';
+    const control = loadNode(file, sourceWithProbe);
     const reference = loadNode(file, `${legacyHighResolution}\nreturn legacyHighResolution(msg.model);`);
     const HOUR = 3600000;
     const hour = start + 30000;
@@ -49,14 +50,14 @@ test('high-resolution plots match legacy projection and cache only eligible row 
     state.previous.over = false;
     model.end = hour;
     compare(0);
-    assert.equal(control.context.get('gridLivePlotCache'), undefined);
+    assert.equal(control.run({}).result, undefined);
     state.previous.over = true;
     model.end += HOUR;
     compare(7170);
     for (let second = 3570; second < 3600; second++) state.current.rows.push(tracked(second));
     compare(30);
     compare(0);
-    const cache = control.context.get('gridLivePlotCache');
+    const cache = control.run({}).result;
     assert.ok(cache instanceof WeakMap);
     const closed = state.current;
     assert.deepEqual(cache.get(closed.rows), { count: 3600, plot: reference.run({ model }).result[1].plot });
@@ -67,8 +68,16 @@ test('high-resolution plots match legacy projection and cache only eligible row 
     compare(2);
     state.previous = { ...closed, rows: [...closed.rows.slice(0, -1), tracked(3598)] };
     compare(3600);
-    assert.deepEqual(control.context.data, { gridLiveSeconds: state, gridLivePlotCache: cache });
+    assert.deepEqual(control.context.data, { gridLiveSeconds: state });
     assert.deepEqual(Reflect.ownKeys(cache), []);
+
+    const restarted = loadNode(file, sourceWithProbe);
+    const persisted = { gridLiveSeconds: state, gridLivePlotCache: {} };
+    for (const [key, value] of Object.entries(persisted)) restarted.context.set(key, value);
+    assert.equal(restarted.run({}).result, undefined);
+    assert.deepEqual(restarted.run({ model }).result, reference.run({ model }).result);
+    assert.notEqual(restarted.run({}).result, cache);
+    assert.deepEqual(restarted.context.data, persisted);
 });
 
 test('fixed-clock recording and controller output match legacy across hourly rollover', () => {
