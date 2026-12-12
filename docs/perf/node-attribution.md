@@ -1,14 +1,18 @@
 # Function attribution on the GX
 
 The Health table ranks the top 15 Function nodes by **sync ms**. This is monotonic
-wall time in the handler and its measured promise continuations, excluding the time
-suspended on I/O. It can include synchronous native work, blocking storage, and GC;
-it is not OS CPU time. **Sync share** divides by all measured node sync time, not by
-process time. **Elapsed ms** includes waits and can overlap other handlers' elapsed
-time. It remains `totalMs` in the logs for compatibility; `syncMs` is a new cumulative
-counter. Uninstrumented callbacks (for example, raw socket or timer callbacks and
-background work after the handler has settled) are not measured. Promise attribution
-is best effort: work started by a handler and run before it settles can be counted.
+wall time in the handler and its explicitly measured continuations, excluding
+waits and nested wrapped handlers. It can include synchronous native work, blocking
+storage, and GC; it is not OS CPU time. **Sync share** divides by all measured node
+sync time, not by process time. **Elapsed ms** (`totalMs` in the logs) includes waits
+in the handler and can overlap other handlers. Work handed off to an uninstrumented
+async helper, timer, socket callback or detached task is not measured past handoff.
+SolaX marks its own suspension and resumption around native awaits without adding
+process-wide promise hooks. Sync counters are posted as segments end, so a snapshot
+can include sync time before any call has completed. A call crossing a counter
+reset contributes only its post-reset sync segments, not its completed-call or
+elapsed sample. The daily JSONL keeps all tracked node rows (up to 100), capped at
+4 MB per day.
 Set `PERF_NODES_ENABLED=false` to turn off handler measurement and new snapshots.
 
 The Health sampler logs a stall when its one-second timer is **over one second late**.

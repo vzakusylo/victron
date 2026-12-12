@@ -26,7 +26,7 @@ const fs = require('fs');
 const path = require('path');
 const { isDeepStrictEqual } = require('node:util');
 const { expand, includesOf } = require('./includes');
-const { wrapNode, needsAsyncPerf, perfLib, perfAsyncLib } = require('./perf/wrap-node');
+const { wrapNode, perfLib } = require('./perf/wrap-node');
 
 const ROOT = path.resolve(__dirname, '..');
 const FLOWS = path.join(ROOT, 'flows.json');
@@ -77,8 +77,6 @@ function listSources() {
             text = text.slice(declaration[0].length);
         }
         const expanded = expand(text, ROOT);
-        // Await inside an included background helper does not make the message handler async.
-        const perfAsync = kind === '.js' && needsAsyncPerf(text);
         return {
             file,
             number: m[1],
@@ -86,9 +84,8 @@ function listSources() {
             type: kind === '.html' ? 'ui_template' : 'function',
             prop: SOURCE_PROPERTIES[kind],
             // `// #include lib/…js` lines are replaced by the file's text (tools/includes.js)
-            text: normalize(kind === '.js' ? wrapNode(expanded, m[2], perfAsync) : expanded),
+            text: normalize(kind === '.js' ? wrapNode(expanded, m[2]) : expanded),
             libs,
-            perfAsync,
             noReplay,
             bypassExec,
             replaceExec,
@@ -111,8 +108,7 @@ function nodesFor(flows, source) {
 
 function sourceLibs(source, node) {
     if (source.prop !== 'func') return source.libs;
-    const libs = (source.libs ?? node.libs ?? []).filter(lib => lib.var !== perfLib.var && lib.var !== perfAsyncLib.var);
-    return source.perfAsync ? [...libs, perfLib, perfAsyncLib] : [...libs, perfLib];
+    return [...(source.libs ?? node.libs ?? []).filter(lib => lib.var !== perfLib.var && lib.var !== '__perfV8'), perfLib];
 }
 
 const GRID_TELEMETRY_CACHE = 'grid-telemetry-cache-01';

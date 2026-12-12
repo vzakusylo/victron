@@ -105,7 +105,7 @@ async function sampleRemote(durationS, intervalS) {
         const memoryKiB = memoryStatus(fs.readFileSync(`/proc/${p.pid}/status`, 'utf8'));
         if (memoryKiB.VmRSS === undefined) throw new Error('Missing VmRSS for Node-RED');
         const stateBytes = offset % 600 === 0 ? stateSizes(fs, '/data/home/nodered') : undefined;
-        console.log(JSON.stringify({ atS, at, pid: p.id, cpuTicks: p.cpuTicks, rssKiB: memoryKiB.VmRSS,
+        console.log(JSON.stringify({ atS, at, pid: Number(p.pid), cpuTicks: p.cpuTicks, rssKiB: memoryKiB.VmRSS,
             memoryKiB, stateBytes, children: descendants(processes, p.pid), adminTtfbMs: await probe() }));
     }
 }

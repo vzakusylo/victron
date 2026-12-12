@@ -235,18 +235,18 @@ test('fixture fake SMTP failure is reported by the unchanged alert function with
     assert.ok(result.warnings.some(warning => warning.includes('mail not sent')));
 });
 
-test('fixture startup payback defaults satisfy the unchanged statistics parser', async () => {
+test('fixture startup payback defaults satisfy the unchanged statistics parser', () => {
     const files = fixtureFiles();
     const flows = JSON.parse(files.get('nodered/.node-red/flows.json'));
     const payback = loadNode('fixture payback', flows.find(n => n.name === 'Payback model').func,
-        undefined, { __perfProcess: { hrtime: process.hrtime }, __perfV8: require('node:v8') });
+        undefined, { __perfProcess: { hrtime: process.hrtime } });
     const result = payback.run({
         topic: 'read',
         payload: '@@CFG\n' + files.get('nodered/grid-control-config/payback.json') +
             '@@ELV\n' + files.get('nodered/grid-control-config/elvenett-statistics.json') + '@@END\n'
     });
     assert.deepEqual(result.warnings, []);
-    assert.ok((await result.result)[0]);
+    assert.ok(result.result[0]);
 });
 
 test('fixture network identities, node IDs and credentials are fake or present in non-fixture HEAD', t => {

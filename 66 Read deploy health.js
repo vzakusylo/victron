@@ -87,7 +87,8 @@ const total = all.reduce((sum, [, entry]) => sum + entry.totalMs, 0);
 const syncTotal = all.reduce((sum, [, entry]) => sum + (entry.syncMs ?? 0), 0);
 const rows = all.sort((a, b) => (b[1].syncMs ?? 0) - (a[1].syncMs ?? 0) || b[1].totalMs - a[1].totalMs)
     .map(([name, entry]) => ({
-        name, ...entry, avgMs: entry.totalMs / entry.calls, share: total ? 100 * entry.totalMs / total : 0,
+        name, ...entry, avgMs: entry.calls ? entry.totalMs / entry.calls : undefined,
+        share: total ? 100 * entry.totalMs / total : 0,
         syncShare: syncTotal && entry.syncMs !== undefined ? 100 * entry.syncMs / syncTotal : undefined
     }));
 const perf = {

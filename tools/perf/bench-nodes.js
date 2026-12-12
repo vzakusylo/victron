@@ -2,18 +2,15 @@
 
 // Run with node --expose-gc tools/perf/bench-nodes.js for retained heap after GC.
 const { performance } = require('node:perf_hooks');
-const { readFileSync } = require('node:fs');
-const { join } = require('node:path');
-const { loadNode: loadSource, readSource, ROOT } = require('../../tests/harness');
-const { needsAsyncPerf, wrapNode } = require('./wrap-node');
+const { loadNode: loadSource, readSource } = require('../../tests/harness');
+const { wrapNode } = require('./wrap-node');
 
 const instrument = process.argv.includes('--instrumented');
 const perfProcess = { hrtime: process.hrtime };
 function loadNode(file) {
     if (!instrument) return loadSource(file);
-    const asyncPerf = needsAsyncPerf(readFileSync(join(ROOT, file), 'utf8'));
-    return loadSource(file, wrapNode(readSource(file), file.replace(/^\d\d |\.js$/g, ''), asyncPerf),
-        undefined, { __perfProcess: perfProcess, __perfV8: require('node:v8') });
+    return loadSource(file, wrapNode(readSource(file), file.replace(/^\d\d |\.js$/g, '')),
+        undefined, { __perfProcess: perfProcess });
 }
 
 process.env.TZ = 'Europe/Oslo';

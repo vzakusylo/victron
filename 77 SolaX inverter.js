@@ -14,6 +14,11 @@ const modes = ['Off', 'Test', 'On'];
 const summaryMs = 60000;
 const timeoutSummaryMs = 300000;
 const now = Date.now();
+const solaxTrace = typeof __perfAsyncTrace === 'undefined' ? null : __perfAsyncTrace;
+function solaxPause(value) {
+    solaxTrace?.pause();
+    return value;
+}
 const ioClock = () => solaxPerf.performance.now();
 function reportSlowConfig(action, started) {
     const ms = ioClock() - started;
@@ -108,9 +113,12 @@ if (msg.topic === 'solax-history') {
     const date = msg.payload?.date ?? today;
     const payload = { date, today, requestId: msg.payload?.requestId, points: [] };
     try {
-        await runtime.historyWrite;
-        payload.points = await solaxReadHistory(fs.promises, historyDir, date, warning => node.warn(warning));
+        await solaxPause(runtime.historyWrite);
+        solaxTrace?.resume();
+        payload.points = await solaxPause(solaxReadHistory(fs.promises, historyDir, date, warning => node.warn(warning)));
+        solaxTrace?.resume();
     } catch (error) {
+        solaxTrace?.resume();
         node.warn(`SolaX history read: ${error.message}`);
         payload.error = 'Could not read SolaX history.';
     }
@@ -158,24 +166,36 @@ const exchange = (fc, address, count, watts) =>
 const hasLease = () => Date.now() < runtime.leaseUntil;
 let releaseAttempted = false;
 async function write(watts) {
-    if (watts === null) releaseAttempted = true;
-    node.log(`SolaX write attempt ${watts === null ? 'release' : `${watts} W`}`);
-    try { await exchange(16, SOLAX_WRITE_ADDRESS, SOLAX_WRITE_COUNT, watts); }
-    finally {
-        // A lost acknowledgement may still leave a lease. Bound release retries from the end of the attempt.
-        if (watts !== null) runtime.leaseUntil = Date.now() + SOLAX.leaseS * 1000;
+    try {
+        if (watts === null) releaseAttempted = true;
+        node.log(`SolaX write attempt ${watts === null ? 'release' : `${watts} W`}`);
+        try { await solaxPause(exchange(16, SOLAX_WRITE_ADDRESS, SOLAX_WRITE_COUNT, watts)); }
+        finally {
+            solaxTrace?.resume();
+            // A lost acknowledgement may still leave a lease. Bound release retries from the end of the attempt.
+            if (watts !== null) runtime.leaseUntil = Date.now() + SOLAX.leaseS * 1000;
+        }
+        if (watts === null) runtime.leaseUntil = 0;
+        runtime.lastCommand = { watts, at: Date.now() };
+    } finally {
+        // The caller resumes in its own microtask.
+        solaxTrace?.pause();
     }
-    if (watts === null) runtime.leaseUntil = 0;
-    runtime.lastCommand = { watts, at: Date.now() };
 }
 try {
-    if (hasLease() && runtime.mode !== 'On') await write(null);
+    if (hasLease() && runtime.mode !== 'On') {
+        await write(null);
+        solaxTrace?.resume();
+    }
     if (now < runtime.next) return;
     runtime.next = runtime.next && now - runtime.next < SOLAX.cadenceMs
         ? runtime.next + SOLAX.cadenceMs : now + SOLAX.cadenceMs;
-    const input = await exchange(4, 0, 0x26);
-    const remote = await exchange(4, 0x100, 14);
-    const holding = await exchange(3, 0x8b, 7);
+    const input = await solaxPause(exchange(4, 0, 0x26));
+    solaxTrace?.resume();
+    const remote = await solaxPause(exchange(4, 0x100, 14));
+    solaxTrace?.resume();
+    const holding = await solaxPause(exchange(3, 0x8b, 7));
+    solaxTrace?.resume();
     runtime.state = { ...solaxDecode(input, remote, holding), online: true, at: Date.now() };
     const last = runtime.lastCommand;
     const previousW = last && Date.now() - last.at < SOLAX.leaseS * 1000 &&
@@ -189,10 +209,17 @@ try {
     if (runtime.stopped) return;
     runtime.previewW = runtime.mode === 'Test'
         ? solaxDecision({ ...inputState, mode: 'On', previousW: runtime.previewW ?? 0 }) : null;
-    if (watts !== null) await write(watts);
-    if (!runtime.stopped && hasLease() && (runtime.mode !== 'On' || watts === null)) await write(null);
+    if (watts !== null) {
+        await write(watts);
+        solaxTrace?.resume();
+    }
+    if (!runtime.stopped && hasLease() && (runtime.mode !== 'On' || watts === null)) {
+        await write(null);
+        solaxTrace?.resume();
+    }
     runtime.failures = 0;
 } catch (error) {
+    solaxTrace?.resume();
     if (!runtime.stopped) {
         reportProblem(error, 'SolaX communication');
         if (runtime.state.online !== false) runtime.state = { ...runtime.state, online: false };
@@ -200,10 +227,14 @@ try {
         runtime.next = Date.now() + SOLAX.cadenceMs * Math.min(6, runtime.failures);
         if (hasLease() && !releaseAttempted) {
             try { await write(null); }
-            catch (releaseError) { reportProblem(releaseError, 'SolaX release failed; relying on lease'); }
+            catch (releaseError) {
+                solaxTrace?.resume();
+                reportProblem(releaseError, 'SolaX release failed; relying on lease');
+            }
         }
     }
 } finally {
+    solaxTrace?.resume();
     runtime.busy = false;
     publish();
 }

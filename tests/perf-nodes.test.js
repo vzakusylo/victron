@@ -2,10 +2,9 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const v8 = require('node:v8');
 const vm = require('node:vm');
 const { loadNode } = require('./harness');
-const { wrapNode } = require('../tools/perf/wrap-node');
+const { hasTopLevelAwait, wrapNode } = require('../tools/perf/wrap-node');
 
 test('wrapper preserves returns, sends and errors while timing each invocation', () => {
     let ns = 0n;
@@ -26,28 +25,58 @@ test('wrapper preserves returns, sends and errors while timing each invocation',
     assert.equal(clock.perfNodes.nodes.example.calls, 4);
 });
 
-test('wrapper excludes overlapping waits and counts nested continuations in a Node-RED-like VM', async () => {
+test('scope check ignores comments, strings and nested awaits and disabled profiling preserves ordering', async () => {
+    const body = `
+        // await msg.pending;
+        const label = 'await';
+        async function nested() { await msg.pending; }
+        node.send({ label });
+        return msg.result;
+    `;
+    assert.equal(hasTopLevelAwait(body), false);
+    assert.equal(hasTopLevelAwait('return await msg.pending;'), true);
+    assert.equal(hasTopLevelAwait('for await (const x of msg.values) node.send(x);'), true);
+    const noClock = { hrtime: { bigint: assert.fail } };
+    const sync = loadNode('', wrapNode(body, 'sync'), undefined, { __perfProcess: noClock });
+    const msg = { result: {} };
+    const call = sync.run(msg, { env: { PERF_NODES_ENABLED: 'false' } });
+    assert.equal(call.result, msg.result);
+    assert.deepEqual(call.sent, [{ label: 'await' }]);
+
+    const order = [];
+    const source = 'msg.order.push("before"); await 0; msg.order.push("after");';
+    const handler = vm.runInNewContext(`(async msg => { ${wrapNode(source, 'async')} })`,
+        { __perfProcess: noClock, env: { get: () => 'false' } });
+    const pending = handler({ order });
+    order.push('caller');
+    await pending;
+    order.push('settled');
+    assert.deepEqual(order, ['before', 'caller', 'after', 'settled']);
+});
+
+test('handler-local tracing excludes overlapping waits and counts both sides of a rejection', async () => {
     let ns = 0n;
     const clock = { hrtime: { bigint: () => ns } };
     function handler(name) {
         return vm.runInNewContext(`(async msg => { ${wrapNode(`
-            async function nested() {
-                mark(1);
-                try { await msg.pending; }
-                catch { mark(2); }
-                mark(3);
-            }
-            await nested();
+            mark(1);
+            __perfAsyncTrace.pause();
+            try { await msg.pending; }
+            catch { __perfAsyncTrace.resume(); mark(2); }
+            __perfAsyncTrace.resume();
+            mark(3);
             mark(4);
             return msg;
-        `, name)} })`, { __perfProcess: clock, __perfV8: v8, env: { get: () => undefined },
+        `, name)} })`, { __perfProcess: clock, env: { get: () => undefined },
             mark: ms => { ns += BigInt(ms) * 1000000n; } });
     }
     let reject, resolve;
     const msg = { pending: new Promise((_, no) => { reject = no; }) };
     const a = handler('async node')(msg);
     const b = handler('other node')({ pending: new Promise(yes => { resolve = yes; }) });
-    assert.equal(clock.perfNodes, undefined);
+    assert.equal(clock.perfActiveTrace, undefined);
+    assert.equal(clock.perfNodes.nodes['async node'].syncMs, 1);
+    assert.equal(clock.perfNodes.nodes['async node'].calls, 0);
     ns = 2000000000n;
     reject(Error('test'));
     assert.equal(await a, msg);
@@ -64,8 +93,9 @@ test('wrapper excludes overlapping waits and counts nested continuations in a No
 test('long SolaX wait is not a stall candidate but its long resumed code is', async () => {
     let time = 0n, release;
     const clock = { hrtime: { bigint: () => time } };
-    const handler = vm.runInNewContext(`(async msg => { ${wrapNode('await msg.wait; msg.block();', 'SolaX inverter')} })`,
-        { __perfProcess: clock, __perfV8: v8, env: { get: () => undefined } });
+    const body = '__perfAsyncTrace.pause(); await msg.wait; __perfAsyncTrace.resume(); msg.block();';
+    const handler = vm.runInNewContext(`(async msg => { ${wrapNode(body, 'SolaX inverter')} })`,
+        { __perfProcess: clock, env: { get: () => undefined } });
     const wait = new Promise(resolve => { release = resolve; });
     const pending = handler({ wait, block: () => { time += 1100000000n; } });
     time = 8000000000n;
@@ -75,28 +105,48 @@ test('long SolaX wait is not a stall candidate but its long resumed code is', as
         [['SolaX inverter', 8000000000n, 9100000000n]]);
 });
 
-test('wrapper includes async iterator cleanup but excludes callbacks after the handler settles', async () => {
-    let ms = 0, release;
-    const clock = { hrtime: { bigint: () => BigInt(ms) * 1000000n } };
-    const wait = new Promise(resolve => { release = resolve; });
-    const source = wrapNode(`
-        msg.detached.then(msg.mark);
-        for await (const value of msg.iterator) { msg.mark(value); break; }
-        return msg.result;
-    `, 'history');
-    const handler = vm.runInNewContext(`(async msg => { ${source} })`,
-        { __perfProcess: clock, __perfV8: v8, env: { get: () => undefined } });
-    const iterator = {
-        [Symbol.asyncIterator]() { return this; },
-        async next() { ms += 2; return { value: 3, done: false }; },
-        async return() { ms += 5; return { done: true }; }
-    };
-    const result = handler({ detached: wait, iterator, mark: (value = 100) => { ms += value; }, result: 42 });
-    assert.equal(await result, 42);
+test('nested wrapped handlers each get exclusive sync time', () => {
+    let ms = 0;
+    const clock = { hrtime: { bigint: () => BigInt(ms * 1000000) } };
+    const b = loadNode('', wrapNode('msg.mark(10);', 'B'), undefined, { __perfProcess: clock });
+    const a = loadNode('', wrapNode('msg.mark(0.25); msg.child(); msg.mark(0.75);', 'A'), undefined,
+        { __perfProcess: clock });
+    const mark = n => { ms += n; };
+    a.run({ mark, child: () => b.run({ mark }, { now: 1 }) }, { now: 1 });
+    assert.equal(clock.perfNodes.nodes.A.syncMs, 1);
+    assert.equal(clock.perfNodes.nodes.A.totalMs, 11);
+    assert.equal(clock.perfNodes.nodes.B.syncMs, 10);
+});
+
+test('Health sees sync segments before settlement and excludes pre-reset time after resumption', async () => {
+    let elapsed = 0, wall = 100, release;
+    const clock = { hrtime: { bigint: () => BigInt(elapsed) * 1000000n } };
+    const handler = vm.runInNewContext(`(async msg => { ${wrapNode(`
+        msg.mark(500);
+        __perfAsyncTrace.pause();
+        await msg.wait;
+        __perfAsyncTrace.resume();
+        msg.mark(3);
+    `, 'pending')} })`, { __perfProcess: clock, env: { get: () => undefined }, Date: { now: () => wall } });
+    const health = loadNode('66 Read deploy health.js', undefined, undefined,
+        { __perfProcess: clock, fs: { lstatSync: () => undefined } });
+    const healthOpts = () => ({ now: wall, env: { PERF_NODES_ENABLED: 'false' } });
+    const snapshot = () => health.run({ topic: 'health', error: { message: 'ENOENT' } }, healthOpts()).result.payload.perf;
+    const pending = handler({ mark: ms => { elapsed += ms; }, wait: new Promise(resolve => { release = resolve; }) });
+    const before = snapshot();
+    assert.equal(before.rows[0].syncMs, 500);
+    assert.equal(before.rows[0].calls, 0);
+    wall = 700;
+    health.run({ topic: 'perf-reset' }, healthOpts());
+    assert.deepEqual(snapshot().rows, []);
+    elapsed = 5000;
     release();
-    await wait;
-    assert.equal(ms, 110);
-    assert.equal(clock.perfNodes.nodes.history.syncMs, 10);
+    await pending;
+    const after = snapshot();
+    assert.equal(after.since, 700);
+    assert.equal(after.rows[0].syncMs, 3);
+    assert.equal(after.rows[0].calls, 0);
+    assert.equal(after.rows[0].totalMs, 0);
 });
 
 test('counters cap unique nodes and roll over after 24 hours', () => {

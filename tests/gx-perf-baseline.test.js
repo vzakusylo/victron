@@ -6,9 +6,11 @@ const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 const { PassThrough } = require('node:stream');
 const { collect, descendants, markdown, memoryStatus, parseArgs, parseStat, sampleDelayMs, samplerTimeoutMs } =
     require('../tools/gx/perf-baseline');
+const { correlate } = require('../tools/perf/correlate');
 
 const env = { GX_SSH_HOST: 'root@gx.example', GX_SSH_KEY_PATH: 'private-test-key-path' };
 
@@ -68,6 +70,66 @@ test('streams a verified SSH run and reports CPU, RSS slope, spawns and percenti
         adminTtfbMsP50: 6, adminTtfbMsP95: 100
     });
     assert.match(markdown(summary), /\| complete \| 5\.00 \| 103\.00 \| 106\.00 \| 360\.00 \| 90\.00 \| 96\.00 \|/);
+});
+
+test('real sampler output passes streamed validation and joins numeric-PID perf snapshots', async t => {
+    let ms = 0;
+    const at = Date.UTC(2026, 11, 12);
+    const modules = {
+        'node:fs': {
+            readdirSync: file => file === '/proc' ? ['123'] : [],
+            readFileSync: file => {
+                if (file === '/proc/123/stat') {
+                    const fields = Array(20).fill(0);
+                    fields[0] = 'S';
+                    fields[1] = 5;
+                    fields[11] = 13 + ms / 1000;
+                    fields[12] = 7;
+                    fields[19] = 456;
+                    return `123 (node-red) ${fields.join(' ')}`;
+                }
+                assert.equal(file, '/proc/123/status');
+                return 'VmRSS:\t100 kB\n';
+            }
+        },
+        'node:child_process': { execFileSync: () => '100\n' },
+        'node:perf_hooks': { performance: { now: () => ms } },
+        perf_hooks: { performance: { now: () => ms } },
+        http: { request: (_, callback) => ({
+            on() {},
+            end() {
+                const response = Object.assign(new EventEmitter(), { statusCode: 200, resume() {} });
+                callback(response);
+                response.emit('end');
+            }
+        }) }
+    };
+    const output = outputPath(t);
+    const result = await collect({ minutes: 1, output }, env, fakeSsh((child, _, input) => {
+        const remote = { env: {}, exitCode: 0 };
+        const records = [];
+        vm.runInNewContext(input, {
+            process: remote, console: { log: line => records.push(line), error: line => child.stderr.write(line) },
+            require: name => modules[name], Date: { now: () => at + ms },
+            setTimeout: (callback, delay) => {
+                if (delay === 5000) return 1; // Admin API request timeout, not the sample interval.
+                ms += delay;
+                queueMicrotask(callback);
+            }, clearTimeout() {}
+        }).then(() => {
+            child.stdout.end(records.join('\n') + '\n');
+            child.emit('close', remote.exitCode);
+        });
+    }));
+    assert.equal(result.samples[0].pid, 123);
+    assert.equal(result.samples.length, 7);
+    const wire = fs.readFileSync(output, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    const snapshots = [0, 60].map(sec => ({ at: at + sec * 1000, pid: 123, since: at,
+        nodes: [{ name: 'SolaX inverter', syncMs: sec }] }));
+    const [window] = correlate(wire, snapshots);
+    assert.equal(window.process.samples, 7);
+    assert.equal(window.process.cpuPct, 1);
+    assert.deepEqual(window.nodes, [{ name: 'SolaX inverter', syncMs: 60 }]);
 });
 
 test('writes samples before SSH disconnects and returns a partial summary even for one sample', async t => {

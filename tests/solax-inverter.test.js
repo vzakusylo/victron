@@ -8,6 +8,7 @@ const { solaxDecision, solaxDecisionDetail } = require('../lib/solax/control');
 const { solaxHistoryDay, solaxHistorySample, solaxAppendHistory, solaxReadHistory } = require('../lib/solax/history');
 const { loadNode, readSource, ROOT } = require('./harness');
 const { expand } = require('../tools/includes');
+const { wrapNode } = require('../tools/perf/wrap-node');
 
 const now = 100000;
 const state = { online: true, at: now, runMode: 2, useMode: 0, soc: 77, batteryV: 378.7 };
@@ -399,37 +400,79 @@ test('dashboard navigates calendar days, ignores superseded replies and preserve
     assert.equal(scope.solaxStatus, status);
 });
 
-test('busy and not-due ticks coalesce unchanged status but publish fresh telemetry, stale and offline', async () => {
+test('busy and not-due ticks coalesce unchanged status but publish fresh telemetry, stale and offline', async t => {
     const model = loadSolax();
+    const flowSet = t.mock.method(model.flow, 'set');
+    const nodeStatus = t.mock.fn();
     let fail;
     const runtime = { mode: 'Off', state: { online: true, at: now, gridV: 230 }, next: now + 31000,
         failures: 0, client: { takeStats: emptyStats, exchange: () => new Promise((_, reject) => { fail = reject; }) } };
     model.context.set('solaxRuntime', runtime);
-    const tick = offset => model.run({ topic: 'solax-tick' }, { now: now + offset });
+    const tick = offset => {
+        flowSet.mock.resetCalls();
+        nodeStatus.mock.resetCalls();
+        return model.run({ topic: 'solax-tick' }, { now: now + offset, onStatus: nodeStatus });
+    };
+    function effects(call, count) {
+        assert.equal(call.sent.length, count);
+        assert.equal(flowSet.mock.callCount(), count);
+        assert.equal(nodeStatus.mock.callCount(), count);
+        if (count) {
+            assert.deepEqual(flowSet.mock.calls[0].arguments, ['solaxStatus', call.sent[0].payload]);
+            assert.equal(nodeStatus.mock.calls[0].arguments[0], call.status);
+        }
+    }
     const first = tick(0);
     assert.equal(first.sent[0].payload.gridV, 230);
-    assert.equal(tick(1000).sent.length, 0);
+    effects(first, 1);
+    effects(tick(1000), 0);
     runtime.state = { ...runtime.state, gridV: 231 };
     assert.equal(tick(2000).sent[0].payload.gridV, 231);
     runtime.busy = true;
-    assert.equal(tick(30000).sent.length, 0);
-    assert.equal(tick(30001).sent[0].payload.stale, true);
+    effects(tick(30000), 0);
+    const stale = tick(30001);
+    assert.equal(stale.sent[0].payload.stale, true);
+    effects(stale, 1);
     runtime.busy = false;
     const poll = tick(31000);
-    assert.equal(tick(32000).sent.length, 0);
+    effects(tick(32000), 0);
     fail(Error('Socket closed'));
     await poll.result;
     assert.equal(poll.sent[0].payload.online, false);
-    assert.equal(tick(33000).sent.length, 0);
+    effects(poll, 1);
+    effects(tick(33000), 0);
     const laterPoll = tick(59000);
     const minute = tick(60000);
-    assert.equal(minute.sent.length, 0);
+    effects(minute, 0);
     assert.match(minute.logs.at(-1), /exchanges=0 p95Ms=- maxMs=- timeouts=0 reconnects=0$/);
     fail(Error('Socket closed'));
     await laterPoll.result;
 });
 
-test('Modbus summary drains durations, timeout count and reconnects without changing the timeout', async () => {
+test('node 77 uses a 4000 ms timer for its first Modbus exchange', async () => {
+    let ms = 0;
+    const clock = { hrtime: { bigint: () => BigInt(ms) * 1000000n } };
+    const socket = Object.assign(new EventEmitter(), { destroy() {}, write() { ms += 2; } });
+    const source = `return (async () => { ${wrapNode(readSource('77 SolaX inverter.js'), 'SolaX inverter')}\n })();`;
+    const model = loadNode('77 SolaX inverter.js', source, undefined, {
+        net: { createConnection: () => socket }, solaxPerf: { performance: { now: () => ms } }, __perfProcess: clock,
+        fs: { readFileSync: () => '{"mode":"Off"}', promises: historyDisk() }
+    });
+    const call = model.run({ topic: 'solax-tick' }, { now, env: { VICTRON_SOLAX_HOST: 'fixture' },
+        onStatus: () => { ms += 3; } });
+    assert.deepEqual(call.timers.map(timer => timer.ms), [4000]);
+    const row = clock.perfNodes.nodes['SolaX inverter'];
+    assert.equal(row.syncMs, 2);
+    assert.equal(row.calls, 0);
+    ms += 4000;
+    call.timers[0].cb();
+    await call.result;
+    assert.match(call.warnings[0], /1 timeout/);
+    assert.equal(row.syncMs, 5);
+    assert.equal(row.totalMs, 4005);
+});
+
+test('Modbus summary drains durations, timeout count and reconnects', async () => {
     let clock = 0, timer, socket, frame;
     const net = { createConnection() {
         socket = new EventEmitter();
@@ -455,7 +498,6 @@ test('Modbus summary drains durations, timeout count and reconnects without chan
     }
     let pending = client.exchange(read);
     ({ cb: timer } = call.timers.at(-1));
-    assert.equal(call.timers.at(-1).ms, 4000);
     clock += 4000;
     timer();
     await assert.rejects(pending, { code: 'SOLAX_TIMEOUT' });
