@@ -83,6 +83,8 @@
         solax:
           - path: target
             equals: -500
+          - path: status.runMode
+            equals: 20
     - when: 148s
       settle: 24s
       solaxFixture: {"batteryDecivolts":3700}

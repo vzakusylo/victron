@@ -16,8 +16,8 @@ const grid = { at: now, budgetW: 2000, measuredW: 3300 };
 const decide = (input = {}) => solaxDecision({ mode: 'On', now, state, grid, ...input });
 
 test('Normal and Normal (R) can push or hold; Idle and Standby cannot push', () => {
-    const detail = (runMode, measuredW) => solaxDecisionDetail({
-        mode: 'On', now, state: { ...state, runMode }, grid: { ...grid, measuredW }
+    const detail = (runMode, measuredW, previousW = 0) => solaxDecisionDetail({
+        mode: 'On', now, state: { ...state, runMode }, grid: { ...grid, measuredW }, previousW
     });
     for (const runMode of [2, 20]) {
         assert.deepEqual(detail(runMode, 3300), { watts: -250 });
@@ -25,6 +25,7 @@ test('Normal and Normal (R) can push or hold; Idle and Standby cannot push', () 
     }
     for (const runMode of [9, 10]) {
         assert.deepEqual(detail(runMode, 3300), { watts: 0, reason: 'inverter not Normal' });
+        assert.deepEqual(detail(runMode, 3300, -250), { watts: 0, reason: 'inverter not Normal' });
     }
 });
 const request = solaxRequest;
