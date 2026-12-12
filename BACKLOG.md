@@ -433,6 +433,9 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
+- **SX11** — #300, `d#314 · i#161`. Recognize SolaX run mode 20 (Normal (R)), so push can resume from a
+  0 W remote lease when the existing guards pass. The Test GX fixture reports mode 20 during the lease.
+
 - **PERF-ATTRIBUTION** — #297, `d#312 · i#159`. Separate Function sync time from waits, log UTC stall candidates,
   and correlate sync time with process CPU/RSS offline. SolaX coalesces unchanged status and reports link latency
   and slow settings I/O while preserving #296 control and history. Synthetic node 01 profiling put dashboard

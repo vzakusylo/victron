@@ -58,12 +58,12 @@ class Fixture:
                 self.history.append(dict(watts=watts, at=now))
                 del self.history[:-4]
                 return pdu[:5]
+            leased = time.monotonic() < self.until
             if (fc, address, count) == (4, 0, 0x26):
-                values = {0: 2312, 1: 8, 2: 190, 7: 5002, 8: 15, 9: 2,
+                values = {0: 2312, 1: 8, 2: 190, 7: 5002, 8: 15, 9: 20 if leased else 2,
                           0x14: self.battery_decivolts, 0x15: 0xfff5, 0x16: 0xfe43,
                           0x1c: self.soc, 0x24: 15, 0x25: 15}
             elif (fc, address, count) == (4, 0x100, 14):
-                leased = time.monotonic() < self.until
                 watts = self.target if leased else 0
                 values = {0: int(leased), 1: int(not leased),
                           2: watts & 65535, 3: (watts >> 16) & 65535}
