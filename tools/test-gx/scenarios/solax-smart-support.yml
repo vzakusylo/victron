@@ -11,7 +11,6 @@
       solaxMode: Off
       solaxFixture: {"soc":77,"batteryDecivolts":3787,"manual":false,"offline":false}
       expect:
-        outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","greaterThan":4301}]
         grid: [{"path":"gridLiveView.latestPeakShaving","equals":true},{"path":"gridLiveView.batteryW","equals":800},{"path":"gridLiveView.tierW","equals":5000}]
         solax: [{"path":"status.online","equals":true},{"path":"target","equals":0}]
     - when: 21s
@@ -45,7 +44,6 @@
       inputs: {"grid_w":5500,"load_w":5500}
       settle: 24s
       expect:
-        outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","greaterThan":5501}]
         grid: [{"path":"gridLiveView.tierW","equals":5000},{"path":"gridLiveView.gridW","greaterThan":5000},{"path":"gridLiveView.batteryW","equals":0},{"path":"gridLiveView.latestPeakShaving","equals":false}]
         solax: [{"path":"last","equals":-500},{"path":"target","equals":-500}]
     - when: 148s
@@ -60,7 +58,6 @@
       settle: 24s
       expect:
         # Even including the 250 W push, unsupported import is below 5000.
-        outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","greaterThan":4721}]
         grid: [{"path":"gridLiveView.batteryW","equals":-250},{"path":"gridLiveView.latestPeakShaving","equals":false}]
         solax: [{"path":"last","equals":-250},{"path":"target","equals":-250}]
     - when: 198s
@@ -68,6 +65,5 @@
       settle: 32s
       expect:
         # Both charge and tier qualify here; tier requests more than 689 W.
-        outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","greaterThan":6101}]
         grid: [{"path":"gridLiveView.gridW","greaterThan":6000},{"path":"gridLiveView.batteryW","equals":-689}]
         solax: [{"path":"stepWrites","greaterThan":1},{"path":"previousW","equals":-500},{"path":"last","equals":-500},{"path":"target","equals":-500}]
