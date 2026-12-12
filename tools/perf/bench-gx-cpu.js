@@ -1,6 +1,6 @@
 'use strict';
 
-// Usage: node tools/perf/bench-gx-cpu.js <baseline-ref> [--controllers-only] (after flows.js sync).
+// Usage: node tools/perf/bench-gx-cpu.js <baseline-ref> [--controllers-only|--grid-live] (after flows.js sync).
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const { performance } = require('node:perf_hooks');
@@ -9,8 +9,8 @@ const current = require('../../flows.json');
 
 const ref = process.argv[2];
 const mode = process.argv[3];
-if (!ref || (mode !== undefined && mode !== '--controllers-only') || process.argv.length > 4) {
-    throw new Error('Usage: bench-gx-cpu.js <baseline-ref> [--controllers-only]');
+if (!ref || (mode !== undefined && !['--controllers-only', '--grid-live'].includes(mode)) || process.argv.length > 4) {
+    throw new Error('Usage: bench-gx-cpu.js <baseline-ref> [--controllers-only|--grid-live]');
 }
 const baseline = JSON.parse(execFileSync('git', ['show', `${ref}:flows.json`], {
     cwd: ROOT, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024
@@ -93,6 +93,71 @@ function compare(label, make) {
     }
     const [before, after] = durations.map(times => times.sort((a, b) => a - b)[2]);
     console.log(`| ${label} | ${before.toFixed(4)} | ${after.toFixed(4)} |`);
+}
+
+function benchmarkGridLive() {
+    const hour = Math.floor(start / 3600000) * 3600000;
+    const at = hour + 3597000;
+    const rows = Array.from({ length: 3600 }, (_, i) =>
+        [i, 6500, 7000, 12, i % 7 ? 634.67 : null, 4850, 5000, 1, 1, 0]);
+    const warmups = 50;
+    const iterations = 200;
+    const cadence = { topic: 'grid-control-tick' };
+    const file = 'Battery + Grid Controller';
+    const suffix = rows.slice(-30);
+    console.log(`Baseline ${ref}; Node ${process.version}; 3600 previous + 3570 current + 30 appended rows, ${warmups} warmups and ${iterations} measured publications per path/version.`);
+    console.log('| Path (ms/publication) | Before | After |\n| --- | ---: | ---: |');
+    for (const helper of [true, false]) {
+        function prepare(flows) {
+            const body = flows.find(n => n.name === file && n.type === 'function')?.func;
+            const encoder = body?.match(/^function gridLiveHighResolution\(model\) \{[\s\S]*?^\}/m)?.[0];
+            assert.ok(encoder, 'Missing grid-live chart encoder');
+            const node = helper ? loadNode(file, encoder + '\nreturn gridLiveHighResolution(msg.model);') : from(flows, file);
+            const currentRows = rows.slice(0, -30);
+            node.context.set('gridLiveSeconds', {
+                previous: { hour: hour - 3600000, over: true, rows: rows.slice() },
+                current: { hour, over: true, rows: currentRows }
+            });
+            function publication(now) {
+                const model = { start: hour - 3600000, end: hour + 3600000, points: [{ at: now }] };
+                node.context.set('gridLiveModel', model);
+                const opts = options(now);
+                return helper ? () => node.run({ model }, opts).result
+                    : () => node.run(cadence, opts).result[9].payload.gridLive.seconds;
+            }
+            assert.deepEqual(publication(at)().map(({ plot }) => plot.split('\n').length), [3600, 3570]);
+            currentRows.push(...suffix);
+            return publication(at + 2000);
+        }
+        const versions = [baseline, current];
+        const [expected, actual] = versions.map(flows => prepare(flows)());
+        assert.deepEqual(actual, expected);
+        assert.deepEqual(actual.map(({ plot }) => plot.split('\n').length), [3600, 3600]);
+        const bytes = expected.reduce((sum, { plot }) => sum + Buffer.byteLength(plot), 0);
+        function consume(run) {
+            return run().reduce((sum, { plot }) => sum + Buffer.from(plot).length, 0);
+        }
+        for (const flows of versions) {
+            for (let i = 0; i < warmups; i++) assert.equal(consume(prepare(flows)), bytes);
+        }
+        const durations = [0, 0];
+        for (let i = 0; i < iterations; i++) {
+            for (const version of [i % 2, 1 - i % 2]) {
+                const run = prepare(versions[version]);
+                const before = performance.now();
+                const consumed = consume(run);
+                durations[version] += performance.now() - before;
+                assert.equal(consumed, bytes);
+            }
+        }
+        console.log(`| ${helper ? 'Chart helper' : 'Node 01 publication'} | ${durations.map(ms =>
+            (ms / iterations).toFixed(4)).join(' | ')} |`);
+    }
+}
+
+if (mode === '--grid-live') {
+    benchmarkGridLive();
+    return;
 }
 
 const gridPair = [grid(baseline), grid(current)];
