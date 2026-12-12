@@ -10,6 +10,7 @@ class Fixture:
         self.lock = threading.Lock()
         self.use_mode = 0
         self.soc = 77
+        self.battery_decivolts = 3787
         self.offline = False
         self.target = 0
         self.until = 0
@@ -18,6 +19,12 @@ class Fixture:
         self.history = []
 
     def configure(self, body):
+        bounds = {'soc': 100, 'batteryDecivolts': 65535}
+        if not isinstance(body, dict) or any(
+                not (type(value) is bool if key in ('manual', 'offline')
+                     else key in bounds and type(value) is int and 0 <= value <= bounds[key])
+                for key, value in body.items()):
+            raise ValueError('invalid synthetic SolaX options')
         with self.lock:
             if 'manual' in body:
                 self.use_mode = 3 if body['manual'] else 0
@@ -25,6 +32,8 @@ class Fixture:
                 self.offline = body['offline']
             if 'soc' in body:
                 self.soc = body['soc']
+            if 'batteryDecivolts' in body:
+                self.battery_decivolts = body['batteryDecivolts']
 
     def snapshot(self):
         with self.lock:
@@ -51,7 +60,8 @@ class Fixture:
                 return pdu[:5]
             if (fc, address, count) == (4, 0, 0x26):
                 values = {0: 2312, 1: 8, 2: 190, 7: 5002, 8: 15, 9: 2,
-                          0x14: 3787, 0x15: 0xfff5, 0x16: 0xfe43, 0x1c: self.soc, 0x24: 15, 0x25: 15}
+                          0x14: self.battery_decivolts, 0x15: 0xfff5, 0x16: 0xfe43,
+                          0x1c: self.soc, 0x24: 15, 0x25: 15}
             elif (fc, address, count) == (4, 0x100, 14):
                 leased = time.monotonic() < self.until
                 watts = self.target if leased else 0

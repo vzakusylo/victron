@@ -451,9 +451,6 @@ class Api(BaseHTTPRequestHandler):
         try:
             body = json.loads(self.rfile.read(length) or b'{}')
             if self.path == '/solax':
-                if not isinstance(body, dict) or any(k not in ('manual', 'offline') or type(v) is not bool
-                                                     for k, v in body.items()):
-                    raise ValueError('invalid synthetic SolaX options')
                 from solax import fixture
                 fixture.configure(body)
                 return self._send(200, dict(ok=True))

@@ -75,6 +75,24 @@
           - path: status.remoteMode
             equals: 1
     - when: 123s
+      settle: 24s
+      solaxFixture: {"soc":77}
+      expect:
+        solax:
+          - path: target
+            equals: -500
+    - when: 148s
+      settle: 24s
+      solaxFixture: {"batteryDecivolts":3700}
+      expect:
+        solax:
+          - path: status.batteryV
+            equals: 370
+          - path: target
+            equals: 0
+          - path: status.remoteMode
+            equals: 1
+    - when: 173s
       settle: 15s
       solaxMode: Off
       expect:
@@ -83,15 +101,15 @@
             equals: 0
           - path: stepWrites
             equals: 1
-    - when: 139s
+    - when: 189s
       settle: 25s
       solaxMode: On
-      solaxFixture: {"soc":77}
+      solaxFixture: {"batteryDecivolts":3787}
       expect:
         solax:
           - path: target
             equals: -500
-    - when: 165s
+    - when: 215s
       settle: 35s
       solaxFixture: {"offline":true}
       expect:
