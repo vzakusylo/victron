@@ -128,7 +128,7 @@
             equals: 0
 
 - name: SolaX supervised restart releases, stops, and turns the inverter back on
-  faketime: '@2026-11-16 12:00:00 x60'
+  faketime: '@2026-11-16 12:00:00'
   steps:
     - when: 5s
       settle: 15s
@@ -138,7 +138,7 @@
           - path: status.online
             equals: true
     - when: 21s
-      settle: 8s
+      settle: 60s
       solaxRestart: true
       expect:
         solax:

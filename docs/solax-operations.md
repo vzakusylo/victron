@@ -1,7 +1,7 @@
 # SolaX X1-Hybrid G4 integration: handoff (2026-12-12)
 
 How the SolaX inverter is connected to the Victron GX, what was verified on the device, what runs live, and how to
-operate, check and continue it. Tasks and their state live in `BACKLOG.md` (SolaX section, SX0–SX11); this file is
+operate, check and continue it. Tasks and their state live in `BACKLOG.md` (SolaX section, SX0–SX12); this file is
 the operating and context guide.
 
 ## 1. Hardware and wiring
@@ -39,7 +39,7 @@ Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / 
   charge). The idle 0 W hold (below) is meant to stop it.
 
 ## 4. What the integration runs
-- Nodes `77 SolaX inverter.js` and `77 SolaX inverter.stop.js`, libraries `lib/solax/{protocol,client,control,logging,history}.js`, page
+- Nodes `77 SolaX inverter.js` and `77 SolaX inverter.stop.js`, libraries `lib/solax/{protocol,client,control,restart,logging,history}.js`, page
   `78 SolaX inverter page.html` (dashboard tab "SolaX inverter").
 - Host and optional unit from the private `.node-red/settings-user.js`: `VICTRON_SOLAX_HOST`, `VICTRON_SOLAX_UNIT`
   (defaults to 1).
@@ -55,6 +55,18 @@ Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / 
   Mode 20 is normal under remote control, including during a 0 W hold. The GX releases its outstanding
   lease on Off / Test, stale or offline inverter telemetry, or use mode other than Self Use. Duration and timeout
   are set to 30 s; verify that timeout on hardware before unattended use.
+- **Restart (SX12):** the page's Restart inverter button is a separately confirmed System Off → On request; it is
+  accepted only with fresh online telemetry and when On control is not actively pushing. The node first releases the
+  13-word remote command, then pauses all normal control writes while the sequence runs. It writes FC06 holding
+  `0x00=2014` to unlock, then `0x1C=0` for System Off. It waits up to 30 s for run mode 0 (Waiting/Off) or 3 (Off),
+  waits 10 s, unlocks again, and writes `0x1C=1` for System On. It waits up to 180 s for run mode 2 (Normal), 20
+  (Normal (R)), or 9 (Idle). Run mode 9 is named Idle on the page but does not by itself authorize push control.
+  The Off confirmation timeout does not abort the attempt to turn the system back on. Each write is retried once.
+  A failure before System On skips the remaining Off work and starts a best-effort unlock/On recovery. If the On write
+  itself fails twice, the page says **Inverter is OFF - turn on from the inverter menu** and GX control remains paused
+  until Normal or Idle telemetry returns. Other failures are reported with the failed step, even if recovery On is
+  confirmed. The request is rate-limited to one per 10 minutes, including failed attempts; concurrent requests are
+  ignored. Status shows the running step, completion, or failure. This automation is supervised, not scheduled.
 - **Logs:** one line per minute `SolaX grid=… delivered=… battery=… SOC=… control=… measured/budget=… decision=…`; delivered power prefers fresh inverter AC power and falls back to sign-reversed battery DC power when AC is missing, and is empty while telemetry is stale (`real` remains raw); every write
   attempt, state changes, and a timeout summary at most every 5 min (`/var/log/node-red-venus/current`).
 - **History:** one sample per minute in `/data/home/nodered/grid-control-config/solax-history/YYYY-MM-DD.jsonl`.
@@ -64,6 +76,11 @@ Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / 
 - Turn on / off: the SolaX page (Off / Test / On). Test previews the target without acquiring a lease; switching to
   Test from On can send a release. If Off or Test cannot be saved, it still takes effect now, but the prior setting
   can return after a restart. Check the dashboard for the save error.
+- Restart: click **Restart inverter**, confirm the dialog, and watch the restart status until done or failed. Do not
+  start while GX control is actively pushing; stop push control first. The sequence writes only the unlock register
+  `0x00` (value 2014) and System On/Off register `0x1C` (values 0/1), in addition to releasing the existing remote
+  command at `0x7C`. These are the only FC06 writes allowed by the protocol guard. If the System On write fails twice,
+  use the inverter menu as directed by the page. Allow at least 10 minutes before another request.
 - Live check from the PC: `ssh` to the GX (see `docs/gx-access-paths.md`), then
   `grep "SolaX grid=" /var/log/node-red-venus/current | tail` and `grep "SolaX write" … | tail`.
 - After a deploy: confirm the `d#`, the per-minute lines, that `decision=` is sensible, and on the SolaX app graph
@@ -85,5 +102,7 @@ Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / 
 
 ## 7. Rules for whoever continues
 - Claude plans and reviews; Copilot workers (Herdr) implement on a branch from `origin/master`; one open PR at a time.
-- Every write to the inverter needs the owner's explicit yes; only `0x7C` remote control is written by the code.
+- Every write to the inverter needs the owner's explicit yes. Normal control writes the guarded `0x7C` remote-control
+  lease; the supervised restart additionally writes only the guarded FC06 unlock and System On/Off values at `0x00`
+  and `0x1C`.
 - No private IPs, MACs or serials in the repository.

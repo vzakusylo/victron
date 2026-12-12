@@ -134,16 +134,18 @@ if (msg.topic === 'solax-history') {
 if (msg.topic === 'solax-restart-ui') {
     runtime.restartRequestError = null;
     const inProgress = runtime.restart?.status === 'running';
+    const stateFresh = Number.isFinite(runtime.state.at) && now >= runtime.state.at &&
+        now - runtime.state.at <= SOLAX.staleMs;
     const pushing = runtime.mode === 'On' && (
         runtime.leaseUntil > now && runtime.lastCommand?.watts < 0 ||
-        runtime.state.remoteMode === 1 && runtime.state.targetW < 0 && runtime.state.at && now - runtime.state.at <= SOLAX.staleMs
+        runtime.state.remoteMode === 1 && runtime.state.targetW < 0 && stateFresh
     );
     if (!runtime.client) runtime.restartRequestError = 'SolaX is not configured.';
     else if (runtime.busy) runtime.restartRequestError = 'Wait for the current SolaX poll to finish.';
     else if (!solaxRestartCanStart(inProgress, runtime.lastRestartAt, now)) {
         runtime.restartRequestError = inProgress ? 'A restart is already running.' : 'Restart is limited to once every 10 minutes.';
     } else if (pushing) runtime.restartRequestError = 'Stop active SolaX push control before restarting.';
-    else if (!runtime.state.online || !runtime.state.at || now - runtime.state.at > SOLAX.staleMs) {
+    else if (!runtime.state.online || !stateFresh) {
         runtime.restartRequestError = 'Fresh online inverter telemetry is required to restart.';
     } else {
         runtime.lastRestartAt = now;

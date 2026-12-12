@@ -51,6 +51,7 @@ test('restart continues to the safe delay when inverter-off confirmation times o
     restart = solaxRestartTransition(restart, { type: 'tick', runMode: 2 }, now + 30000);
     assert.equal(restart.phase, 'wait-delay');
     assert.equal(restart.offTimedOut, true);
+    assert.match(restart.step, /Off confirmation timed out/);
     assert.equal(restart.deadlineAt, now + 40000);
 });
 
