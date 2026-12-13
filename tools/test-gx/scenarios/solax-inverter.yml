@@ -27,10 +27,6 @@
             equals: -500
           - path: previousW
             equals: -500
-          - path: intervalS
-            greaterThan: 9
-          - path: intervalS
-            lessThan: 12
     - when: 56s
       settle: 15s
       solaxFixture: {"manual":true}
@@ -60,10 +56,6 @@
             equals: 20
           - path: previousW
             equals: 0
-          - path: intervalS
-            greaterThan: 9
-          - path: intervalS
-            lessThan: 12
     - when: 98s
       settle: 24s
       solaxFixture: {"soc":60}

@@ -254,7 +254,7 @@ test('charging stops Node-RED and resets actuators before startup, so a precedin
     options.api.post = async () => { throw Error('reset unavailable'); };
     const beforeResetFailure = calls.length;
     await assert.rejects(runScenario(scenario, options), /reset unavailable/);
-    assert.deepEqual(calls.slice(beforeResetFailure), ['stop', ['start', '', undefined]]);
+    assert.deepEqual(calls.slice(beforeResetFailure), ['stop']);
 });
 
 test('an abort during preserveController still lets restore() run', async () => {

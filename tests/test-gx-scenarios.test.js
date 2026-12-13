@@ -29,6 +29,7 @@ const {
     solaxEventHistorySince,
     solaxRejectedWritesSince,
     assertSolaxRestartTrace,
+    assertSolaxFc06AllowList,
     solaxRunMode2BeforeHold,
     waitForSolaxRestart
 } = require('../tools/test-gx/run-scenarios.js');
@@ -72,6 +73,9 @@ test('scenario YAML parser rejects duplicate keys, tab indentation and malformed
     assert.throws(() => parseYaml('name: one\nname: two'), /duplicate key/);
     assert.throws(() => parseYaml('name: one\n\tfaketime: now'), /tabs are not supported/);
     assert.throws(() => parseYaml('values: [one, two]'), /inline collections must be JSON/);
+    assert.throws(() => parseYaml('name: safe\n__proto__: {"polluted":true}'), /unsafe mapping key __proto__/);
+    assert.throws(() => parseYaml('name: safe\nchild:\n  constructor: value'), /unsafe mapping key constructor/);
+    assert.equal({}.polluted, undefined);
 });
 
 test('faketime and when durations are validated and converted', () => {
@@ -146,6 +150,17 @@ test('SolaX restart trace requires an exact FC06 sequence and Normal telemetry b
         [...writes, { fc: 6, address: 0x1c, value: 0 }]), /Unexpected SolaX FC06 restart trace/);
     assert.equal(solaxRunMode2BeforeHold([...events.filter(event => event.kind !== 'telemetry'),
         { eventSequence: 8, kind: 'telemetry', runMode: 2 }]), false);
+});
+
+test('SolaX FC06 write auditing applies the allow-list to every scenario', () => {
+    assert.doesNotThrow(() => assertSolaxFc06AllowList([
+        { fc: 16, address: 0x7c },
+        { fc: 6, address: 0, value: 2014 },
+        { fc: 6, address: 0x1c, value: 0 },
+        { fc: 6, address: 0x1c, value: 1 }
+    ]));
+    assert.throws(() => assertSolaxFc06AllowList([{ fc: 6, address: 0x1c, value: 2 }]),
+        /Unexpected SolaX FC06 writes/);
 });
 
 test('SolaX rejected-write cursor detects policy violations and history truncation', () => {
@@ -231,6 +246,24 @@ test('SolaX failure cleanup stops the writer before resetting an interrupted Off
                         { eventSequence: 2, kind: 'write', fc: 6, address: 0, value: 2014 },
                         { eventSequence: 3, kind: 'write', fc: 6, address: 0x1c, value: 0 }
                     ]
+                });
+
+                test('a failed emulator reset verification never restarts Node-RED', async () => {
+                    const calls = [];
+                    const scenario = { name: 'bad reset baseline', faketime: '@2026-11-16 12:00:00', controller: { protection: {} },
+                        observe: [{ service: 'settings', path: '/Settings/CGwacs/AcPowerSetPoint' }],
+                        steps: [{ when: '0s', settle: '0s', expect: { writes: [] } }] };
+                    await assert.rejects(runScenario(scenario, {
+                        waitReady: false,
+                        setFaketime: async value => calls.push(`clock:${value || 'restore'}`),
+                        stopNodeRed: async () => calls.push('stop'),
+                        api: { post: async (route, body) => calls.push(`post:${route}:${JSON.stringify(body)}`),
+                            getState: async () => ({ outputs: [] }), getWrites: async () => [] },
+                        admin: { verifyDeployed: async () => {} }
+                    }), /Emulator \/reset did not restore settings/);
+                    assert.ok(calls.includes('stop'));
+                    assert.ok(calls.some(call => call.startsWith('post:/reset:')));
+                    assert.equal(calls.some(call => call.startsWith('clock:')), false);
                 });
             },
             readContext: async () => ({ restart: { status: 'running' } })
@@ -876,8 +909,10 @@ test('a timed-out scenario is cleaned up before the next one starts', async () =
     let current;
     let verifies = 0;
     const api = {
-        post: async () => {
+        post: async (route, body, signal, uncancellableMutation) => {
             if (current === 'hung') {
+                assert.equal(signal, undefined);
+                assert.equal(uncancellableMutation, true);
                 events.push('mutation start');
                 await new Promise(resolve => setTimeout(resolve, 250));
                 events.push('mutation finish');

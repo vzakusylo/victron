@@ -81,20 +81,22 @@ Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / 
   `/data/home/nodered/grid-control-config/solax-restart.json` through an exclusive mode-0600 temporary file, file
   `fsync`, atomic rename, and directory `fsync`. It records the phase, Off-attempt time, last restart time, and inverter host / unit identity.
   A journal for a different configured inverter blocks automatic recovery until the original host and unit are
-  restored. Before the recovery unlock (or before System On in the supervised sequence) it durably records
-  `on-attempted`; a later Node-RED start treats that phase as verification-only, so neither the recovery unlock nor a
-  possibly accepted On command is replayed. This is at-most-once recovery: `on-attempted` means System On may have
-  been sent, not that it succeeded. A crash after saving the marker but before the unlock or register write can leave
-  the inverter Off; the next start verifies but never replays it, so inspect locally and turn it On if needed. A pending
-  `off-sent` journal waits a full
-  10 seconds from Node-RED start on a monotonic clock, then unlocks and attempts System On once (never System Off).
+  restored. Before System On in the supervised sequence, or after the recovery unlock and immediately before the
+  recovery System On write, it durably records `on-attempted`; a later Node-RED start treats that
+  phase as verification-only, so a possibly accepted On command is never replayed. This is at-most-once recovery:
+  `on-attempted` means System On may have been sent, not that it succeeded. A crash after saving the marker but before
+  the register write can leave the inverter Off; the next start verifies but never replays it, so inspect locally and
+  turn it On if needed. A pending `off-sent` journal waits up to 10 seconds from Node-RED start on a monotonic clock;
+  fresh telemetry already confirming On/Normal/Idle resolves it without register writes, otherwise the node unlocks
+  and attempts System On once (never System Off).
   All in-process restart deadlines, active lease deadlines, and run-mode freshness checks use monotonic time. Stale
   run-mode samples cannot confirm recovery, clear its journal, or resume control. A retained legacy lease without a
   monotonic deadline is conservatively migrated to one bounded 30-second lease. The
   mode-0600 cooldown file records the remaining time,
   operating-system boot ID, and monotonic uptime so Node-RED restarts and wall-clock corrections cannot shorten the
-  10-minute cooldown. A host reboot conservatively starts a fresh 10-minute cooldown and checkpoints the new boot ID
-  / uptime baseline before accepting it; further Node-RED restarts on that boot do not restart the full interval. If a
+  10-minute cooldown. A host reboot conservatively starts a fresh 10-minute cooldown when time remained; an already
+  expired cooldown stays expired. The node checkpoints the new boot ID / uptime baseline before accepting it; further
+  Node-RED restarts on that boot do not restart the full interval. If a
   directory sync fails after cooldown rename, the conservative ten-minute limit remains; after it expires, the page
   re-enables Restart only to retry durable
   persistence before a new attempt. The prior uptime-based file format without a

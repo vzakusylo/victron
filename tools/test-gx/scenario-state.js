@@ -49,9 +49,30 @@ function assertFunctionHashes(actual, source = JSON.parse(fs.readFileSync(path.j
             throw new Error('Deployed SolaX tab must use the synthetic host venus and unit 1');
         }
     }
-    const prepared = source.map(node => node.type === 'mqtt-broker'
+    const prepared = syntheticSource.map(node => node.type === 'mqtt-broker'
         ? { ...node, broker: 'mosquitto', port: '1883', usetls: false, tls: '' } : node);
-    const expected = gateTickInjects(transformTuya(prepared, registry).flows).filter(node => node.type === 'function');
+    const expectedFlows = gateTickInjects(transformTuya(prepared, registry).flows);
+    const expected = expectedFlows.filter(node => node.type === 'function');
+    const expectedBrokers = expectedFlows.filter(node => node.type === 'mqtt-broker');
+    const actualBrokers = actual.filter(node => node.type === 'mqtt-broker');
+    if (actualBrokers.length !== expectedBrokers.length || expectedBrokers.some(expectedBroker => {
+        const deployed = actualBrokers.find(node => node.id === expectedBroker.id);
+        return !deployed || deployed.broker !== expectedBroker.broker ||
+            String(deployed.port) !== String(expectedBroker.port) || deployed.usetls !== false ||
+            Boolean(deployed.credentials && Object.keys(deployed.credentials).length);
+    })) throw new Error('Deployed MQTT brokers must use the synthetic mosquitto:1883 endpoint without credentials');
+    for (const [id, fields] of [
+        ['solax-clock', ['type', 'z', 'wires', 'props', 'payload', 'payloadType', 'repeat', 'crontab', 'once']],
+        ['solax-page', ['type', 'z', 'wires', 'template', 'format', 'storeOutMessages', 'fwdInMessages', 'templateScope']]
+    ]) {
+        const expectedNode = expectedFlows.find(node => node.id === id);
+        if (!expectedNode) continue;
+        const deployed = actual.find(node => node.id === id);
+        if (!deployed || functionHash(Object.fromEntries(fields.map(field => [field, expectedNode[field]]))) !==
+            functionHash(Object.fromEntries(fields.map(field => [field, deployed[field]])))) {
+            throw new Error(`Deployed SolaX ${id} wiring or control properties differ from the synthetic fixture`);
+        }
+    }
     const differences = expected.filter(node => {
         const deployed = actual.find(item => item.id === node.id);
         return !deployed || functionHash(deployed) !== functionHash(node);

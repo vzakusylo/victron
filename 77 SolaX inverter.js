@@ -78,16 +78,23 @@ function readRestartJournal(host, unit) {
     try {
         const journal = JSON.parse(contents);
         if (!journal || typeof journal !== 'object' || Array.isArray(journal)) throw Error('Invalid restart journal');
+        const phases = ['off-sent', 'on-attempted', 'on-confirmed', 'off-not-sent'];
+        const validResult = journal.result === undefined || journal.phase === 'on-confirmed' &&
+            journal.result && typeof journal.result === 'object' && !Array.isArray(journal.result) &&
+            ['done', 'failed'].includes(journal.result.status) && typeof journal.result.message === 'string' &&
+            journal.result.message.length <= 256;
+        const validJournal = phases.includes(journal.phase) && Number.isFinite(journal.offSentAt) &&
+            Number.isFinite(journal.lastRestartAt) && typeof journal.host === 'string' && journal.host.length > 0 &&
+            Number.isInteger(journal.unit) && validResult;
         const targetMismatch = typeof journal.host === 'string' && journal.host.length > 0 && journal.host !== host ||
             Number.isInteger(journal.unit) && journal.unit !== unit;
+        if (validJournal && targetMismatch && ['on-confirmed', 'off-not-sent'].includes(journal.phase)) {
+            return { journal: null, terminalTargetMismatch: true };
+        }
         if (targetMismatch) {
             return { error: Error('Restart journal belongs to a different SolaX host or unit'), targetMismatch: true };
         }
-        if (journal && ['off-sent', 'on-attempted', 'on-confirmed', 'off-not-sent'].includes(journal.phase) &&
-            Number.isFinite(journal.offSentAt) && Number.isFinite(journal.lastRestartAt) &&
-            typeof journal.host === 'string' && journal.host.length > 0 && Number.isInteger(journal.unit)) {
-            return { journal };
-        }
+        if (validJournal) return { journal };
         throw Error('Invalid restart journal');
     } catch (error) {
         node.warn(`SolaX restart journal: ${error.message}`);
@@ -129,7 +136,7 @@ function restoreRestartCooldown(cooldown) {
     const sameRestart = cooldown.lastRestartAt === runtime.lastRestartAt;
     const sameBoot = typeof runtime.systemBootId === 'string' && runtime.systemBootId === cooldown.lastRestartBootId &&
         Number.isFinite(cooldown.lastRestartUptime) && currentUptime >= cooldown.lastRestartUptime;
-    const remaining = sameRestart && sameBoot
+    const remaining = sameRestart && cooldown.remainingMs === 0 ? 0 : sameRestart && sameBoot
         ? Math.max(0, Math.min(SOLAX_RESTART_LIMIT_MS,
             cooldown.remainingMs - Math.max(0, currentUptime - cooldown.lastRestartUptime - 1) * 1000))
         : SOLAX_RESTART_LIMIT_MS;
@@ -160,7 +167,8 @@ function initializeRuntimeState(initialRuntime) {
     initialRuntime.lastRestartAt = cooldown.lastRestartAt ?? undefined;
     initialRuntime.restartCooldownError = cooldown.error ? 'Restart cooldown storage is unavailable' : null;
     const { host, unit } = initialRuntime.solaxTarget;
-    const { journal, error: journalError, targetMismatch } = readRestartJournal(host, unit);
+    const { journal, error: journalError, targetMismatch, terminalTargetMismatch } = readRestartJournal(host, unit);
+    if (terminalTargetMismatch) node.log('SolaX restart: ignoring a resolved journal for a different inverter target');
     if (journalError) {
         initialRuntime.restart = solaxRestartJournalBlocked(ioClock(),
             targetMismatch ? 'Restart journal belongs to a different SolaX host or unit; restore its configuration'
@@ -175,11 +183,11 @@ function initializeRuntimeState(initialRuntime) {
         initialRuntime.lastRestartAt = Math.max(initialRuntime.lastRestartAt ?? -Infinity, journal.lastRestartAt);
         initialRuntime.restartJournal = journal;
         if (journal.phase === 'on-confirmed' || journal.phase === 'off-not-sent') {
-            initialRuntime.restart = { status: journal.phase === 'on-confirmed' ? 'done' : 'failed',
+            initialRuntime.restart = { status: journal.phase === 'on-confirmed' ? journal.result?.status ?? 'done' : 'failed',
                 phase: 'complete', step: journal.phase === 'on-confirmed' ? 'verify inverter on' : 'System Off withheld',
                 command: null, attempts: 0, startedAt: ioClock(), deadlineAt: null, failure: null,
                 message: journal.phase === 'on-confirmed'
-                    ? 'System On was already confirmed; no recovery write was repeated'
+                    ? journal.result?.message ?? 'System On was already confirmed; no recovery write was repeated'
                     : 'System Off was not sent; no startup recovery was needed' };
             node.log(`SolaX restart: ${initialRuntime.restart.message}`);
         } else {
@@ -266,6 +274,16 @@ async function saveControlMode(mode) {
     const write = previous.catch(() => {}).then(() => writeAtomicJson(file, { mode }, 'solaxControlStorageTail'));
     runtime.controlModeWrite = write;
     try { await write; }
+    catch (error) {
+        if (error.atomicRenameCompleted) {
+            try { await writeAtomicJson(file, { mode: runtime.mode }, 'solaxControlStorageTail'); }
+            catch (rollbackError) {
+                error.atomicRollbackFailed = true;
+                error.rollbackError = rollbackError;
+            }
+        }
+        throw error;
+    }
     finally { if (runtime.controlModeWrite === write) runtime.controlModeWrite = null; }
 }
 
@@ -350,7 +368,7 @@ function restartCanAcknowledge() {
         !runtime.busy && restartTelemetryFresh());
 }
 
-async function saveRestartJournal(phase, storageLocked = false) {
+async function saveRestartJournal(phase, storageLocked = false, result) {
     const started = ioClock();
     try {
         const target = restartTarget();
@@ -361,6 +379,10 @@ async function saveRestartJournal(phase, storageLocked = false) {
         const journal = { phase, offSentAt: phase === 'off-sent' ? Date.now()
             : runtime.restartJournal?.offSentAt ?? Date.now(), lastRestartAt: runtime.lastRestartAt,
             host: target.host, unit: target.unit };
+        if (phase === 'on-confirmed' && result && ['done', 'failed'].includes(result.status) &&
+            typeof result.message === 'string') {
+            journal.result = { status: result.status, message: result.message.slice(0, 256) };
+        }
         try {
             if (storageLocked) await writeAtomicJsonRaw(restartFile, journal);
             else await writeAtomicJson(restartFile, journal);
@@ -393,7 +415,7 @@ function persistRestartCooldownBaseline() {
     }
 }
 
-async function clearRestartJournal(beforeUnlink = () => true, terminalPhase = 'on-confirmed') {
+async function clearRestartJournal(beforeUnlink = () => true, terminalPhase = 'on-confirmed', result) {
     try {
         return await serializeStorage(async () => {
             if (runtime.restartJournal && !restartTargetMatchesJournal()) {
@@ -412,7 +434,7 @@ async function clearRestartJournal(beforeUnlink = () => true, terminalPhase = 'o
                 }
             }
             if (runtime.stopped || !beforeUnlink()) return false;
-            try { await saveRestartJournal(terminalPhase, true); }
+            try { await saveRestartJournal(terminalPhase, true, result); }
             catch (error) {
                 node.warn(`SolaX restart journal clear: ${error.message}`);
                 return false;
@@ -676,7 +698,9 @@ if (msg.topic === 'solax-ui') {
             }
         } catch (error) {
             if (saveSequence === runtime.controlModeSaveSequence) {
-                runtime.configError = mode === 'On' ? 'Could not save SolaX setting'
+                runtime.configError = error.atomicRollbackFailed
+                    ? 'SolaX setting persistence is uncertain; verify the saved mode before relying on Node-RED restart'
+                    : mode === 'On' ? 'Could not save SolaX setting'
                     : `SolaX is ${mode} now, but could not save the setting for restart`;
             }
             node.warn(`${runtime.configError || 'Could not save an outdated SolaX setting'}: ${error.message}`);
@@ -723,9 +747,9 @@ function pauseRestartControl() {
     runtime.restartControlPaused = true;
     runtime.restartControlPauseSequence = runtime.telemetrySequence;
 }
-async function clearRecoveryJournal() {
+async function clearRecoveryJournal(result) {
     if (!runtime.restartRecoveryPending) return true;
-    if (!await clearRestartJournal()) return false;
+    if (!await clearRestartJournal(() => true, 'on-confirmed', result)) return false;
     runtime.restartRecoveryPending = false;
     return true;
 }
@@ -739,7 +763,7 @@ async function advanceRestart(runMode) {
         next.status !== 'running';
     if (onConfirmed) {
         const hadPendingJournal = runtime.restartRecoveryPending;
-        if (!await clearRecoveryJournal()) {
+        if (!await clearRecoveryJournal(next)) {
             runtime.restart = { ...next, status: 'failed', journalClearFailed: true,
                 message: next.onTimedOut
                     ? 'System On was confirmed after the verification timeout, but the restart journal could not be cleared'
@@ -778,7 +802,17 @@ async function resumeAfterObservedRecovery() {
         return false;
     }
     const hadPendingJournal = runtime.restartRecoveryPending;
-    if (!await clearRecoveryJournal()) {
+    const confirmedAfterTimeout = runtime.restart?.status === 'failed' && runtime.restart.phase === 'wait-on' &&
+        runtime.restart.onTimedOut === true;
+    const recoveryResolved = runtime.restart?.status === 'failed' &&
+        (runtime.restart.recovery === true || runtime.restart.phase === 'journal-error' ||
+            /turn it on locally if it is off|turn on from the inverter menu|restart journal could not be cleared|system on was not acknowledged or confirmed/i
+                .test(runtime.restart.message || '') || confirmedAfterTimeout);
+    const resolvedRestart = recoveryResolved ? { ...runtime.restart, phase: 'complete', command: null,
+        message: confirmedAfterTimeout
+            ? 'System On was confirmed after the verification timeout; restart remains marked failed'
+            : 'System On confirmed; restart failure remains recorded' } : runtime.restart;
+    if (!await clearRecoveryJournal(resolvedRestart)) {
         if (runtime.restart?.status === 'failed' && runtime.restart.phase === 'wait-on') {
             const message = runtime.restart.onTimedOut
                 ? 'System On was confirmed after the verification timeout, but the restart journal could not be cleared'
@@ -791,22 +825,11 @@ async function resumeAfterObservedRecovery() {
         return false;
     }
     if (runtime.telemetrySequence <= (runtime.restartControlPauseSequence ?? -1) || !restartTelemetryFresh()) return false;
-    const confirmedAfterTimeout = runtime.restart?.status === 'failed' && runtime.restart.phase === 'wait-on' &&
-        runtime.restart.onTimedOut === true;
-    const recoveryResolved = runtime.restart?.status === 'failed' &&
-        (runtime.restart.recovery === true || runtime.restart.phase === 'journal-error' ||
-            /turn it on locally if it is off|turn on from the inverter menu|restart journal could not be cleared|system on was not acknowledged or confirmed/i
-                .test(runtime.restart.message || '') ||
-            confirmedAfterTimeout);
     runtime.restartControlPaused = false;
     runtime.restartControlPauseSequence = null;
     node.log('SolaX restart: control resumed after inverter recovery');
     if (recoveryResolved) {
-        runtime.restart = { ...runtime.restart,
-            phase: 'complete', command: null,
-            message: confirmedAfterTimeout
-                ? 'System On was confirmed after the verification timeout; restart remains marked failed'
-                : 'System On confirmed; restart failure remains recorded' };
+        runtime.restart = resolvedRestart;
         publish();
     }
     return hadPendingJournal;
@@ -895,7 +918,7 @@ async function driveRestartCommands() {
                 }
             }
             if (!skipCommand) {
-                if (current.phase === 'system-on' || current.phase === 'recovery-unlock' || current.phase === 'recovery-on') {
+                if (current.phase === 'system-on' || current.phase === 'recovery-on') {
                     try {
                         if (runtime.restartJournal?.phase !== 'on-attempted') await saveRestartJournal('on-attempted');
                     }

@@ -40,6 +40,17 @@ test('integrity check rejects SolaX target and synthetic Tuya identity mutations
     const adapter = changedIdentity.find(node => node.id === 'hp-tuya-pump-01');
     adapter.func = adapter.func.replace('test-only-pump', 'unexpected-device');
     assert.throws(() => assertFunctionHashes(changedIdentity, source), /function hash mismatch/);
+    for (const [id, mutate] of [
+        ['solax-clock', node => { node.props[0].v = 'unexpected-route'; }],
+        ['solax-page', node => { node.wires = [[]]; }]
+    ]) {
+        const changed = structuredClone(fixture);
+        mutate(changed.find(node => node.id === id));
+        assert.throws(() => assertFunctionHashes(changed, source), new RegExp(`SolaX ${id} wiring`));
+    }
+    const changedBroker = structuredClone(fixture);
+    changedBroker.find(node => node.type === 'mqtt-broker').broker = 'unexpected.example';
+    assert.throws(() => assertFunctionHashes(changedBroker, source), /synthetic mosquitto:1883/);
 });
 
 test('settings snapshots restore file bytes and context before deleting and checking the temporary flow', async () => {

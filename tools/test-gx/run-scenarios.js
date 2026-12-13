@@ -103,6 +103,9 @@ function parseYaml(text) {
         const colon = colonIndex(entryText);
         if (colon < 1) throw new Error(`YAML line ${line.line}: expected key: value`);
         const key = String(parseScalar(entryText.slice(0, colon), line.line));
+        if (['__proto__', 'constructor', 'prototype'].includes(key)) {
+            throw new Error(`YAML line ${line.line}: unsafe mapping key ${key}`);
+        }
         if (Object.hasOwn(target, key)) throw new Error(`YAML line ${line.line}: duplicate key ${key}`);
         const rest = entryText.slice(colon + 1).trim();
         i++;
@@ -598,12 +601,21 @@ function assertSolaxRestartTrace(events, writes) {
     if (!isEqual(fc06, [[0, 2014], [0x1c, 0], [0, 2014], [0x1c, 1]])) {
         throw new ScenarioAssertionError(`Unexpected SolaX FC06 restart trace: ${JSON.stringify(fc06)}`);
     }
+
     const off = events.findIndex(event => event.kind === 'write' && event.fc === 6 && event.address === 0x1c && event.value === 0);
     const on = events.findIndex((event, index) => index > off && event.kind === 'write' &&
         event.fc === 6 && event.address === 0x1c && event.value === 1);
     const release = events.findIndex((event, index) => index < off && event.kind === 'write' && event.fc === 16 && event.release);
     if (off < 0 || on < 0 || release < 0 || events.slice(off + 1, on).some(event => event.kind === 'write' && event.fc === 16)) {
         throw new ScenarioAssertionError('SolaX restart did not release control before Off and keep it paused until On');
+    }
+}
+
+function assertSolaxFc06AllowList(writes) {
+    const allowed = new Set(['0:2014', '28:0', '28:1']);
+    const rejected = writes.filter(write => write.fc === 6 && !allowed.has(`${write.address}:${write.value}`));
+    if (rejected.length) {
+        throw new ScenarioAssertionError(`Unexpected SolaX FC06 writes: ${JSON.stringify(rejected)}`);
     }
 }
 
@@ -646,14 +658,16 @@ function formatValue(value) {
 }
 
 function createApi(baseUrl = DEFAULT_API, fetchImpl = globalThis.fetch) {
-    async function request(method, route, body, signal) {
+    async function request(method, route, body, signal, uncancellableMutation = false) {
         let response;
         try {
+            const requestSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)])
+                : uncancellableMutation ? undefined : AbortSignal.timeout(10000);
             response = await fetchImpl(new URL(route, baseUrl), {
                 method,
                 headers: body === undefined ? {} : { 'content-type': 'application/json' },
                 body: body === undefined ? undefined : JSON.stringify(body),
-                signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000)
+                signal: requestSignal
             });
         } catch (error) {
             throw new Error(`Test GX API ${method} ${route} failed: ${error.message}`);
@@ -668,7 +682,8 @@ function createApi(baseUrl = DEFAULT_API, fetchImpl = globalThis.fetch) {
         getState: signal => request('GET', '/state', undefined, signal),
         getWrites: signal => request('GET', '/writes', undefined, signal),
         getSolax: signal => request('GET', '/solax', undefined, signal),
-        post: (route, body = {}, signal) => request('POST', route, body, signal)
+        post: (route, body = {}, signal, uncancellableMutation = false) =>
+            request('POST', route, body, signal, uncancellableMutation)
     };
 }
 
@@ -723,12 +738,14 @@ function stopNodeRed(options = {}) {
 
 function createAdmin(baseUrl = DEFAULT_ADMIN, fetchImpl = globalThis.fetch,
     wait = ms => new Promise(resolve => setTimeout(resolve, ms))) {
-    async function request(method, route, body, headers = {}, signal) {
+    async function request(method, route, body, headers = {}, signal, uncancellableMutation = false) {
+        const requestSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)])
+            : uncancellableMutation ? undefined : AbortSignal.timeout(10000);
         const response = await fetchImpl(new URL(route, baseUrl), {
             method,
             headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...headers },
             body: body === undefined ? undefined : JSON.stringify(body),
-            signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000)
+            signal: requestSignal
         });
         if (!response.ok) throw new Error(`Node-RED ${method} ${route} returned ${response.status}: ${await response.text()}`);
         const text = await response.text();
@@ -737,29 +754,29 @@ function createAdmin(baseUrl = DEFAULT_ADMIN, fetchImpl = globalThis.fetch,
     }
     return {
         async ready(signal) { await request('GET', '/flows', undefined, {}, signal); },
-        async solaxMode(mode, signal) {
+        async solaxMode(mode, signal, uncancellableMutation = false) {
             return request('POST', '/inject/solax-clock', {
                 __user_inject_props__: [
                     { p: 'topic', v: 'solax-ui', vt: 'str' },
                     { p: 'payload', v: JSON.stringify({ mode, confirmed: true }), vt: 'json' }
                 ]
-            }, {}, signal);
+            }, {}, signal, uncancellableMutation);
         },
-        async solaxRestart(signal) {
+        async solaxRestart(signal, uncancellableMutation = false) {
             return request('POST', '/inject/solax-clock', {
                 __user_inject_props__: [
                     { p: 'topic', v: 'solax-restart-ui', vt: 'str' },
                     { p: 'payload', v: JSON.stringify({ confirmed: true }), vt: 'json' }
                 ]
-            }, {}, signal);
+            }, {}, signal, uncancellableMutation);
         },
-        async anenjiUi(payload, signal) {
+        async anenjiUi(payload, signal, uncancellableMutation = false) {
             return request('POST', '/inject/anenji-clock', {
                 __user_inject_props__: [
                     { p: 'topic', v: 'anenji-ui', vt: 'str' },
                     { p: 'payload', v: JSON.stringify(payload), vt: 'json' }
                 ]
-            }, {}, signal);
+            }, {}, signal, uncancellableMutation);
         },
         async deployElapsed() {
             const route = `/context/node/${DEPLOY_GATE}/${DEPLOY_KEY}`;
@@ -929,12 +946,18 @@ async function waitForPending(pending) {
 // Propagate cancellation to transports and track underlying work until it has settled.
 function abortable(target, signal, pending = new Set()) {
     if (!signal) return target;
+    const awaitMutation = new Set(['post', 'solaxMode', 'solaxRestart', 'anenjiUi']);
     return Object.fromEntries(Object.entries(target).map(([key, value]) => [key, typeof value !== 'function' ? value
         : (...args) => {
             signal.throwIfAborted();
-            const operation = Promise.resolve().then(() => value.apply(target, [...args, signal]));
+            const mutation = awaitMutation.has(key);
+            const operation = Promise.resolve().then(() => {
+                signal.throwIfAborted();
+                return value.apply(target, mutation ? [...args, undefined, true] : [...args, signal]);
+            });
             pending.add(operation);
             operation.then(() => pending.delete(operation), () => pending.delete(operation));
+            if (mutation) return operation;
             return new Promise((resolve, reject) => {
                 const onAbort = () => reject(signal.reason);
                 signal.addEventListener('abort', onAbort, { once: true });
@@ -1003,6 +1026,7 @@ async function runScenario(scenario, options = {}) {
     const fakeMonotonic = hourBudget && rate === 60;
     let restoreEmulatorClock = false;
     let solaxTargetVerified = false;
+    let safeToRestartNodeRed = false;
     try {
         if (scenario.controller) {
             if (options.waitReady !== false) await waitReady(api, options.readyTimeoutMs, signal);
@@ -1019,6 +1043,7 @@ async function runScenario(scenario, options = {}) {
                 assert.equal(baseline?.find(output => output.service === service && output.path === outputPath)?.value,
                     value, `Emulator /reset did not restore ${service} ${outputPath} before Node-RED startup`);
             }
+            safeToRestartNodeRed = true;
             await applyActions(api, scenario.initial || {});
             if (scenario.controller.checkpointUsedWh !== undefined) {
                 await (options.seedHourBudgetCheckpoint || seedHourBudgetCheckpoint)(scenario);
@@ -1058,6 +1083,7 @@ async function runScenario(scenario, options = {}) {
         const solaxRestart = scenario.steps.some(step => step.solaxRestart === true);
         const solaxTraceEvents = [];
         const solaxTraceWrites = [];
+        let solaxRestartTraceStart = null;
         let solaxTraceCursor = solaxStart && {
             eventSequence: solaxStart.eventSequence, eventEpoch: solaxStart.eventEpoch,
             writeSequence: solaxStart.writeSequence, writeEpoch: solaxStart.writeEpoch,
@@ -1122,7 +1148,13 @@ async function runScenario(scenario, options = {}) {
             if (step.anenjiUi) await admin.anenjiUi(step.anenjiUi);
             if (step.solaxFixture) await api.post('/solax', step.solaxFixture);
             if (step.solaxMode) await admin.solaxMode(step.solaxMode);
-            if (step.solaxRestart) await admin.solaxRestart();
+            if (step.solaxRestart) {
+                const restartBaseline = await api.getSolax();
+                captureSolaxTrace(restartBaseline);
+                solaxRestartTraceStart ??= { eventSequence: restartBaseline.eventSequence,
+                    writeSequence: restartBaseline.writeSequence };
+                await admin.solaxRestart();
+            }
             if (step.controller) await controller.apply(step.controller);
             if (step.heating) await heating.apply(step.heating);
             if (step.rooms) await admin.injectRoomAction('rooms-set', step.rooms, 'rooms-ui-input');
@@ -1232,7 +1264,12 @@ async function runScenario(scenario, options = {}) {
         }
         if (solax) {
             captureSolaxTrace(await api.getSolax());
-            if (solaxRestart) assertSolaxRestartTrace(solaxTraceEvents, solaxTraceWrites);
+            assertSolaxFc06AllowList(solaxTraceWrites);
+            if (solaxRestart) {
+                const restartEvents = solaxTraceEvents.filter(event => event.eventSequence > solaxRestartTraceStart.eventSequence);
+                const restartWrites = solaxTraceWrites.filter(write => write.sequence > solaxRestartTraceStart.writeSequence);
+                assertSolaxRestartTrace(restartEvents, restartWrites);
+            }
         }
     } catch (error) {
         if (error instanceof ScenarioAssertionError) error.step = activeStep;
@@ -1245,7 +1282,7 @@ async function runScenario(scenario, options = {}) {
             try { await rawApi.post('/clock', { rate: 1 }); } catch (error) { errors.push(error); }
         }
         if (anenjiUi && saved) {
-            try { await admin.anenjiUi({ action: 'mode', mode: 'Test' }); } catch (error) { errors.push(error); }
+            try { await rawAdmin.anenjiUi({ action: 'mode', mode: 'Test' }); } catch (error) { errors.push(error); }
         }
         if (solax && solaxTargetVerified) {
             try { await rawAdmin.solaxMode('Off'); } catch (error) { errors.push(error); }
@@ -1261,6 +1298,7 @@ async function runScenario(scenario, options = {}) {
                     await (options.stopNodeRed || stopNodeRed)();
                     stopped = true;
                 }
+                safeToRestartNodeRed = false;
             } catch (error) { errors.push(error); }
             if (stopped) {
                 try {
@@ -1270,10 +1308,11 @@ async function runScenario(scenario, options = {}) {
                         fixture.rejectedWriteHistory?.length) {
                         throw new Error('SolaX emulator did not reset to a clean, powered-on state');
                     }
+                    safeToRestartNodeRed = true;
                 } catch (error) { errors.push(error); }
             }
         }
-        if (stopped) {
+        if (stopped && safeToRestartNodeRed) {
             try {
                 await rawClock('');
                 if (options.waitReady !== false) await waitReady({ getState: rawAdmin.ready }, options.readyTimeoutMs);
@@ -1501,6 +1540,7 @@ module.exports = {
     solaxEventHistorySince,
     solaxRejectedWritesSince,
     assertSolaxRestartTrace,
+    assertSolaxFc06AllowList,
     solaxRunMode2BeforeHold,
     waitForSolaxRestart,
     newLogEvents,
