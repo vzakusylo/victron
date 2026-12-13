@@ -76,6 +76,38 @@ test('restart continues to the safe delay when inverter-off confirmation times o
     assert.equal(restart.message, 'Restart unverified: System On confirmed, but System Off was not observed');
 });
 
+test('a late Off sample does not count as timely stop confirmation', () => {
+    let restart = solaxRestartBegin(now);
+    restart = writeRestart(restart, now);
+    restart = writeRestart(restart, now);
+    restart = writeRestart(restart, now);
+    restart = solaxRestartTransition(restart, { type: 'tick', runMode: 0 }, now + 30001);
+    assert.equal(restart.phase, 'wait-delay');
+    assert.equal(restart.offTimedOut, true);
+    assert.match(restart.step, /Off confirmation timed out/);
+
+    restart = solaxRestartTransition(restart, { type: 'tick', runMode: 3 }, now + 40001);
+    restart = writeRestart(restart, now + 40001);
+    restart = writeRestart(restart, now + 40001);
+    restart = solaxRestartTransition(restart, { type: 'tick', runMode: 2 }, now + 50000);
+    assert.equal(restart.status, 'failed');
+    assert.equal(restart.message, 'Restart unverified: System On confirmed, but System Off was not observed');
+});
+
+test('a late On sample preserves the verification timeout outcome', () => {
+    let restart = solaxRestartBegin(now);
+    restart = writeRestart(restart, now);
+    restart = writeRestart(restart, now);
+    restart = writeRestart(restart, now);
+    restart = solaxRestartTransition(restart, { type: 'tick', runMode: 3 }, now + 1);
+    restart = solaxRestartTransition(restart, { type: 'tick', runMode: 3 }, now + 10001);
+    restart = writeRestart(restart, now + 10001);
+    restart = writeRestart(restart, now + 10001);
+    restart = solaxRestartTransition(restart, { type: 'tick', runMode: 2 }, now + 190002);
+    assert.equal(restart.status, 'failed');
+    assert.equal(restart.message, 'Timed out waiting for the inverter to return; System On was confirmed late');
+});
+
 test('restart recovery tries System On once and verifies it without ever sending System Off', () => {
     let restart = solaxRestartRecoverBegin(now - 10000);
     assert.equal(restart.phase, 'recovery-delay');
@@ -600,9 +632,12 @@ test('node restart releases first, pauses control writes, and resumes after Syst
     const offSentSync = journalEvents.findIndex(event => event.startsWith(`fsync:${journalPath}.tmp.`));
     const offIndex = journalEvents.indexOf('off');
     const parentDirectorySync = journalEvents.indexOf('fsync:/data/home/nodered');
+    const configDirectorySync = journalEvents.findIndex((event, index) => index > journalRename &&
+        event === 'fsync:/data/home/nodered/grid-control-config');
     assert.ok(parentDirectorySync >= 0 && parentDirectorySync < offIndex);
     assert.ok(journalEvents.indexOf('release') < journalEvents.indexOf('unlock'));
     assert.ok(offSentWrite >= 0 && offSentWrite < offSentSync && offSentSync < journalRename && journalRename < offIndex);
+    assert.ok(journalRename < configDirectorySync && configDirectorySync < offIndex);
     assert.ok(journalEvents.some(event => event.startsWith(`open:${journalPath}.tmp.`) && event.includes(':wx:384')));
     assert.ok(journalEvents.some(event => event.startsWith(`chmod:${journalPath}.tmp.`) && event.endsWith(':384')));
     assert.ok(journalEvents.lastIndexOf('fsync:/data/home/nodered/grid-control-config') > journalRename);
@@ -1412,6 +1447,42 @@ test('a directory fsync failure clears the uncertain journal and prevents startu
     assert.deepEqual(writes.filter(write => write.fc === 6).map(write => write.value), [2014]);
 });
 
+test('an On-attempt journal failure sends no System On register write', async () => {
+    const journalPath = '/data/home/nodered/grid-control-config/solax-restart.json';
+    const config = memoryConfigFs({ [journalPath]: JSON.stringify({ phase: 'off-sent', offSentAt: now,
+        lastRestartAt: now, host: 'fixture', unit: 1 }) });
+    const rename = config.settings.renameSync;
+    config.settings.renameSync = (from, to) => {
+        if (to === journalPath && config.files.get(from)?.includes('"phase":"on-attempted"')) {
+            throw Error('simulated On-attempt journal failure');
+        }
+        return rename(from, to);
+    };
+    const writes = [];
+    const model = loadSolax(historyDisk(), config.settings);
+    const runtime = { mode: 'Off', state: { ...state, remoteMode: 0, targetW: 0 }, solaxTarget: { host: 'fixture', unit: 1 },
+        restartJournal: { phase: 'off-sent', offSentAt: now, lastRestartAt: now, host: 'fixture', unit: 1 },
+        restartRecoveryPending: true, restartControlPaused: true, restartControlPauseSequence: 0, telemetrySequence: 0,
+        restart: { status: 'running', phase: 'system-on', step: 'turn system on', command: 'on', attempts: 0,
+            startedAt: 0, deadlineAt: null, failure: null },
+        nextMonotonic: 0, failures: 0, client: { takeStats: emptyStats, async exchange(pdu) {
+            const fc = pdu[0], address = pdu.readUInt16BE(1), value = pdu.readUInt16BE(3);
+            if (fc === 6) { writes.push({ address, value }); return; }
+            if (fc === 4 && address === 0) return Object.assign(Array(38).fill(0), { 9: 0, 20: 3787, 28: 77 });
+            if (fc === 4 && address === 0x100) return Array(14).fill(0);
+            if (fc === 3) return Array(7).fill(0);
+            assert.fail(`Unexpected SolaX request ${fc}/${address}`);
+        } } };
+    model.context.set('solaxRuntime', runtime);
+
+    const call = model.run({ topic: 'solax-tick' }, { now });
+    await call.result;
+    assert.deepEqual(writes, []);
+    assert.equal(runtime.restart.status, 'failed');
+    assert.match(runtime.restart.message, /could not persist System On attempt; no System On write was sent/i);
+    assert.ok(call.warnings.some(warning => warning.includes('simulated On-attempt journal failure')));
+});
+
 test('a failed ancestor directory sync is retried before a later journal write', async () => {
     const journalPath = '/data/home/nodered/grid-control-config/solax-restart.json';
     const journal = { phase: 'off-sent', offSentAt: now, lastRestartAt: now, host: 'fixture', unit: 1 };
@@ -1654,6 +1725,29 @@ test('history never invents a target on an On transition before the control poll
     await runtime.historyWrite;
     assert.equal(samples[0].decisionW, null);
     assert.equal(samples[0].reason, 'awaiting control poll');
+});
+
+test('history records no hypothetical GX command while restart control is paused', async () => {
+    const samples = [];
+    const disk = { ...historyDisk(), appendFile: async (_, line) => samples.push(JSON.parse(line)) };
+    const model = loadSolax(disk);
+    const runtime = { mode: 'On', floorBlocked: false, restartJournalBlocked: true, restartControlPaused: true,
+        restartControlPauseSequence: 0, telemetrySequence: 0, nextMonotonic: 0, failures: 0,
+        client: { takeStats: emptyStats, async exchange(pdu) {
+            const address = pdu.readUInt16BE(1);
+            if (pdu[0] === 4 && address === 0) return Object.assign(Array(38).fill(0), { 9: 2, 20: 3787, 28: 77 });
+            if (pdu[0] === 4 && address === 0x100) return Array(14).fill(0);
+            if (pdu[0] === 3) return Array(7).fill(0);
+            assert.fail(`Unexpected SolaX request ${pdu[0]}/${address}`);
+        } } };
+    model.context.set('solaxRuntime', runtime);
+    model.flow.set('solaxGrid', { ...grid, at: now, obsAt: now, measuredW: 3300, budgetW: 2000 });
+
+    await model.run({ topic: 'solax-tick' }, { now }).result;
+    await runtime.historyWrite;
+    assert.equal(runtime.restartHypotheticalDecision.watts, -250);
+    assert.equal(samples[0].decisionW, null);
+    assert.equal(samples[0].reason, 'restart control paused');
 });
 
 test('history requests reply to the requester without polling and reject unsafe dates', async () => {

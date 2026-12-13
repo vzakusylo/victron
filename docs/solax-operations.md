@@ -74,7 +74,10 @@ Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / 
   restored. Before sending System On it durably records `on-attempted`; on a later Node-RED start that phase is
   verification-only, so a possibly accepted On command is never replayed. A pending `off-sent` journal waits a full
   10 seconds from Node-RED start on a monotonic clock, then unlocks and attempts System On once (never System Off).
-  All in-process restart deadlines use monotonic time. Recovery is logged and normal control remains paused until fresh
+  All in-process restart deadlines use monotonic time. The persisted 10-minute cooldown is reconstructed from wall-clock
+  timestamps after a Node-RED restart; a forward system-clock correction while Node-RED is stopped can therefore
+  shorten the remaining cooldown. The cooldown cannot distinguish elapsed downtime from a wall-clock correction.
+  Recovery is logged and normal control remains paused until fresh
   On telemetry arrives; a verification timeout asks the operator to check the inverter and turn it On locally if it is Off.
   An unreadable journal blocks
   automatic restart recovery and is shown on the page;

@@ -293,11 +293,13 @@ function publish() {
             runtime.loggedHealth = health;
         }
         if (at - (runtime.summaryAt ?? -Infinity) >= summaryMs) {
-            const current = status.online && !status.stale && runtime.decisionMode === runtime.mode;
+            const restartPaused = runtime.restart?.status === 'running' || runtime.restartControlPaused;
+            const current = status.online && !status.stale && runtime.decisionMode === runtime.mode && !restartPaused;
             const grid = current && runtime.decision?.grid !== undefined ? runtime.decision.grid : flow.get('solaxGrid');
             const decision = current
-                ? runtime.decision : { watts: null, reason: runtime.mode !== 'On' ? `control ${runtime.mode}`
-                    : !status.online ? 'offline' : status.stale ? 'stale telemetry' : 'awaiting control poll' };
+                ? runtime.decision : { watts: null, reason: restartPaused ? 'restart control paused'
+                    : runtime.mode !== 'On' ? `control ${runtime.mode}`
+                        : !status.online ? 'offline' : status.stale ? 'stale telemetry' : 'awaiting control poll' };
             const previewW = runtime.mode === 'Test' && status.online && !status.stale ? runtime.previewW : null;
             const stats = runtime.client.takeStats();
             const ms = value => value === undefined ? '-' : value.toFixed(1);
@@ -523,6 +525,7 @@ async function driveRestartCommands() {
         const current = runtime.restart;
         node.log(`SolaX restart: ${current.step} (attempt ${current.attempts + 1}/2)`);
         let journalSaveFailed = false;
+        let journalFailurePhase = null;
         let skipCommand = false;
         try {
             if (current.phase === 'system-off') {
@@ -541,6 +544,7 @@ async function driveRestartCommands() {
                         skipCommand = true;
                     } else {
                         journalSaveFailed = true;
+                        journalFailurePhase = current.phase;
                         if (error.atomicRenameCompleted) {
                             runtime.restartRecoveryPending = true;
                             if (clearRestartJournal()) runtime.restartRecoveryPending = false;
@@ -551,7 +555,13 @@ async function driveRestartCommands() {
             }
             if (!skipCommand) {
                 if (current.phase === 'system-on' || current.phase === 'recovery-on') {
-                    saveRestartJournal('on-attempted');
+                    try { saveRestartJournal('on-attempted'); }
+                    catch (error) {
+                        journalSaveFailed = true;
+                        journalFailurePhase = current.phase;
+                        if (error.atomicRenameCompleted) runtime.restartRecoveryPending = true;
+                        throw error;
+                    }
                     runtime.restartRecoveryPending = true;
                 }
                 if (current.command === 'release') await write(null);
@@ -567,14 +577,19 @@ async function driveRestartCommands() {
         } catch (error) {
             if (runtime.stopped) break;
             reportProblem(error, 'SolaX restart write');
-            runtime.restart = journalSaveFailed
-                ? { ...current, status: 'failed', command: null,
+            runtime.restart = journalSaveFailed && ['system-on', 'recovery-on'].includes(journalFailurePhase)
+                ? { ...current, status: 'failed', step: 'persist System On attempt journal', command: null,
+                    failure: current.failure || { step: 'persist System On attempt journal', error: error.code || error.message },
+                    message: `${current.phase === 'recovery-on' ? 'Node-RED restart ' : ''}` +
+                        'could not persist System On attempt; no System On write was sent' }
+                : journalSaveFailed
+                    ? { ...current, status: 'failed', command: null,
                     failure: { step: 'persist restart journal', error: error.code || error.message },
                     message: runtime.restartRecoveryPending
                         ? 'Could not sync restart journal; System Off was not sent and control remains paused'
                         : 'Could not persist restart journal; System Off was not sent' }
-                : solaxRestartTransition(current, { type: 'write', phase: current.phase,
-                    ok: false, error: error.code || error.message }, ioClock());
+                    : solaxRestartTransition(current, { type: 'write', phase: current.phase,
+                        ok: false, error: error.code || error.message }, ioClock());
         }
         if (runtime.stopped) break;
         if (runtime.restart.phase !== current.phase || runtime.restart.status !== current.status) {
@@ -626,6 +641,8 @@ try {
     }
     resumeAfterObservedRecovery();
     const restartPaused = runtime.restart?.status === 'running' || runtime.restartControlPaused;
+    runtime.restartHypotheticalDecision = restartPaused ? runtime.decision : null;
+    if (restartPaused) runtime.decision = { ...runtime.decision, watts: null, reason: 'restart control paused' };
     if (!restartPaused && watts !== null) await write(watts);
     if (!restartPaused && !runtime.stopped && hasLease() && (runtime.mode !== 'On' || watts === null)) await write(null);
     runtime.failures = 0;
