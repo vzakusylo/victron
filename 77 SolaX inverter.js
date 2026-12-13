@@ -276,11 +276,12 @@ function initializeRuntimeState(initialRuntime) {
                 typeof initialRuntime.systemBootId === 'string' && initialRuntime.systemBootId.length > 0 &&
                 initialRuntime.systemBootId === journal.onAttemptedBootId &&
                 Number.isFinite(journal.onAttemptedUptime) && solaxOs.uptime() >= journal.onAttemptedUptime;
-            const verifyRemainingMs = attemptBootMatches
+            const verificationAlreadyTimedOut = outcome.onTimedOut === true;
+            const verifyRemainingMs = verificationAlreadyTimedOut ? 0 : attemptBootMatches
                 ? Math.max(0, 180000 - (solaxOs.uptime() - journal.onAttemptedUptime) * 1000) : null;
             initialRuntime.restart = journal.phase === 'on-attempted'
                 ? { ...solaxRestartRecoverVerifyBegin(ioClock(), verifyRemainingMs,
-                    attemptBootMatches), failure: outcome.failure ?? null,
+                    attemptBootMatches || verificationAlreadyTimedOut), failure: outcome.failure ?? null,
                     offTimedOut: outcome.offTimedOut === true }
                 : { ...solaxRestartRecoverBegin(ioClock()), failure: outcome.failure ?? null,
                     offTimedOut: outcome.offTimedOut === true };
@@ -880,9 +881,9 @@ async function clearRecoveryJournal(result) {
     runtime.restartRecoveryPending = false;
     return true;
 }
-async function advanceRestart(runMode) {
+async function advanceRestart(runMode, observedAt = ioClock()) {
     const previous = runtime.restart;
-    const next = solaxRestartTransition(previous, { type: 'tick', runMode }, ioClock());
+    const next = solaxRestartTransition(previous, { type: 'tick', runMode, observedAt }, ioClock());
     const stateChanged = next.phase !== previous.phase || next.status !== previous.status;
     let shouldPublish = stateChanged;
     let journalCleared = false;
@@ -920,6 +921,14 @@ async function advanceRestart(runMode) {
     if (stateChanged) node.log(`SolaX restart: ${runtime.restart.step}`);
     if (shouldPublish) publish();
     return journalCleared;
+}
+function restartVerificationRemainingMs() {
+    const journal = runtime.restartJournal;
+    const currentUptime = solaxOs.uptime();
+    if (typeof runtime.systemBootId !== 'string' || runtime.systemBootId.length === 0 ||
+        journal?.onAttemptedBootId !== runtime.systemBootId || !Number.isFinite(journal.onAttemptedUptime) ||
+        !Number.isFinite(currentUptime) || currentUptime < journal.onAttemptedUptime) return 180000;
+    return Math.max(0, Math.min(180000, 180000 - (currentUptime - journal.onAttemptedUptime) * 1000));
 }
 async function resumeAfterObservedRecovery() {
     if (runtime.restartJournalBlocked || runtime.restartTargetMissing || runtime.restart?.status === 'running' ||
@@ -1147,7 +1156,11 @@ async function driveRestartCommands() {
                 else if (current.command === 'on') await exchange(6, 0x1c, 1, 1);
                 else throw Error('Unsupported SolaX restart command');
                 if (runtime.stopped) break;
-                runtime.restart = solaxRestartTransition(current, { type: 'write', phase: current.phase, ok: true }, ioClock());
+                const writeEvent = { type: 'write', phase: current.phase, ok: true };
+                if (current.phase === 'system-on' || current.phase === 'recovery-on') {
+                    writeEvent.verificationRemainingMs = restartVerificationRemainingMs();
+                }
+                runtime.restart = solaxRestartTransition(current, writeEvent, ioClock());
             }
         } catch (error) {
             if (journalSaveFailed && ['system-on', 'recovery-unlock', 'recovery-on'].includes(journalFailurePhase) &&
@@ -1214,7 +1227,7 @@ try {
     if (ioClock() < (runtime.nextMonotonic ?? 0)) {
         if (runtime.restart?.status === 'running') {
             const awaitingPostDelaySample = runtime.restart.phase === 'recovery-delay' &&
-                ioClock() >= runtime.restart.deadlineAt && restartTelemetryFresh() &&
+                ioClock() >= runtime.restart.deadlineAt &&
                 (!Number.isFinite(runtime.stateMonotonicAt) || runtime.stateMonotonicAt < runtime.restart.deadlineAt);
             if (awaitingPostDelaySample) return;
             const observedRunMode = runtime.restart.phase === 'recovery-delay' && restartTelemetryFresh() &&
@@ -1259,7 +1272,7 @@ try {
             if (runtime.restart.phase === 'wait-off' && runtime.restart.attempts === 1 &&
                 [2, 20, 9].includes(runMode) && (!Number.isFinite(runtime.restartOffAttemptTelemetrySequence) ||
                     runtime.telemetrySequence <= runtime.restartOffAttemptTelemetrySequence)) runMode = null;
-            recoveryJournalCleared = await advanceRestart(runMode);
+            recoveryJournalCleared = await advanceRestart(runMode, partialRunModeAt);
             await driveRestartCommandsTracked();
         }
     }
@@ -1288,7 +1301,7 @@ try {
                 ioClock() >= runtime.restart.deadlineAt && Number.isFinite(partialRunModeAt) &&
                 partialRunModeAt < runtime.restart.deadlineAt;
             if (!deferUntilPostDelaySample) {
-                await advanceRestart(observedRunMode);
+                await advanceRestart(observedRunMode, partialRunModeAt);
                 await driveRestartCommandsTracked();
                 if (runtime.stopped) return;
             }

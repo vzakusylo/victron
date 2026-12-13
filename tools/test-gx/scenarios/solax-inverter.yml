@@ -144,6 +144,7 @@
     - when: 31s
       settle: 60s
       solaxRestart: true
+      inputs: {"grid_w":6300,"load_w":6300}
       solaxFixture: {"holdOffAfterOn":true}
       expect:
         solax:
@@ -218,6 +219,6 @@
           - path: writeHistory.0.fc
             equals: 16
           - path: writeHistory.0.target
-            equals: 0
+            equals: -500
           - path: writeHistory.0.release
             equals: false

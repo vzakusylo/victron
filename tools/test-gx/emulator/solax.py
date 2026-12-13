@@ -93,9 +93,10 @@ class Fixture:
 
     def record_write(self, item):
         self.write_sequence += 1
-        self.write_history.append(dict(sequence=self.write_sequence, **item))
+        at = time.monotonic()
+        self.write_history.append(dict(sequence=self.write_sequence, at=at, **item))
         del self.write_history[:-200]
-        self.record_event(dict(kind='write', **item))
+        self.record_event(dict(kind='write', at=at, **item))
 
     def record_rejected_write(self, fc, address, value):
         self.rejected_write_sequence += 1

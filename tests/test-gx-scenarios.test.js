@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 const { spawnSync } = require('node:child_process');
 const {
     ScenarioAssertionError,
@@ -30,6 +31,7 @@ const {
     solaxEventHistorySince,
     solaxRejectedWritesSince,
     assertSolaxRestartTrace,
+    assertNoSolaxStartupOff,
     assertSolaxFc06AllowList,
     assertSolaxFc06RestartScope,
     assertSolaxFixtureIsolation,
@@ -137,12 +139,12 @@ test('SolaX expectations require exactly one supported comparison', () => {
 
 test('SolaX restart trace requires an exact FC06 sequence and Normal telemetry before control resumes', () => {
     const writes = [
-        { fc: 16, address: 0x7c, release: true },
-        { fc: 6, address: 0, value: 2014 },
-        { fc: 6, address: 0x1c, value: 0 },
-        { fc: 6, address: 0, value: 2014 },
-        { fc: 6, address: 0x1c, value: 1 },
-        { fc: 16, address: 0x7c, release: false }
+        { at: 0, fc: 16, address: 0x7c, release: true },
+        { at: 1, fc: 6, address: 0, value: 2014 },
+        { at: 2, fc: 6, address: 0x1c, value: 0 },
+        { at: 10002, fc: 6, address: 0, value: 2014 },
+        { at: 10003, fc: 6, address: 0x1c, value: 1 },
+        { at: 10004, fc: 16, address: 0x7c, release: false }
     ];
     const events = [
         ...writes.slice(0, 5).map((write, index) => ({ eventSequence: index + 1, kind: 'write', ...write })),
@@ -153,10 +155,45 @@ test('SolaX restart trace requires an exact FC06 sequence and Normal telemetry b
     assert.equal(solaxRunMode2BeforeHold(events), true);
     assert.throws(() => assertSolaxRestartTrace([...events, { eventSequence: 8, kind: 'write', fc: 6, address: 0x1c, value: 0 }],
         [...writes, { fc: 6, address: 0x1c, value: 0 }]), /Unexpected SolaX FC06 restart trace/);
+    const tooShort = writes.map((write, index) => index === 4 ? { ...write, at: 10001 } : write);
+    assert.throws(() => assertSolaxRestartTrace(events, tooShort), /Off for at least 10 seconds/);
     const notReleasedAtOff = [...events.slice(0, 1), { eventSequence: 2, kind: 'write', fc: 16, release: false }, ...events.slice(1)];
     assert.throws(() => assertSolaxRestartTrace(notReleasedAtOff, writes), /release control before Off/);
     assert.equal(solaxRunMode2BeforeHold([...events.filter(event => event.kind !== 'telemetry'),
         { eventSequence: 8, kind: 'telemetry', runMode: 2 }]), false);
+});
+
+test('SolaX startup audit rejects accepted and rejected System Off writes', () => {
+    assert.doesNotThrow(() => assertNoSolaxStartupOff(solaxSnapshot()));
+    assert.throws(() => assertNoSolaxStartupOff(solaxSnapshot({
+        writeHistory: [{ fc: 6, address: 0x1c, value: 0 }]
+    })), /System Off during Node-RED startup/);
+    assert.throws(() => assertNoSolaxStartupOff(solaxSnapshot({
+        rejectedWriteHistory: [{ fc: 6, address: 0x1c, value: 0 }]
+    })), /System Off during Node-RED startup/);
+});
+
+test('SolaX restart page handlers require confirmation and emit the expected dashboard action', () => {
+    const templatePath = path.join(__dirname, '..', '78 SolaX inverter page.html');
+    const template = fs.readFileSync(templatePath, 'utf8');
+    const script = template.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+    assert.ok(script, 'SolaX page script is present');
+    assert.match(template, /ng-disabled="!s\.restartCanStart"/);
+    assert.match(template, /ng-disabled="!s\.restartCanAcknowledge"/);
+    const sent = [];
+    let confirmed = true;
+    const scope = { send: message => sent.push(JSON.parse(JSON.stringify(message))), $watch() {} };
+    vm.runInNewContext(script, { scope, window: { confirm: () => confirmed }, Intl, Date });
+
+    scope.solaxRestart();
+    assert.deepEqual(sent, [{ topic: 'solax-restart-ui', payload: { confirmed: true } }]);
+    confirmed = false;
+    scope.solaxRestart();
+    scope.solaxRestartAcknowledge();
+    assert.equal(sent.length, 1);
+    confirmed = true;
+    scope.solaxRestartAcknowledge();
+    assert.deepEqual(sent.at(-1), { topic: 'solax-restart-ack-ui', payload: { confirmed: true } });
 });
 
 test('SolaX fixture isolation checks the selected internal Compose project and emulator identity', async t => {

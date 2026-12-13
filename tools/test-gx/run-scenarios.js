@@ -608,9 +608,27 @@ function assertSolaxRestartTrace(events, writes) {
     const on = events.findIndex((event, index) => index > off && event.kind === 'write' &&
         event.fc === 6 && event.address === 0x1c && event.value === 1);
     const controlBeforeOff = events.slice(0, off).filter(event => event.kind === 'write' && event.fc === 16);
+    const offWriteIndex = writes.findIndex(write => write.fc === 6 && write.address === 0x1c && write.value === 0);
+    const offWrite = writes[offWriteIndex];
+    const onWrite = writes.find((write, index) => index > offWriteIndex &&
+        write.fc === 6 && write.address === 0x1c && write.value === 1);
     if (off < 0 || on < 0 || !controlBeforeOff.at(-1)?.release ||
         events.slice(off + 1, on).some(event => event.kind === 'write' && event.fc === 16)) {
         throw new ScenarioAssertionError('SolaX restart did not release control before Off and keep it paused until On');
+    }
+    if (!Number.isFinite(offWrite?.at) || !Number.isFinite(onWrite?.at) || onWrite.at - offWrite.at < 10000) {
+        throw new ScenarioAssertionError('SolaX restart did not keep the inverter Off for at least 10 seconds');
+    }
+}
+
+function assertNoSolaxStartupOff(snapshot) {
+    if (!Array.isArray(snapshot?.writeHistory) || !Array.isArray(snapshot?.rejectedWriteHistory)) {
+        throw new ScenarioFixtureError('SolaX startup write history is unavailable');
+    }
+    const offWrites = [...snapshot.writeHistory, ...snapshot.rejectedWriteHistory].filter(write =>
+        write.fc === 6 && write.address === 0x1c && write.value === 0);
+    if (offWrites.length) {
+        throw new ScenarioAssertionError(`SolaX sent System Off during Node-RED startup: ${JSON.stringify(offWrites)}`);
     }
 }
 
@@ -1169,6 +1187,7 @@ async function runScenario(scenario, options = {}) {
     let restoreEmulatorClock = false;
     let solaxTargetVerified = false;
     let safeToRestartNodeRed = false;
+    let solaxTraceCursorForCleanup;
     try {
         if (scenario.controller) {
             if (options.waitReady !== false) await waitReady(api, options.readyTimeoutMs, signal);
@@ -1205,6 +1224,9 @@ async function runScenario(scenario, options = {}) {
             await waitReady(api, options.readyTimeoutMs, signal);
             await waitReady({ getState: admin.ready }, options.readyTimeoutMs, signal);
         }
+        if (scenario.steps.some(step => step.solaxRestart === true)) {
+            assertNoSolaxStartupOff(await api.getSolax());
+        }
         if (solax) {
             await admin.verifyDeployed();
             solaxTargetVerified = true;
@@ -1233,6 +1255,7 @@ async function runScenario(scenario, options = {}) {
             rejectedWriteSequence: solaxStart.rejectedWriteSequence,
             rejectedWriteEpoch: solaxStart.rejectedWriteEpoch
         };
+        solaxTraceCursorForCleanup = solaxTraceCursor;
         const captureSolaxTrace = snapshot => {
             const events = solaxEventHistorySince(snapshot, solaxTraceCursor, true);
             const writes = solaxWriteHistorySince(snapshot, solaxTraceCursor, true);
@@ -1248,6 +1271,7 @@ async function runScenario(scenario, options = {}) {
                 rejectedWriteSequence: snapshot.rejectedWriteSequence,
                 rejectedWriteEpoch: snapshot.rejectedWriteEpoch
             };
+            solaxTraceCursorForCleanup = solaxTraceCursor;
         };
         const start = Date.now();
         let inputs = { ...scenario.initial?.inputs };
@@ -1452,6 +1476,17 @@ async function runScenario(scenario, options = {}) {
             } catch (error) { errors.push(error); }
             if (stopped && solax) {
                 try {
+                    if (solaxTraceCursorForCleanup) {
+                        const finalFixture = await rawApi.getSolax();
+                        const cleanupWrites = solaxWriteHistorySince(finalFixture, solaxTraceCursorForCleanup, true);
+                        const rejected = solaxRejectedWritesSince(finalFixture, solaxTraceCursorForCleanup, true);
+                        if (rejected.length) {
+                            throw new ScenarioFixtureError(`SolaX emulator rejected writes during cleanup: ${JSON.stringify(rejected)}`);
+                        }
+                        if (cleanupWrites.some(write => write.fc === 6)) {
+                            throw new ScenarioAssertionError(`Unexpected SolaX FC06 writes during cleanup: ${JSON.stringify(cleanupWrites)}`);
+                        }
+                    }
                     await rawApi.post('/reset', {});
                     const fixture = await rawApi.getSolax();
                     if (!fixture.systemOn || fixture.holdOffAfterOn || fixture.useMode !== 0 || fixture.offline ||
@@ -1717,6 +1752,7 @@ module.exports = {
     solaxEventHistorySince,
     solaxRejectedWritesSince,
     assertSolaxRestartTrace,
+    assertNoSolaxStartupOff,
     assertSolaxFc06AllowList,
     assertSolaxFc06RestartScope,
     assertSolaxFixtureIsolation,

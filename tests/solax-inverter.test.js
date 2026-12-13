@@ -241,6 +241,21 @@ test('a late On sample preserves the verification timeout outcome', () => {
     assert.equal(restart.message, 'Timed out waiting for the inverter to return; System On was confirmed late');
 });
 
+test('a pre-deadline On reply stays timely when later telemetry crosses the deadline', () => {
+    let restart = solaxRestartBegin(now);
+    restart = writeRestart(restart, now);
+    restart = writeRestart(restart, now);
+    restart = writeRestart(restart, now);
+    restart = solaxRestartTransition(restart, { type: 'tick', runMode: 0 }, now + 1);
+    restart = solaxRestartTransition(restart, { type: 'tick', runMode: 0 }, now + 10001);
+    restart = writeRestart(restart, now + 10001);
+    restart = writeRestart(restart, now + 10001);
+
+    restart = solaxRestartTransition(restart, { type: 'tick', runMode: 2, observedAt: now + 190000 }, now + 200002);
+    assert.equal(restart.status, 'done');
+    assert.equal(restart.onTimedOut, undefined);
+});
+
 test('an ordinary System On verification timeout tells the operator how to recover', () => {
     let restart = solaxRestartBegin(now);
     restart = writeRestart(restart, now);
@@ -1141,8 +1156,10 @@ test('a lost On acknowledgement reuses the durable attempt marker for its retry'
     };
     const writes = [];
     let runMode = 0;
-    const model = loadSolax(historyDisk(), config.settings);
-    const runtime = { mode: 'Off', state: { ...state, remoteMode: 0, targetW: 0 }, solaxTarget: { host: 'fixture', unit: 1 },
+    let uptime = 100;
+    const model = loadSolax(historyDisk(), config.settings, solaxPerf, noNetwork, () => uptime);
+    const runtime = { mode: 'Off', state: { ...state, remoteMode: 0, targetW: 0 }, lastRestartAt: now,
+        solaxTarget: { host: 'fixture', unit: 1 },
         restartJournal: { phase: 'off-sent', offSentAt: now, lastRestartAt: now, host: 'fixture', unit: 1 },
         restartRecoveryPending: true, restartControlPaused: true, restartControlPauseSequence: 0, telemetrySequence: 0,
         systemBootId: 'test-boot-id',
@@ -1155,7 +1172,7 @@ test('a lost On acknowledgement reuses the durable attempt marker for its retry'
                 if (address === 0x1c && value === 1 && writes.filter(write => write.address === 0x1c).length === 1) {
                     throw Object.assign(Error('lost System On acknowledgement'), { code: 'EIO' });
                 }
-                if (address === 0x1c && value === 1) runMode = 2;
+                if (address === 0x1c && value === 1) { runMode = 2; uptime = 190; }
                 return;
             }
             if (fc === 4 && address === 0) return Object.assign(Array(38).fill(0), { 9: runMode, 20: 3787, 28: 77 });
@@ -1171,7 +1188,9 @@ test('a lost On acknowledgement reuses the durable attempt marker for its retry'
     assert.equal(onAttemptRenames, 1);
     assert.equal(firstOnAttemptMarker.onAttemptedBootId, 'test-boot-id');
     assert.equal(firstOnAttemptMarker.onAttemptedUptime, 100);
+    assert.equal(firstOnAttemptMarker.lastRestartAt, now);
     assert.equal(runtime.restart.status, 'done');
+    assert.equal(runtime.restart.deadlineAt, now + 90000);
     assertRestartJournalPhase(config, journalPath);
 });
 
@@ -2230,8 +2249,13 @@ test('a failed slow recovery poll waits for a post-delay sample before sending S
     assert.deepEqual(writes, []);
 
     monotonic = 12000;
-    runtime.nextMonotonic = 0;
     await model.run({ topic: 'solax-tick' }, { now: now + 12000 }).result;
+    assert.equal(runtime.restart.phase, 'recovery-delay');
+    assert.equal(runtime.restart.status, 'running');
+    assert.deepEqual(writes, [], 'a pre-delay poll must not authorize recovery before another poll is due');
+
+    monotonic = runtime.nextMonotonic + 1;
+    await model.run({ topic: 'solax-tick' }, { now: now + monotonic }).result;
     assert.equal(runtime.restart.status, 'done');
     assert.equal(runtime.restartRecoveryPending, false);
     assert.deepEqual(writes, []);
@@ -2478,6 +2502,34 @@ test('a cold-start On confirmation preserves a journaled timeout without failure
     assert.equal(runtime.restart.onTimedOut, true);
     assert.match(runtime.restart.message, /confirmed after the verification timeout/i);
     assert.equal(JSON.parse(config.files.get(journalPath)).result.status, 'failed');
+});
+
+test('a persisted On timeout is surfaced immediately after reboot without replaying System On', async () => {
+    const journalPath = '/data/home/nodered/grid-control-config/solax-restart.json';
+    const journal = { phase: 'on-attempted', offSentAt: now, lastRestartAt: now, host: 'fixture', unit: 1,
+        outcome: { onTimedOut: true } };
+    const config = memoryConfigFs({ [journalPath]: JSON.stringify(journal) });
+    let monotonic = 0;
+    const timing = { performance: { now: () => monotonic } };
+    const model = loadSolax(historyDisk(), config.settings, timing, noNetwork, () => 400, 'new-boot-id');
+    await model.run({ topic: 'solax-history' }, { now, env: { VICTRON_SOLAX_HOST: 'fixture' } }).result;
+    const runtime = model.context.get('solaxRuntime');
+    const writes = [];
+    runtime.client = { takeStats: emptyStats, async exchange(pdu) {
+        if (pdu[0] === 6 || pdu[0] === 16) writes.push(`${pdu[0]}/${pdu.readUInt16BE(1)}`);
+        if (pdu[0] === 4 && pdu.readUInt16BE(1) === 0) return Object.assign(Array(38).fill(0), { 9: 0, 20: 3787, 28: 77 });
+        if (pdu[0] === 4 && pdu.readUInt16BE(1) === 0x100) return Array(14).fill(0);
+        if (pdu[0] === 3) return Array(7).fill(0);
+        assert.fail(`Unexpected SolaX request ${pdu[0]}/${pdu.readUInt16BE(1)}`);
+    } };
+    runtime.nextMonotonic = 0;
+
+    monotonic = 1000;
+    await model.run({ topic: 'solax-tick' }, { now: now + monotonic }).result;
+    assert.equal(runtime.restart.status, 'failed');
+    assert.equal(runtime.restart.onTimedOut, true);
+    assert.match(runtime.restart.message, /turn it on locally/i);
+    assert.deepEqual(writes, []);
 });
 
 test('journal acknowledgement does not shorten a live monotonic cooldown after a wall-clock jump', async () => {
@@ -3901,11 +3953,15 @@ test('startup recovery sends no System On until the attempt marker directory syn
     }, close() {} };
     await model.run({ topic: 'solax-history' }, { now,
         env: { VICTRON_SOLAX_HOST: 'fixture', VICTRON_SOLAX_UNIT: 1 } }).result;
-    model.context.get('solaxRuntime').client = client;
+    const runtime = model.context.get('solaxRuntime');
+    runtime.client = client;
     monotonic = 5000;
     await tick(5000).result;
     monotonic = 10000;
-    const attempt = tick(10000);
+    await tick(10000).result;
+    assert.deepEqual(writes, [], 'startup recovery must wait for a poll due after the 10-second delay');
+    monotonic = runtime.nextMonotonic + 1;
+    const attempt = tick(monotonic);
     for (let i = 0; i < 20 && !delayed.waiting; i++) await new Promise(resolve => setImmediate(resolve));
 
     assert.equal(delayed.waiting, true);
@@ -3913,7 +3969,7 @@ test('startup recovery sends no System On until the attempt marker directory syn
     delayed.reject(Object.assign(Error('attempt marker directory sync failed'), { code: 'EIO' }));
     await attempt.result;
     assert.equal(writes.some(write => write.address === 0x1c), false);
-    assert.equal(model.context.get('solaxRuntime').restartRecoveryPending, true);
+    assert.equal(runtime.restartRecoveryPending, true);
     assert.equal(JSON.parse(config.files.get(journalPath)).phase, 'off-sent');
 
     monotonic = 0;
