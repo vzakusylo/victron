@@ -442,7 +442,9 @@ function restartBlockReason() {
     if (runtime.busy) return 'Wait for the current SolaX poll to finish.';
     if (runtime.restart?.status === 'running') return 'A restart is already running.';
     const cooldownRemaining = restartCooldownRemaining();
-    if (runtime.restartCooldownCheckpoint) return 'Wait for restart cooldown storage to finish updating.';
+    if (runtime.restartCooldownCheckpointNeeded || runtime.restartCooldownCheckpoint) {
+        return 'Wait for restart cooldown storage to finish updating.';
+    }
     if (runtime.restartCooldownError && (!Number.isFinite(runtime.lastRestartAt) ||
         runtime.restartCooldownPersistedRemainingMs > 0 || cooldownRemaining > 0)) {
         return runtime.restartCooldownError;
@@ -525,6 +527,7 @@ function restartJournalOutcome(phase) {
 
 function checkpointRestartOutcome(phase) {
     if (runtime.restartOutcomeCheckpoint) return runtime.restartOutcomeCheckpoint;
+    if (runtime.restartOutcomeCheckpointNeeded && ioClock() < (runtime.restartOutcomeCheckpointRetryAt ?? 0)) return;
     const checkpoint = saveRestartJournal(phase, false, undefined, true, phase === 'off-sent')
         .then(() => {
             runtime.restartOutcomeCheckpointNeeded = false;
@@ -1322,8 +1325,9 @@ try {
         if (runtime.state.online !== false) runtime.state = { ...runtime.state, online: false };
         runtime.failures++;
         if (runtime.restart?.status === 'running') {
-            const partialRunModeAge = Number.isFinite(partialRunModeAt) ? ioClock() - partialRunModeAt : Infinity;
-            const partialRunModeIsUsable = Number.isFinite(partialRunModeAt) && partialRunModeAge >= 0 &&
+            const partialRunModeAge = Number.isFinite(partialRunModeRequestAt)
+                ? ioClock() - partialRunModeRequestAt : Infinity;
+            const partialRunModeIsUsable = Number.isFinite(partialRunModeRequestAt) && partialRunModeAge >= 0 &&
                 partialRunModeAge <= SOLAX.staleMs && Number.isInteger(partialRunMode);
             const partialOffConfirmed = runtime.restart.phase === 'wait-off' && [0, 3].includes(partialRunMode);
             const observedRunMode = partialRunModeIsUsable && (partialOffConfirmed ||

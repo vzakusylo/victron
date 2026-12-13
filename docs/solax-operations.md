@@ -70,10 +70,13 @@ Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / 
   (Normal (R)), or 9 (Idle). Run mode 9 is named Idle on the page but does not by itself authorize push control.
   The Off confirmation timeout does not abort the attempt to turn the system back on. Writes in the supervised
   sequence are retried once where the state machine permits, subject to fresh telemetry and interlocks; startup
-  recovery is at-most-once and does not retry its unlock or System On attempt.
-  A failure before System On skips the remaining Off work and starts a best-effort unlock/On recovery. If the On write
-  fails twice, the page says System On is unconfirmed and directs the operator to check the inverter and turn it On
-  locally if it is Off. GX control remains paused until Normal or Idle telemetry returns. The poll that confirms System On
+  recovery is at-most-once and does not retry its unlock or System On attempt. The supervised System On write is also
+  never retried after an ambiguous acknowledgement: it waits for On verification because the inverter may already have
+  accepted the command.
+  A failure before System On skips the remaining Off work and starts a best-effort unlock/On recovery. If System On is
+  not acknowledged or cannot be confirmed before its deadline, the page reports the failed step and directs the operator
+  to check the inverter and use its local menu to turn it On if it is Off. GX control remains paused until Normal or Idle
+  telemetry returns. The poll that confirms System On
   is also held; normal control resumes only on a subsequent fresh poll. If System Off is not observed
   before its timeout, a later confirmed On is reported as an unverified restart rather than a successful restart.
   Other failures are reported with the failed step, even if recovery On is confirmed. If both System Off acknowledgements
@@ -114,9 +117,10 @@ Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / 
   expired cooldown stays expired. The node checkpoints the new boot ID / uptime baseline before accepting it; further
   Node-RED restarts on that boot do not restart the full interval. If a
   directory sync fails after cooldown rename, the conservative ten-minute limit remains; after it expires, the page
-  re-enables Restart only to retry durable persistence before a new attempt. Failed boot-change checkpoints are
-  retried while restart admission remains blocked. The prior uptime-based file format without a
-  boot ID is accepted conservatively for upgrades. A transient cooldown read failure keeps restart admission blocked
+  re-enables Restart only to retry durable persistence before a new attempt. Failed boot-change and cooldown-expiry
+  checkpoints are retried while restart admission remains blocked, including when the stored remaining duration is already
+  zero. The prior uptime-based file format without a boot ID is accepted conservatively for upgrades.
+  A transient cooldown read failure keeps restart admission blocked
   and is retried with backoff; a repaired checkpoint is validated before admission resumes.
   Recovery is logged and normal control remains paused through the poll that confirms On, then resumes only on a
   subsequent fresh poll; a verification timeout asks the operator to check the inverter and turn it On locally if it is Off.

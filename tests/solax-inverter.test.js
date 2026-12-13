@@ -373,11 +373,12 @@ test('restart retries preparation failures without sending System On, and report
     restart = solaxRestartTransition(restart, { type: 'tick', runMode: 0 }, now + 10001);
     restart = writeRestart(restart, now + 10001);
     restart = writeRestart(restart, now, false, 'write exception');
-    assert.equal(restart.attempts, 1);
-    restart = writeRestart(restart, now, false, 'write exception');
-    assert.equal(restart.status, 'failed');
-    assert.equal(restart.message,
-        'System On was not acknowledged or confirmed; check the inverter and turn it On locally if it is Off');
+    assert.equal(restart.attempts, 0);
+    assert.equal(restart.phase, 'wait-on');
+    assert.equal(restart.status, 'running');
+    assert.equal(restart.command, null);
+    assert.equal(restart.deadlineAt, now + 180000);
+    assert.equal(restart.step, 'verify inverter after unacknowledged System On write');
 });
 
 test('lost System Off acknowledgements wait for stop telemetry and the On delay before recovery', () => {
@@ -1148,21 +1149,10 @@ test('lost System Off acknowledgements reuse the durable journal and still attem
     assertRestartJournalPhase(config, journalPath);
 });
 
-test('a lost On acknowledgement reuses the durable attempt marker for its retry', async () => {
+test('a lost System On acknowledgement verifies without retrying across ticks or restart', async () => {
     const journalPath = '/data/home/nodered/grid-control-config/solax-restart.json';
     const config = memoryConfigFs({ [journalPath]: JSON.stringify({ phase: 'off-sent', offSentAt: now,
         lastRestartAt: now, host: 'fixture', unit: 1 }) });
-    const rename = config.settings.renameSync;
-    let onAttemptRenames = 0;
-    let firstOnAttemptMarker;
-    config.settings.renameSync = (from, to) => {
-        if (to === journalPath && config.files.get(from)?.includes('"phase":"on-attempted"')) {
-            onAttemptRenames++;
-            firstOnAttemptMarker ??= JSON.parse(config.files.get(from));
-            if (onAttemptRenames > 1) throw Error('simulated retry journal failure');
-        }
-        return rename(from, to);
-    };
     const writes = [];
     let runMode = 0;
     let uptime = 100;
@@ -1193,14 +1183,39 @@ test('a lost On acknowledgement reuses the durable attempt marker for its retry'
 
     const call = model.run({ topic: 'solax-tick' }, { now });
     await call.result;
-    assert.deepEqual(writes, [{ address: 0x1c, value: 1 }, { address: 0x1c, value: 1 }]);
-    assert.equal(onAttemptRenames, 1);
-    assert.equal(firstOnAttemptMarker.onAttemptedBootId, 'test-boot-id');
-    assert.equal(firstOnAttemptMarker.onAttemptedUptime, 100);
-    assert.equal(firstOnAttemptMarker.lastRestartAt, now);
-    assert.equal(runtime.restart.status, 'done');
-    assert.equal(runtime.restart.deadlineAt, now + 90000);
-    assertRestartJournalPhase(config, journalPath);
+    assert.deepEqual(writes, [{ address: 0x1c, value: 1 }]);
+    assert.equal(runtime.restart.phase, 'wait-on');
+    assert.equal(runtime.restart.status, 'running');
+    assert.equal(runtime.restart.deadlineAt, now + 180000);
+    const marker = JSON.parse(config.files.get(journalPath));
+    assert.equal(marker.phase, 'on-attempted');
+    assert.equal(marker.onAttemptedBootId, 'test-boot-id');
+    assert.equal(marker.onAttemptedUptime, 100);
+    assert.equal(marker.lastRestartAt, now);
+
+    runtime.nextMonotonic = 0;
+    await model.run({ topic: 'solax-tick' }, { now: now + 1000 }).result;
+    assert.deepEqual(writes, [{ address: 0x1c, value: 1 }]);
+
+    const rebooted = loadSolax(historyDisk(), config.settings, solaxPerf, noNetwork, () => 0, 'new-boot-id');
+    await rebooted.run({ topic: 'solax-history' }, { now: now + 2000,
+        env: { VICTRON_SOLAX_HOST: 'fixture' } }).result;
+    const recovered = rebooted.context.get('solaxRuntime');
+    const recoveryWrites = [];
+    recovered.client = { takeStats: emptyStats, async exchange(pdu) {
+        const fc = pdu[0], address = pdu.readUInt16BE(1);
+        if (fc === 6 || fc === 16) recoveryWrites.push(fc === 6 ? `6/${address}` : '16');
+        if (fc === 4 && address === 0) return Object.assign(Array(38).fill(0), { 9: 0, 20: 3787, 28: 77 });
+        if (fc === 4 && address === 0x100) return Array(14).fill(0);
+        if (fc === 3) return Array(7).fill(0);
+        assert.fail(`Unexpected SolaX request ${fc}/${address}`);
+    } };
+    recovered.nextMonotonic = 0;
+    await rebooted.run({ topic: 'solax-tick' }, { now: now + 2000 }).result;
+    assert.equal(recovered.restart.phase, 'wait-on');
+    assert.equal(recovered.restart.status, 'running');
+    assert.deepEqual(recoveryWrites, []);
+    assertRestartJournalPhase(config, journalPath, 'on-attempted');
 });
 
 test('node requires the page confirmation before starting a restart', async () => {
@@ -1710,6 +1725,47 @@ test('stale run-mode telemetry cannot confirm recovery or resume control', async
     runtime.nextMonotonic = 0;
     await model.run({ topic: 'solax-tick' }, { now: now + 50000 }).result;
     assert.equal(runtime.restartControlPaused, false);
+    assert.deepEqual(writes, []);
+});
+
+test('a delayed run-mode reply cannot confirm recovery after becoming stale', async () => {
+    const journalPath = '/data/home/nodered/grid-control-config/solax-restart.json';
+    const journal = { phase: 'on-attempted', offSentAt: now, lastRestartAt: now, host: 'fixture', unit: 1 };
+    const config = memoryConfigFs({ [journalPath]: JSON.stringify(journal) });
+    let monotonic = 0;
+    let releaseInput;
+    let requestInput;
+    const inputStarted = new Promise(resolve => { requestInput = resolve; });
+    const delayedInput = new Promise(resolve => { releaseInput = resolve; });
+    const timing = { performance: { now: () => monotonic } };
+    const model = loadSolax(historyDisk(), config.settings, timing);
+    const writes = [];
+    const runtime = { mode: 'Off', state: {}, stateMonotonicAt: 0, nextMonotonic: 0, failures: 0,
+        telemetrySequence: 0, solaxTarget: { host: 'fixture', unit: 1 },
+        restartJournal: journal, restartRecoveryPending: true, restartControlPaused: true,
+        restartControlPauseSequence: 0,
+        restart: { status: 'running', phase: 'wait-on', step: 'verify inverter after Node-RED restart',
+            command: null, attempts: 0, startedAt: 0, deadlineAt: 180000, failure: null, recovery: true },
+        client: { takeStats: emptyStats, async exchange(pdu) {
+            const fc = pdu[0], address = pdu.readUInt16BE(1);
+            if (fc === 4 && address === 0) { requestInput(); return delayedInput; }
+            if (fc === 4 && address === 0x100) throw Object.assign(Error('remote telemetry unavailable'), { code: 'EIO' });
+            if (fc === 16 || fc === 6) writes.push(`${fc}/${address}`);
+            assert.fail(`Unexpected SolaX request ${fc}/${address}`);
+        } } };
+    model.context.set('solaxRuntime', runtime);
+
+    const poll = model.run({ topic: 'solax-tick' }, { now });
+    await inputStarted;
+    monotonic = 30001;
+    releaseInput(Object.assign(Array(38).fill(0), { 9: 2, 20: 3787, 28: 77 }));
+    await poll.result;
+
+    assert.equal(runtime.restart.status, 'running');
+    assert.equal(runtime.restart.phase, 'wait-on');
+    assert.equal(runtime.restartRecoveryPending, true);
+    assert.equal(config.files.has(journalPath), true);
+    assert.equal(runtime.stateMonotonicAt, 0);
     assert.deepEqual(writes, []);
 });
 
@@ -2386,6 +2442,43 @@ test('a failed timeout outcome checkpoint is retried and survives a cold start',
     assert.deepEqual(writes, []);
 });
 
+test('an active restart outcome checkpoint observes its retry backoff', async () => {
+    const journalPath = '/data/home/nodered/grid-control-config/solax-restart.json';
+    const journal = { phase: 'off-sent', offSentAt: now, lastRestartAt: now, host: 'fixture', unit: 1 };
+    const config = memoryConfigFs({ [journalPath]: JSON.stringify(journal) });
+    let monotonic = 10000;
+    const timing = { performance: { now: () => monotonic } };
+    const model = loadSolax(historyDisk(), config.settings, timing, noNetwork);
+    await model.run({ topic: 'solax-history' }, { now, env: { VICTRON_SOLAX_HOST: 'fixture' } }).result;
+    const runtime = model.context.get('solaxRuntime');
+    runtime.solaxTarget = { host: 'fixture', unit: 1 };
+    runtime.client = { takeStats: emptyStats, async exchange(pdu) {
+        const fc = pdu[0], address = pdu.readUInt16BE(1);
+        if (fc === 4 && address === 0) return Object.assign(Array(38).fill(0), { 9: 0, 20: 3787, 28: 77 });
+        if (fc === 4 && address === 0x100) return Array(14).fill(0);
+        if (fc === 3) return Array(7).fill(0);
+        assert.fail(`Unexpected SolaX request ${fc}/${address}`);
+    } };
+    runtime.restart = { status: 'running', phase: 'wait-delay', command: null,
+        deadlineAt: 90000, failure: { step: 'wait for inverter to stop', error: 'timed out' } };
+    runtime.restartJournal = journal;
+    runtime.restartJournalSyncPending = false;
+    runtime.restartOutcomeCheckpointNeeded = true;
+    runtime.restartOutcomeCheckpointRetryAt = 30000;
+    runtime.nextMonotonic = 0;
+
+    await model.run({ topic: 'solax-tick' }, { now: now + monotonic }).result;
+    assert.equal(config.events.filter(event => event.startsWith(`rename:`) && event.endsWith(`:${journalPath}`)).length, 0);
+    assert.equal(JSON.parse(config.files.get(journalPath)).outcome, undefined);
+
+    monotonic = 31000;
+    runtime.nextMonotonic = 0;
+    await model.run({ topic: 'solax-tick' }, { now: now + monotonic }).result;
+    assert.equal(config.events.filter(event => event.startsWith(`rename:`) && event.endsWith(`:${journalPath}`)).length, 1);
+    assert.deepEqual(JSON.parse(config.files.get(journalPath)).outcome,
+        { failure: { step: 'wait for inverter to stop', error: 'timed out' } });
+});
+
 test('startup On verification accepts a fresh partial sample when later telemetry fails', async () => {
     const journalPath = '/data/home/nodered/grid-control-config/solax-restart.json';
     const journal = { phase: 'on-attempted', offSentAt: now, lastRestartAt: now, host: 'fixture', unit: 1,
@@ -2990,7 +3083,8 @@ test('a failed boot-change cooldown checkpoint retries after storage recovers', 
     uptime = 130;
     const blocked = model.run({ topic: 'solax-restart-ui', payload: { confirmed: true } }, { now: now + monotonic });
     await blocked.result;
-    assert.equal(blocked.sent.at(-1).payload.restartRequestError, 'Restart cooldown storage is unavailable');
+    assert.equal(blocked.sent.at(-1).payload.restartRequestError,
+        'Wait for restart cooldown storage to finish updating.');
     const retry = runtime.restartCooldownCheckpoint;
     assert.ok(retry);
     await retry;
@@ -3072,6 +3166,44 @@ test('a failed cooldown-expiry checkpoint backs off before retrying', async () =
     assert.equal(JSON.parse(config.files.get(cooldownPath)).remainingMs, 0);
     assert.equal(runtime.restartCooldownCheckpointNeeded, false);
     assert.equal(runtime.restartCooldownPersistedRemainingMs, 0);
+});
+
+test('restart admission stays blocked while a failed cooldown checkpoint is backing off', async () => {
+    const cooldownPath = '/data/home/nodered/grid-control-config/solax-restart-cooldown.json';
+    const persisted = { lastRestartAt: now - SOLAX_RESTART_LIMIT_MS, lastRestartBootId: 'test-boot-id',
+        lastRestartUptime: 100, remainingMs: 0 };
+    const config = memoryConfigFs({ [cooldownPath]: JSON.stringify(persisted) });
+    let monotonic = 1000;
+    const timing = { performance: { now: () => monotonic } };
+    const model = loadSolax(historyDisk(), config.settings, timing, noNetwork);
+    const writes = [];
+    const runtime = { mode: 'On', state: { ...state, online: true, at: now, runMode: 2,
+        remoteMode: 0, targetW: 0 }, stateMonotonicAt: 0, nextMonotonic: 0, failures: 0,
+        lastRestartAt: persisted.lastRestartAt, restartCooldownUntilMonotonic: 0,
+        restartCooldownPersistedRemainingMs: 0, restartCooldownCheckpointNeeded: true,
+        restartCooldownCheckpointRetryAt: 31000, restartCooldownError: 'Restart cooldown storage is unavailable',
+        solaxTarget: { host: 'fixture', unit: 1 },
+        client: { takeStats: emptyStats, async exchange(pdu) {
+            const fc = pdu[0], address = pdu.readUInt16BE(1);
+            if (fc === 6 || fc === 16) writes.push(`${fc}/${address}`);
+            if (fc === 4 && address === 0) return Object.assign(Array(38).fill(0), { 9: 2, 20: 3787, 28: 77 });
+            if (fc === 4 && address === 0x100) return Array(14).fill(0);
+            if (fc === 3) return Array(7).fill(0);
+            assert.fail(`Unexpected SolaX request ${fc}/${address}`);
+        } } };
+    model.context.set('solaxRuntime', runtime);
+
+    const request = model.run({ topic: 'solax-restart-ui', payload: { confirmed: true } }, { now });
+    await request.result;
+    assert.equal(runtime.restart, undefined);
+    assert.equal(request.sent.at(-1).payload.restartRequestError, 'Wait for restart cooldown storage to finish updating.');
+
+    monotonic = 20000;
+    runtime.nextMonotonic = 0;
+    await model.run({ topic: 'solax-tick' }, { now: now + monotonic }).result;
+    assert.equal(runtime.restartCooldownCheckpointNeeded, true);
+    assert.equal(config.files.get(cooldownPath), JSON.stringify(persisted));
+    assert.deepEqual(writes.filter(write => write === '6/28'), []);
 });
 
 test('a target mismatch stays blocked even when the restart journal has other corrupt fields', async () => {
