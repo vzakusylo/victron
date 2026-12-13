@@ -6,6 +6,7 @@
 // #include lib/solax/logging.js
 // #include lib/solax/history.js
 
+// d#318: supervised, confirmed restart with durable at-most-once recovery and a 10-minute cooldown.
 // Node 01's signed house CT already includes SolaX, including for the export guard.
 // Never add commanded or measured SolaX power to that CT or alter the MultiPlus outputs.
 const dir = '/data/home/nodered/grid-control-config';
@@ -171,6 +172,13 @@ async function writeAtomicJson(target, value) {
         throw error;
     }
 }
+async function saveControlMode(mode) {
+    const previous = runtime.controlModeWrite || Promise.resolve();
+    const write = previous.catch(() => {}).then(() => writeAtomicJson(file, { mode }));
+    runtime.controlModeWrite = write;
+    try { await write; }
+    finally { if (runtime.controlModeWrite === write) runtime.controlModeWrite = null; }
+}
 
 let runtime = context.get('solaxRuntime');
 if (!runtime) {
@@ -232,7 +240,7 @@ if (runtime.restartControlPaused && !Number.isFinite(runtime.restartControlPause
     runtime.restartControlPauseSequence = runtime.telemetrySequence;
 }
 if (!Number.isFinite(runtime.restartCooldownUntilMonotonic) && Number.isFinite(runtime.lastRestartAt)) {
-    setRestartCooldownDeadline(runtime.lastRestartAt, now);
+    restoreRestartCooldown(readRestartCooldown());
 }
 
 async function saveRestartJournal(phase) {
@@ -434,7 +442,9 @@ if (msg.topic === 'solax-restart-ack-ui') {
                         runtime.restartCooldownUntilMonotonic);
                 }
                 if (!await clearRestartJournal()) runtime.restartRequestError = 'Could not clear the restart journal.';
-                else {
+                else if (!restartTelemetryFresh()) {
+                    runtime.restartRequestError = 'Fresh telemetry confirming the inverter is On expired before the restart journal was cleared.';
+                } else {
                     runtime.restartRequestError = null;
                     runtime.restartJournalBlocked = false;
                     runtime.restartJournalTargetMismatch = false;
@@ -518,20 +528,22 @@ if (msg.topic === 'solax-ui') {
             runtime.previewW = null;
             runtime.decisionMode = null;
         }
+        const started = ioClock();
+        const saveSequence = runtime.controlModeSaveSequence = (runtime.controlModeSaveSequence ?? 0) + 1;
         try {
-            const started = ioClock();
-            try {
-                fs.mkdirSync(dir, { recursive: true });
-                fs.writeFileSync(file + '.tmp', JSON.stringify({ mode }) + '\n', { mode: 0o600 });
-                fs.renameSync(file + '.tmp', file);
-            } finally { reportSlowConfig('save', started); }
-            runtime.mode = mode;
-            if (mode !== 'Test') runtime.previewW = null;
-            runtime.configError = null;
+            try { await saveControlMode(mode); }
+            finally { reportSlowConfig('save', started); }
+            if (saveSequence === runtime.controlModeSaveSequence) {
+                runtime.mode = mode;
+                if (mode !== 'Test') runtime.previewW = null;
+                runtime.configError = null;
+            }
         } catch (error) {
-            runtime.configError = mode === 'On' ? 'Could not save SolaX setting'
-                : `SolaX is ${mode} now, but could not save the setting for restart`;
-            node.warn(`${runtime.configError}: ${error.message}`);
+            if (saveSequence === runtime.controlModeSaveSequence) {
+                runtime.configError = mode === 'On' ? 'Could not save SolaX setting'
+                    : `SolaX is ${mode} now, but could not save the setting for restart`;
+            }
+            node.warn(`${runtime.configError || 'Could not save an outdated SolaX setting'}: ${error.message}`);
         }
     }
     publish();
@@ -550,6 +562,11 @@ const exchange = (fc, address, count, watts) => {
 let releaseAttempted = false;
 async function write(watts) {
     if (runtime.stopped) return;
+    if (watts !== null && (!telemetryFresh() || runtime.mode !== 'On')) {
+        runtime.decision = { ...runtime.decision, watts: null,
+            reason: !telemetryFresh() ? 'stale telemetry before control write' : 'control is not On' };
+        return;
+    }
     if (watts === null) releaseAttempted = true;
     node.log(`SolaX write attempt ${watts === null ? 'release' : `${watts} W`}`);
     try { await exchange(16, SOLAX_WRITE_ADDRESS, SOLAX_WRITE_COUNT, watts); }
@@ -578,29 +595,31 @@ async function clearRecoveryJournal() {
 }
 async function advanceRestart(runMode) {
     const previous = runtime.restart;
-    runtime.restart = solaxRestartTransition(previous, { type: 'tick', runMode }, ioClock());
-    const stateChanged = runtime.restart.phase !== previous.phase || runtime.restart.status !== previous.status;
+    const next = solaxRestartTransition(previous, { type: 'tick', runMode }, ioClock());
+    const stateChanged = next.phase !== previous.phase || next.status !== previous.status;
     let shouldPublish = stateChanged;
     let journalCleared = false;
-    if (stateChanged) {
-        node.log(`SolaX restart: ${runtime.restart.step}`);
-    }
     const onConfirmed = ['wait-on', 'recovery-delay'].includes(previous.phase) && [2, 20, 9].includes(runMode) &&
-        runtime.restart.status !== 'running';
+        next.status !== 'running';
     if (onConfirmed) {
         const hadPendingJournal = runtime.restartRecoveryPending;
         if (!await clearRecoveryJournal()) {
-            runtime.restart = { ...runtime.restart, status: 'failed', journalClearFailed: true,
-                message: runtime.restart.onTimedOut
+            runtime.restart = { ...next, status: 'failed', journalClearFailed: true,
+                message: next.onTimedOut
                     ? 'System On was confirmed after the verification timeout, but the restart journal could not be cleared'
                     : 'System On was confirmed, but the restart journal could not be cleared' };
             pauseRestartControl();
             shouldPublish = true;
         } else {
+            runtime.restart = next;
             journalCleared = hadPendingJournal;
             pauseRestartControl();
         }
-    } else if (runtime.restart.status === 'failed' && !onConfirmed) pauseRestartControl();
+    } else {
+        runtime.restart = next;
+        if (next.status === 'failed') pauseRestartControl();
+    }
+    if (stateChanged) node.log(`SolaX restart: ${runtime.restart.step}`);
     if (shouldPublish) publish();
     return journalCleared;
 }
@@ -782,10 +801,11 @@ try {
     runtime.nextMonotonic = runtime.nextMonotonic && ioClock() - runtime.nextMonotonic < SOLAX.cadenceMs
         ? runtime.nextMonotonic + SOLAX.cadenceMs : ioClock() + SOLAX.cadenceMs;
     const input = await exchange(4, 0, 0x26);
+    const inputAt = Date.now();
     const inputMonotonicAt = ioClock();
     const remote = await exchange(4, 0x100, 14);
     const holding = await exchange(3, 0x8b, 7);
-    runtime.state = { ...solaxDecode(input, remote, holding), online: true, at: Date.now() };
+    runtime.state = { ...solaxDecode(input, remote, holding), online: true, at: inputAt };
     runtime.stateMonotonicAt = inputMonotonicAt;
     runtime.telemetrySequence++;
     const last = runtime.lastCommand;
