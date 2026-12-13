@@ -865,7 +865,7 @@ async function advanceRestart(runMode) {
         if (['off-sent', 'on-attempted'].includes(journalPhase) &&
             (runtime.restartJournalSyncPending ||
                 JSON.stringify(restartJournalOutcome(journalPhase)) !== JSON.stringify(runtime.restartJournal.outcome ?? null))) {
-            try { await saveRestartJournal(journalPhase, false, undefined, false, journalPhase === 'off-sent'); }
+            try { await saveRestartJournal(journalPhase, false, undefined, true, journalPhase === 'off-sent'); }
             catch (error) { node.warn(`SolaX restart outcome save: ${error.message}`); }
         }
     }
@@ -996,6 +996,14 @@ async function driveRestartCommands() {
                         if (error.atomicRenameCompleted) {
                             runtime.restartRecoveryPending = true;
                             if (await clearRestartJournal(() => true, 'off-not-sent')) runtime.restartRecoveryPending = false;
+                            else if (runtime.stopped) {
+                                try {
+                                    await saveRestartJournal('off-not-sent', false, undefined, true);
+                                    runtime.restartRecoveryPending = false;
+                                } catch (rollbackError) {
+                                    node.warn(`SolaX restart cancellation journal: ${rollbackError.message}`);
+                                }
+                            }
                         }
                         throw error;
                     }
@@ -1191,8 +1199,10 @@ try {
         if (runtime.state.online !== false) runtime.state = { ...runtime.state, online: false };
         runtime.failures++;
         if (runtime.restart?.status === 'running') {
+            const partialRunModeAge = Number.isFinite(partialRunModeAt) ? ioClock() - partialRunModeAt : Infinity;
             const observedRunMode = runtime.restart.phase === 'recovery-delay' &&
                 Number.isFinite(partialRunModeAt) && partialRunModeAt >= runtime.restart.deadlineAt &&
+                partialRunModeAge >= 0 && partialRunModeAge <= SOLAX.staleMs &&
                 Number.isInteger(partialRunMode) ? partialRunMode : null;
             await advanceRestart(observedRunMode);
             await driveRestartCommandsTracked();
