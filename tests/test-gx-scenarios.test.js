@@ -561,16 +561,27 @@ test('an expected_fail scenario cannot hide a truncated SolaX fixture trace', as
     assert.match(results[0].message, /SolaX write history is incomplete or was trimmed/);
 });
 
-test('scenario settings preservation refuses an absent context before creating a flow', async () => {
+test('scenario settings preservation refuses an absent context after bootstrap and removes its helper flow', async () => {
     const calls = [];
+    let active = false;
     const request = async (method, route) => {
-        calls.push(`${method} ${route}`);
-        if (route === '/flows') return [];
-        if (route === '/context/node/hpa-fn-01/settings') return { format: 'undefined', msg: '(undefined)' };
+        calls.push({ method, route });
+        if (method === 'GET' && route === '/flows') return active
+            ? [{ type: 'tab', label: 'Temporary Test GX scenario state backup', id: 'temporary' }] : [];
+        if (method === 'POST' && route === '/flow') { active = true; return { id: 'temporary' }; }
+        if (method === 'GET' && route === '/flow/temporary') {
+            return { nodes: [{ id: 'restore', name: 'Restore scenario heat pump settings' }] };
+        }
+        if (method === 'GET' && route === '/context/node/hpa-fn-01/settings') {
+            return { format: 'undefined', msg: '(undefined)' };
+        }
+        if (method === 'DELETE' && route === '/flow/temporary') { active = false; return {}; }
         throw Error(`Unexpected request ${method} ${route}`);
     };
     await assert.rejects(preserveSettings(request, async () => {}), /absent heat-pump settings context/);
-    assert.deepEqual(calls, ['GET /flows', 'GET /context/node/hpa-fn-01/settings']);
+    assert.equal(calls.some(call => call.method === 'POST' && call.route === '/flow'), true);
+    assert.equal(calls.some(call => call.method === 'DELETE' && call.route === '/flow/temporary'), true);
+    assert.equal(active, false);
 });
 
 test('log and view assertions count new log events and read dotted view paths', () => {

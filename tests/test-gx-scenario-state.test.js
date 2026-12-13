@@ -90,7 +90,7 @@ test('settings snapshots restore file bytes and context before deleting and chec
     }
 });
 
-test('settings snapshots refuse to inject when the heat-pump context is absent', async () => {
+test('settings snapshots refuse to inject when startup leaves the heat-pump context absent', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'test-gx-state-absent-'));
     const files = Object.fromEntries(SETTINGS_FILES.map(file => [file, { exists: false }]));
     const calls = [];
@@ -100,6 +100,9 @@ test('settings snapshots refuse to inject when the heat-pump context is absent',
         if (method === 'GET' && route === '/flows') return active
             ? [{ type: 'tab', label: 'Temporary Test GX scenario state backup', id: 'temporary' }] : [];
         if (route === '/flow') { active = true; return { id: 'temporary' }; }
+        if (method === 'GET' && route === '/flow/temporary') {
+            return { nodes: [{ id: 'restore', name: 'Restore scenario heat pump settings' }] };
+        }
         if (route.startsWith('/test-gx-state-')) return files;
         if (route === '/context/node/hpa-fn-01/settings') return { format: 'undefined', msg: '(undefined)' };
         if (method === 'DELETE') active = false;
@@ -108,7 +111,8 @@ test('settings snapshots refuse to inject when the heat-pump context is absent',
         await assert.rejects(preserveSettings(request, async () => {}, { backupDirectory: root }),
             /Cannot safely preserve an absent heat-pump settings context/);
         assert.equal(calls.some(call => call.route.startsWith('/inject/')), false);
-        assert.equal(calls.some(call => call.route === '/flow'), false);
+        assert.equal(calls.some(call => call.route === '/flow'), true);
+        assert.equal(calls.some(call => call.method === 'DELETE'), true);
         assert.equal(active, false);
     } finally {
         fs.rmSync(root, { recursive: true, force: true });
