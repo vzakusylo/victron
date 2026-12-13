@@ -55,12 +55,14 @@ Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / 
   Mode 20 is normal under remote control, including during a 0 W hold. The GX releases its outstanding
   lease on Off / Test, stale or offline inverter telemetry, or use mode other than Self Use. Duration and timeout
   are set to 30 s; verify that timeout on hardware before unattended use.
-- **Restart (SX12):** the page's Restart inverter button is a separately confirmed System Off → On request; it is
-  accepted only with fresh online telemetry and when On control is not actively pushing. Telemetry age uses a
+- **Restart (SX12):** the page's Restart inverter button is a separately confirmed System Off → On request, exposed
+  through the same dashboard access/trust boundary as the existing SolaX On/Off/Test controls (no separate
+  authentication layer). It is accepted only with fresh online telemetry and when On control is not actively pushing. Telemetry age uses a
   monotonic clock and is checked again immediately before System Off; if it expires before the first attempt, Off is
   withheld and the unsent journal is cleared. If telemetry expires before a retry after an uncertain Off write, the
   retry is withheld but the journal stays pending while the node waits for stop telemetry or its bounded timeout,
-  then continues to System On. The node first releases the
+  then continues to System On. After a lost Off acknowledgement, a retry requires a fresh On sample taken after the
+  prior attempt; a recent pre-write sample cannot authorize another Off. The node first releases the
   13-word remote command, then pauses all normal control writes while the sequence runs. It writes FC06 holding
   `0x00=2014` to unlock, then `0x1C=0` for System Off. It waits up to 30 s for run mode 0 (Waiting/Off) or 3
   (treated as Off by the restart sequence per owner requirement; the G4 map's Fault classification is unverified),
@@ -81,7 +83,9 @@ Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / 
   after saving the marker but before the register write can leave the inverter Off, so inspect it and turn it On
   locally if needed. A pending `off-sent` journal waits a full
   10 seconds from Node-RED start on a monotonic clock, then unlocks and attempts System On once (never System Off).
-  All in-process restart deadlines, active lease deadlines, and run-mode freshness checks use monotonic time. The
+  All in-process restart deadlines, active lease deadlines, and run-mode freshness checks use monotonic time. Stale
+  run-mode samples cannot confirm recovery, clear its journal, or resume control. A retained legacy lease without a
+  monotonic deadline is conservatively migrated to one bounded 30-second lease. The
   mode-0600 cooldown file records the remaining time,
   operating-system boot ID, and monotonic uptime so Node-RED restarts and wall-clock corrections cannot shorten the
   10-minute cooldown. A host reboot conservatively starts a fresh 10-minute cooldown; this fallback persists across

@@ -29,14 +29,20 @@ function restartCooldownRemaining() {
     if (!Number.isFinite(runtime.restartCooldownUntilMonotonic)) setRestartCooldownDeadline(runtime.lastRestartAt);
     return Math.max(0, runtime.restartCooldownUntilMonotonic - ioClock());
 }
-function restartTelemetryFresh() {
+function telemetryFresh() {
     const age = ioClock() - runtime.stateMonotonicAt;
     return runtime.state.online && Number.isFinite(runtime.stateMonotonicAt) && age >= 0 &&
-        age <= SOLAX.staleMs && [2, 20, 9].includes(runtime.state.runMode);
+        age <= SOLAX.staleMs;
+}
+function restartTelemetryFresh() {
+    return telemetryFresh() && [2, 20, 9].includes(runtime.state.runMode);
 }
 function hasLease() {
-    const monotonicDeadline = runtime.leaseUntilMonotonic;
-    return Number.isFinite(monotonicDeadline) ? ioClock() < monotonicDeadline : Date.now() < runtime.leaseUntil;
+    if (!Number.isFinite(runtime.leaseUntilMonotonic)) {
+        runtime.leaseUntilMonotonic = Number.isFinite(runtime.leaseUntil) && runtime.leaseUntil > 0
+            ? ioClock() + SOLAX.leaseS * 1000 : 0;
+    }
+    return ioClock() < runtime.leaseUntilMonotonic;
 }
 function reportSlowConfig(action, started) {
     const ms = ioClock() - started;
@@ -598,6 +604,7 @@ async function advanceRestart(runMode) {
 async function resumeAfterObservedRecovery() {
     if (runtime.restartJournalBlocked || runtime.restart?.status === 'running' || !runtime.restartControlPaused ||
         runtime.telemetrySequence <= (runtime.restartControlPauseSequence ?? -1) ||
+        !restartTelemetryFresh() ||
         ![2, 20, 9].includes(runtime.state.runMode)) return false;
     const hadPendingJournal = runtime.restartRecoveryPending;
     if (!await clearRecoveryJournal()) {
@@ -649,7 +656,14 @@ async function driveRestartCommands() {
         let journalFailurePhase = null;
         let skipCommand = false;
         try {
-            if (current.phase === 'system-off') {
+            if (current.phase === 'system-off' && current.attempts > 0 &&
+                (!restartTelemetryFresh() || !Number.isFinite(runtime.restartOffAttemptTelemetrySequence) ||
+                    runtime.telemetrySequence <= runtime.restartOffAttemptTelemetrySequence)) {
+                runtime.restart = { ...current, phase: 'wait-off', step: 'verify inverter state before System Off retry',
+                    command: null, deadlineAt: ioClock() + 30000 };
+                skipCommand = true;
+            }
+            if (!skipCommand && current.phase === 'system-off') {
                 const hadDurableOffJournal = runtime.restartJournal?.phase === 'off-sent';
                 try {
                     await saveRestartJournal('off-sent');
@@ -710,7 +724,10 @@ async function driveRestartCommands() {
                 else if (current.command === 'unlock' || current.command === 'recovery-unlock') {
                     await exchange(6, 0x00, 1, 2014);
                 } else if (current.command === 'recovery-on') await exchange(6, 0x1c, 1, 1);
-                else if (current.command === 'off') await exchange(6, 0x1c, 1, 0);
+                else if (current.command === 'off') {
+                    runtime.restartOffAttemptTelemetrySequence = runtime.telemetrySequence;
+                    await exchange(6, 0x1c, 1, 0);
+                }
                 else if (current.command === 'on') await exchange(6, 0x1c, 1, 1);
                 else throw Error('Unsupported SolaX restart command');
                 if (runtime.stopped) break;
@@ -781,7 +798,7 @@ try {
     runtime.previewW = runtime.mode === 'Test'
         ? solaxDecision({ ...inputState, mode: 'On', previousW: runtime.previewW ?? 0, appliedW: previousW }) : null;
     if (runtime.restart?.status === 'running') {
-        recoveryJournalCleared = await advanceRestart(runtime.state.runMode);
+        recoveryJournalCleared = await advanceRestart(telemetryFresh() ? runtime.state.runMode : null);
         await driveRestartCommands();
     }
     recoveryJournalCleared = await resumeAfterObservedRecovery() || recoveryJournalCleared;
