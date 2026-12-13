@@ -792,7 +792,7 @@ async function assertSolaxFixtureIsolation({ baseUrl = DEFAULT_API, adminUrl = D
     }
     const gatewayPublishers = byService.get('fixture-gateway').Publishers || [];
     if (!Array.isArray(gatewayPublishers) || containers.some(container => container.Service !== 'fixture-gateway' &&
-        container.Publishers?.length)) {
+        container.Publishers?.some(publisher => Number.isInteger(publisher.PublishedPort) && publisher.PublishedPort > 0))) {
         throw new ScenarioFixtureError('Only the selected fixture gateway may publish Test GX ports');
     }
     for (const [targetPort, expectedPort, label] of [[1881, adminPort, 'admin'], [8081, apiPort, 'API']]) {

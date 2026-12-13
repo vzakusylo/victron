@@ -180,20 +180,23 @@ test('SolaX fixture isolation checks the selected internal Compose project and e
             'fixture-gateway': { networks: { default: {}, 'fixture-ingress': {} } }
         }
     };
+    const liveContainers = project => [
+        { Project: project, Service: 'nodered', State: 'running', Networks: `${project}_default`,
+            Publishers: [{ TargetPort: 1880, PublishedPort: 0, URL: '', Protocol: 'tcp' }] },
+        { Project: project, Service: 'venus', State: 'running', Networks: `${project}_default`,
+            Publishers: [{ TargetPort: 502, PublishedPort: 0, URL: '', Protocol: 'tcp' }] },
+        { Project: project, Service: 'fixture-gateway', State: 'running',
+            Networks: `${project}_default,${project}_fixture-ingress`, Publishers: [
+                { TargetPort: 1881, PublishedPort: 1881, URL: '127.0.0.1', Protocol: 'tcp' },
+                { TargetPort: 8081, PublishedPort: 8081, URL: '127.0.0.1', Protocol: 'tcp' }
+            ] }
+    ];
     const makeOptions = (composeConfig = config, identity = { kind: 'test-gx-solax-emulator', version: 1 }, liveOverride) => {
         const calls = [];
         const compose = (args, { project }) => {
             calls.push([args, project]);
             if (args[0] === 'config') return JSON.stringify(composeConfig);
-            if (args[0] === 'ps') return JSON.stringify(liveOverride || [
-                { Project: project, Service: 'nodered', State: 'running', Networks: `${project}_default`, Publishers: [] },
-                { Project: project, Service: 'venus', State: 'running', Networks: `${project}_default`, Publishers: [] },
-                { Project: project, Service: 'fixture-gateway', State: 'running',
-                    Networks: `${project}_default,${project}_fixture-ingress`, Publishers: [
-                        { TargetPort: 1881, PublishedPort: 1881, URL: '127.0.0.1', Protocol: 'tcp' },
-                        { TargetPort: 8081, PublishedPort: 8081, URL: '127.0.0.1', Protocol: 'tcp' }
-                    ] }
-            ]);
+            if (args[0] === 'ps') return JSON.stringify(liveOverride || liveContainers(project));
             return '';
         };
         return { calls, compose, api: { getIdentity: async () => identity } };
@@ -211,6 +214,12 @@ test('SolaX fixture isolation checks the selected internal Compose project and e
     const wrongIdentity = makeOptions(config, { kind: 'other-emulator', version: 1 });
     await assert.rejects(assertSolaxFixtureIsolation({ ...wrongIdentity, baseUrl: 'http://127.0.0.1:8081',
         adminUrl: 'http://127.0.0.1:1881' }), /did not identify the synthetic SolaX emulator/);
+
+    const publishedNodeRedPort = liveContainers('fixture-project');
+    publishedNodeRedPort[0].Publishers.push({ TargetPort: 1880, PublishedPort: 1881, URL: '127.0.0.1', Protocol: 'tcp' });
+    const leakedPort = makeOptions(config, undefined, publishedNodeRedPort);
+    await assert.rejects(assertSolaxFixtureIsolation({ ...leakedPort, baseUrl: 'http://127.0.0.1:8081',
+        adminUrl: 'http://127.0.0.1:1881' }), /Only the selected fixture gateway may publish Test GX ports/);
 
     const wrongProject = makeOptions(config, undefined, [
         { Project: 'other-project', Service: 'nodered', State: 'running', Networks: 'fixture-project_default' },
