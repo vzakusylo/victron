@@ -12,6 +12,7 @@ const dir = '/data/home/nodered/grid-control-config';
 const file = dir + '/solax-control.json';
 const restartFile = dir + '/solax-restart.json';
 const cooldownFile = dir + '/solax-restart-cooldown.json';
+const bootIdFile = '/proc/sys/kernel/random/boot_id';
 const historyDir = dir + '/solax-history';
 const modes = ['Off', 'Test', 'On'];
 const summaryMs = 60000;
@@ -27,6 +28,10 @@ function restartCooldownRemaining() {
     if (!Number.isFinite(runtime.lastRestartAt)) return 0;
     if (!Number.isFinite(runtime.restartCooldownUntilMonotonic)) setRestartCooldownDeadline(runtime.lastRestartAt);
     return Math.max(0, runtime.restartCooldownUntilMonotonic - ioClock());
+}
+function restartTelemetryFresh(at) {
+    return runtime.state.online && Number.isFinite(runtime.state.at) && at >= runtime.state.at &&
+        at - runtime.state.at <= SOLAX.staleMs && [2, 20, 9].includes(runtime.state.runMode);
 }
 function reportSlowConfig(action, started) {
     const ms = ioClock() - started;
@@ -65,13 +70,17 @@ function readRestartJournal(host, unit) {
 function readRestartCooldown() {
     try {
         const cooldown = JSON.parse(fs.readFileSync(cooldownFile, 'utf8'));
-        const { lastRestartAt, lastRestartUptime, remainingMs } = cooldown || {};
-        if (Number.isFinite(lastRestartAt) && lastRestartUptime === undefined && remainingMs === undefined) {
-            return { lastRestartAt, lastRestartUptime: null, remainingMs: SOLAX_RESTART_LIMIT_MS };
+        const { lastRestartAt, lastRestartBootId, lastRestartUptime, remainingMs } = cooldown || {};
+        if (Number.isFinite(lastRestartAt) && lastRestartBootId === undefined &&
+            lastRestartUptime === undefined && remainingMs === undefined) {
+            return { lastRestartAt, lastRestartBootId: null, lastRestartUptime: null,
+                remainingMs: SOLAX_RESTART_LIMIT_MS };
         }
-        if (Number.isFinite(lastRestartAt) && Number.isFinite(lastRestartUptime) && lastRestartUptime >= 0 &&
+        if (Number.isFinite(lastRestartAt) && (lastRestartBootId === null ||
+            typeof lastRestartBootId === 'string' && lastRestartBootId.length > 0) &&
+            Number.isFinite(lastRestartUptime) && lastRestartUptime >= 0 &&
             Number.isFinite(remainingMs) && remainingMs >= 0 && remainingMs <= SOLAX_RESTART_LIMIT_MS) {
-            return { lastRestartAt, lastRestartUptime, remainingMs };
+            return { lastRestartAt, lastRestartBootId, lastRestartUptime, remainingMs };
         }
         throw Error('Invalid restart cooldown');
     } catch (error) {
@@ -85,7 +94,8 @@ function restoreRestartCooldown(cooldown) {
     if (!Number.isFinite(runtime.lastRestartAt)) return;
     const currentUptime = solaxOs.uptime();
     const sameRestart = cooldown.lastRestartAt === runtime.lastRestartAt;
-    const sameBoot = Number.isFinite(cooldown.lastRestartUptime) && currentUptime >= cooldown.lastRestartUptime;
+    const sameBoot = typeof runtime.systemBootId === 'string' && runtime.systemBootId === cooldown.lastRestartBootId &&
+        Number.isFinite(cooldown.lastRestartUptime) && currentUptime >= cooldown.lastRestartUptime;
     const remaining = sameRestart && sameBoot
         ? Math.max(0, Math.min(SOLAX_RESTART_LIMIT_MS,
             cooldown.remainingMs - (currentUptime - cooldown.lastRestartUptime) * 1000))
@@ -152,6 +162,12 @@ if (!runtime) {
     const unit = Number(env.get('VICTRON_SOLAX_UNIT') ?? 1);
     runtime = { mode: 'Off', state: { online: false }, floorBlocked: true, nextMonotonic: 0, failures: 0,
         solaxTarget: { host, unit } };
+    try {
+        runtime.systemBootId = fs.readFileSync(bootIdFile, 'utf8').trim() || null;
+    } catch (error) {
+        runtime.systemBootId = null;
+        node.warn(`SolaX restart cooldown boot ID: ${error.message}`);
+    }
     if (host && Number.isInteger(unit) && unit >= 1 && unit <= 247) runtime.client = solaxClient(host, unit, 4000, ioClock);
     else if (host) node.warn('Invalid SolaX unit ID');
     try {
@@ -221,9 +237,9 @@ async function saveRestartJournal(phase) {
     } finally { reportSlowConfig('restart journal save', started); }
 }
 
-async function saveRestartCooldown(at, remainingMs = SOLAX_RESTART_LIMIT_MS) {
-    const lastRestartUptime = solaxOs.uptime();
-    await writeAtomicJson(cooldownFile, { lastRestartAt: at, lastRestartUptime,
+async function saveRestartCooldown(at, remainingMs = SOLAX_RESTART_LIMIT_MS, lastRestartUptime = solaxOs.uptime()) {
+    await writeAtomicJson(cooldownFile, { lastRestartAt: at, lastRestartBootId: runtime.systemBootId ?? null,
+        lastRestartUptime,
         remainingMs: Math.max(0, Math.min(SOLAX_RESTART_LIMIT_MS, remainingMs)) });
     runtime.restartCooldownError = null;
 }
@@ -403,6 +419,7 @@ if (msg.topic === 'solax-restart-ack-ui') {
                 }
                 if (!await clearRestartJournal()) runtime.restartRequestError = 'Could not clear the restart journal.';
                 else {
+                    runtime.restartRequestError = null;
                     runtime.restartJournalBlocked = false;
                     runtime.restartJournalTargetMismatch = false;
                     runtime.restartRecoveryPending = false;
@@ -434,18 +451,26 @@ if (msg.topic === 'solax-restart-ui') {
     else if (inProgress || restartCooldownRemaining() > 0) {
         runtime.restartRequestError = inProgress ? 'A restart is already running.' : 'Restart is limited to once every 10 minutes.';
     } else if (pushing) runtime.restartRequestError = 'Stop active SolaX push control before restarting.';
-    else if (!runtime.state.online || !stateFresh || ![2, 20, 9].includes(runtime.state.runMode)) {
+    else if (!restartTelemetryFresh(now)) {
         runtime.restartRequestError = 'Fresh telemetry confirming the inverter is On is required to restart.';
     } else {
         runtime.busy = true;
         try {
-            runtime.lastRestartAt = Math.max(runtime.lastRestartAt ?? -Infinity, now);
-            await saveRestartCooldown(runtime.lastRestartAt, SOLAX_RESTART_LIMIT_MS);
-            runtime.restartCooldownUntilMonotonic = ioClock() + SOLAX_RESTART_LIMIT_MS;
-            runtime.restart = solaxRestartBegin(ioClock());
-            runtime.restartRequestError = null;
-            runtime.restartControlPaused = false;
-            node.log('SolaX restart: requested');
+            const restartStartedAt = Date.now();
+            const restartStartedMonotonic = ioClock();
+            const restartStartedUptime = solaxOs.uptime();
+            runtime.lastRestartAt = Math.max(runtime.lastRestartAt ?? -Infinity, restartStartedAt);
+            runtime.restartCooldownUntilMonotonic = restartStartedMonotonic + SOLAX_RESTART_LIMIT_MS;
+            await saveRestartCooldown(runtime.lastRestartAt, SOLAX_RESTART_LIMIT_MS, restartStartedUptime);
+            if (runtime.stopped) runtime.restartRequestError = 'SolaX stopped before the restart began.';
+            else if (!restartTelemetryFresh(Date.now())) {
+                runtime.restartRequestError = 'Fresh telemetry confirming the inverter is On is required to restart.';
+            } else {
+                runtime.restart = solaxRestartBegin(ioClock());
+                runtime.restartRequestError = null;
+                runtime.restartControlPaused = false;
+                node.log('SolaX restart: requested');
+            }
         } catch (error) {
             runtime.restartRequestError = 'Could not persist the restart cooldown';
             node.warn(`SolaX restart cooldown save: ${error.message}`);

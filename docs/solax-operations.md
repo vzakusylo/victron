@@ -71,13 +71,16 @@ Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / 
   and the 10-second delay before attempting On. Before sending System Off, the node writes a mode-0600 journal to
   `/data/home/nodered/grid-control-config/solax-restart.json` through an exclusive mode-0600 temporary file, file
   `fsync`, atomic rename, and directory `fsync`. It records the phase, Off-attempt time, last restart time, and inverter host / unit identity.
-  A journal for a different configured inverter blocks automatic recovery until the original host and unit are
+  a journal for a different configured inverter blocks automatic recovery until the original host and unit are
   restored. Before sending System On it durably records `on-attempted`; on a later Node-RED start that phase is
-  verification-only, so a possibly accepted On command is never replayed. A pending `off-sent` journal waits a full
+  verification-only, so a possibly accepted On command is never replayed. This is at-most-once recovery: a crash
+  after saving the marker but before the register write can leave the inverter Off, so inspect it and turn it On
+  locally if needed. A pending `off-sent` journal waits a full
   10 seconds from Node-RED start on a monotonic clock, then unlocks and attempts System On once (never System Off).
-  All in-process restart deadlines use monotonic time. The persisted 10-minute cooldown is reconstructed from wall-clock
-  timestamps after a Node-RED restart; a forward system-clock correction while Node-RED is stopped can therefore
-  shorten the remaining cooldown. The cooldown cannot distinguish elapsed downtime from a wall-clock correction.
+  All in-process restart deadlines use monotonic time. The mode-0600 cooldown file records the remaining time,
+  operating-system boot ID, and monotonic uptime so Node-RED restarts and wall-clock corrections cannot shorten the
+  10-minute cooldown. A host reboot conservatively starts a fresh 10-minute cooldown; this fallback persists across
+  further Node-RED restarts until a new cooldown checkpoint is saved.
   Recovery is logged and normal control remains paused until fresh
   On telemetry arrives; a verification timeout asks the operator to check the inverter and turn it On locally if it is Off.
   If On is confirmed later, the stale local-turn-On instruction is replaced with the historical timeout outcome. When
