@@ -133,7 +133,7 @@
     inputs: {"batt_v":54,"consumed_ah":-40,"grid_w":100,"grid_sample_dither_w":1,"load_w":100}
   steps:
     - when: 5s
-      settle: 15s
+      settle: 25s
       solaxMode: On
       expect:
         solax:
@@ -149,7 +149,7 @@
             equals: 0
           - path: writeHistory.0.release
             equals: false
-    - when: 21s
+    - when: 31s
       settle: 60s
       solaxRestart: true
       solaxFixture: {"holdOffAfterOn":true}
@@ -187,7 +187,9 @@
             equals: 28
           - path: writeHistory.4.value
             equals: 1
-    - when: 82s
+          - path: writeHistory.length
+            equals: 5
+    - when: 92s
       settle: 25s
       solaxFixture: {"holdOffAfterOn":false}
       expect:

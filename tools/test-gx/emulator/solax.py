@@ -11,6 +11,7 @@ class Fixture:
         self.lock = threading.Lock()
         self.use_mode = 0
         self.system_on = True
+        self.on_attempted = False
         self.soc = 77
         self.battery_decivolts = 3787
         self.offline = False
@@ -31,6 +32,7 @@ class Fixture:
         with self.lock:
             self.use_mode = 0
             self.system_on = True
+            self.on_attempted = False
             self.soc = 77
             self.battery_decivolts = 3787
             self.offline = False
@@ -112,10 +114,11 @@ class Fixture:
                 self.record_write(dict(fc=6, address=address, value=value))
                 if address == 0x1c:
                     self.system_on = value == 1
+                    self.on_attempted = value == 1
                 return pdu
             leased = time.monotonic() < self.until
             if (fc, address, count) == (4, 0, 0x26):
-                run_mode = 0 if not self.system_on or self.hold_off_after_on else 20 if leased else 2
+                run_mode = 0 if not self.system_on or self.hold_off_after_on and self.on_attempted else 20 if leased else 2
                 self.record_event(dict(kind='telemetry', fc=fc, address=address, runMode=run_mode))
                 values = {0: 2312, 1: 8, 2: 190, 7: 5002, 8: 15, 9: run_mode,
                           0x14: self.battery_decivolts, 0x15: 0xfff5, 0x16: 0xfe43,

@@ -55,6 +55,8 @@ class SolaxOptionsTest(unittest.TestCase):
         off = struct.pack('>BHH', 6, 0x1c, 0)
         on = struct.pack('>BHH', 6, 0x1c, 1)
         self.assertEqual(post({'holdOffAfterOn': True}), 200)
+        registers = struct.unpack('>38H', fixture.exchange(struct.pack('>BHH', 4, 0, 0x26))[2:])
+        self.assertEqual(registers[9], 2)
         fixture.exchange(unlock)
         fixture.exchange(off)
         fixture.exchange(unlock)

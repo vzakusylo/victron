@@ -264,6 +264,22 @@ const loadSolax = (disk = historyDisk(), settings = {}, timing = solaxPerf, netw
             if (!files.delete(path)) throw Object.assign(Error('Missing file'), { code: 'ENOENT' });
         }
     };
+    const syncFs = { ...fs, ...settings };
+    fs.promises = {
+        ...disk,
+        mkdir: async (...args) => syncFs.mkdirSync(...args),
+        open: async (...args) => {
+            const handle = syncFs.openSync(...args);
+            return {
+                chmod: async mode => syncFs.fchmodSync(handle, mode),
+                writeFile: async (...writeArgs) => syncFs.writeFileSync(handle, ...writeArgs),
+                sync: async () => syncFs.fsyncSync(handle),
+                close: async () => syncFs.closeSync(handle)
+            };
+        },
+        rename: async (...args) => syncFs.renameSync(...args),
+        unlink: async (...args) => syncFs.unlinkSync(...args)
+    };
     const clock = timing === solaxPerf ? { performance: { now: () => monotonic } } : timing;
     const model = loadNode('77 SolaX inverter.js',
         `return (async () => { ${readSource('77 SolaX inverter.js')}\n })();`, undefined,
@@ -888,6 +904,56 @@ test('node requires the page confirmation before starting a restart', async () =
     assert.equal(runtime.restart, undefined);
 });
 
+test('node refuses to restart while telemetry reports Off or Fault', async () => {
+    for (const runMode of [0, 3]) {
+        const model = loadSolax();
+        const runtime = { mode: 'Off', state: { ...state, online: true, runMode },
+            client: { takeStats: emptyStats, exchange: assert.fail } };
+        model.context.set('solaxRuntime', runtime);
+        const call = model.run({ topic: 'solax-restart-ui', payload: { confirmed: true } }, { now });
+        await call.result;
+        assert.equal(call.sent.at(-1).payload.restart.message,
+            'Fresh telemetry confirming the inverter is On is required to restart.');
+        assert.equal(runtime.restart, undefined);
+    }
+});
+
+test('restart journal acknowledgement waits for an in-flight poll before clearing the interlock', async () => {
+    const journalPath = '/data/home/nodered/grid-control-config/solax-restart.json';
+    const config = memoryConfigFs({ [journalPath]: '{not json' });
+    const model = loadSolax(historyDisk(), config.settings, solaxPerf, noNetwork);
+    let finishInput;
+    const pendingInput = new Promise(resolve => { finishInput = resolve; });
+    const runtime = { mode: 'Off', state: { ...state, online: true, at: now },
+        restart: { status: 'failed', phase: 'journal-error', step: 'read restart recovery journal', message: 'blocked' },
+        restartControlPaused: true, restartControlPauseSequence: 0, restartJournalBlocked: true,
+        restartRecoveryPending: true, client: { takeStats: emptyStats, async exchange(pdu) {
+            const fc = pdu[0], address = pdu.readUInt16BE(1);
+            if (fc === 4 && address === 0) return pendingInput;
+            if (fc === 4 && address === 0x100) return Array(14).fill(0);
+            if (fc === 3) return Array(7).fill(0);
+            assert.fail(`Unexpected SolaX request ${fc}/${address}`);
+        } } };
+    model.context.set('solaxRuntime', runtime);
+
+    const poll = model.run({ topic: 'solax-tick' }, { now: now + 1 });
+    assert.equal(runtime.busy, true);
+    const acknowledged = model.run({ topic: 'solax-restart-ack-ui', payload: { confirmed: true } },
+        { now: now + 2 });
+    await acknowledged.result;
+    assert.equal(acknowledged.sent.at(-1).payload.restartRequestError, 'Wait for the current SolaX poll to finish.');
+    assert.equal(runtime.restartJournalBlocked, true);
+    assert.equal(runtime.restartControlPaused, true);
+    assert.equal(config.files.has(journalPath), true);
+
+    finishInput(Object.assign(Array(38).fill(0), { 9: 0, 20: 3787, 28: 77 }));
+    await poll.result;
+    assert.equal(runtime.state.runMode, 0);
+    assert.equal(runtime.restartControlPaused, true);
+    assert.equal(runtime.restartJournalBlocked, true);
+    assert.equal(config.files.has(journalPath), true);
+});
+
 test('node performs one journaled System On recovery at startup and preserves its cooldown', async () => {
     const journalPath = '/data/home/nodered/grid-control-config/solax-restart.json';
     const journal = { phase: 'off-sent', offSentAt: now - 5000, lastRestartAt: now - 5000,
@@ -1467,6 +1533,44 @@ test('completed restart cooldown survives a separate Node-RED runtime', async ()
     assert.equal(limited.sent.at(-1).payload.restart.message, 'Restart is limited to once every 10 minutes.');
 });
 
+test('restart completion preserves its cooldown across a wall-clock jump and cold start', async () => {
+    const journalPath = '/data/home/nodered/grid-control-config/solax-restart.json';
+    const cooldownPath = '/data/home/nodered/grid-control-config/solax-restart-cooldown.json';
+    const journal = { phase: 'on-attempted', offSentAt: now - 50000, lastRestartAt: now,
+        host: 'fixture', unit: 1 };
+    const config = memoryConfigFs({ [journalPath]: JSON.stringify(journal),
+        [cooldownPath]: JSON.stringify({ lastRestartAt: now }) });
+    let monotonic = 0;
+    const timing = { performance: { now: () => monotonic } };
+    const model = loadSolax(historyDisk(), config.settings, timing, noNetwork);
+    await model.run({ topic: 'solax-tick' }, { now, env: { VICTRON_SOLAX_HOST: 'fixture' } }).result;
+    const runtime = model.context.get('solaxRuntime');
+    runtime.client = { takeStats: emptyStats, async exchange(pdu) {
+        const fc = pdu[0], address = pdu.readUInt16BE(1);
+        if (fc === 4 && address === 0) return Object.assign(Array(38).fill(0), { 9: 2, 20: 3787, 28: 77 });
+        if (fc === 4 && address === 0x100) return Array(14).fill(0);
+        if (fc === 3) return Array(7).fill(0);
+        assert.fail(`Unexpected SolaX request ${fc}/${address}`);
+    } };
+
+    const wallAfterJump = now + 3600000;
+    monotonic = 60000;
+    runtime.nextMonotonic = 0;
+    const completed = model.run({ topic: 'solax-tick' }, { now: wallAfterJump });
+    await completed.result;
+    const persisted = JSON.parse(config.files.get(cooldownPath));
+    assert.equal(persisted.lastRestartAt, wallAfterJump - SOLAX_RESTART_LIMIT_MS + 540000);
+    assert.equal(runtime.restart.status, 'done');
+    assert.equal(config.files.has(journalPath), false);
+
+    monotonic = 0;
+    const restarted = loadSolax(historyDisk(), config.settings, timing, noNetwork);
+    await restarted.run({ topic: 'solax-tick' }, { now: wallAfterJump + 1000 }).result;
+    const restored = restarted.context.get('solaxRuntime');
+    assert.equal(restored.restartCooldownUntilMonotonic, 539000);
+    assert.equal(solaxRestartCanStart(false, restored.lastRestartAt, wallAfterJump + 1000), false);
+});
+
 test('a second restart in one runtime persists its own System Off timestamp', async () => {
     const journalPath = '/data/home/nodered/grid-control-config/solax-restart.json';
     const config = memoryConfigFs();
@@ -1549,6 +1653,7 @@ test('stopping the node during restart release prevents further inverter request
     } };
     model.context.set('solaxRuntime', runtime);
     const running = model.run({ topic: 'solax-restart-ui', payload: { confirmed: true } }, { now });
+    await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(requests, [16]);
     loadLifecycle('77 SolaX inverter.stop.js', model.context, { now, modules: { flow: model.flow } })();
     await running.result;
