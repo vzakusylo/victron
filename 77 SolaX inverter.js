@@ -1100,10 +1100,11 @@ try {
         if (runtime.restart?.status === 'running') {
             const awaitingPostDelaySample = runtime.restart.phase === 'recovery-delay' &&
                 ioClock() >= runtime.restart.deadlineAt && restartTelemetryFresh() &&
-                runtime.stateMonotonicAt < runtime.restart.deadlineAt;
+                (!Number.isFinite(runtime.stateMonotonicAt) || runtime.stateMonotonicAt < runtime.restart.deadlineAt);
             if (awaitingPostDelaySample) return;
             const observedRunMode = runtime.restart.phase === 'recovery-delay' && restartTelemetryFresh() &&
-                runtime.stateMonotonicAt >= runtime.restart.deadlineAt ? runtime.state.runMode : null;
+                Number.isFinite(runtime.stateMonotonicAt) && runtime.stateMonotonicAt >= runtime.restart.deadlineAt
+                ? runtime.state.runMode : null;
             await advanceRestart(observedRunMode);
             await driveRestartCommandsTracked();
             if (runtime.stopped) return;
@@ -1134,12 +1135,16 @@ try {
     runtime.previewW = runtime.mode === 'Test'
         ? solaxDecision({ ...inputState, mode: 'On', previousW: runtime.previewW ?? 0, appliedW: previousW }) : null;
     if (runtime.restart?.status === 'running') {
-        let runMode = telemetryFresh() ? runtime.state.runMode : null;
-        if (runtime.restart.phase === 'wait-off' && runtime.restart.attempts === 1 &&
-            [2, 20, 9].includes(runMode) && (!Number.isFinite(runtime.restartOffAttemptTelemetrySequence) ||
-                runtime.telemetrySequence <= runtime.restartOffAttemptTelemetrySequence)) runMode = null;
-        recoveryJournalCleared = await advanceRestart(runMode);
-        await driveRestartCommandsTracked();
+        const waitingForPostDelaySample = runtime.restart.phase === 'recovery-delay' &&
+            (!Number.isFinite(runtime.stateMonotonicAt) || runtime.stateMonotonicAt < runtime.restart.deadlineAt);
+        if (!waitingForPostDelaySample) {
+            let runMode = telemetryFresh() ? runtime.state.runMode : null;
+            if (runtime.restart.phase === 'wait-off' && runtime.restart.attempts === 1 &&
+                [2, 20, 9].includes(runMode) && (!Number.isFinite(runtime.restartOffAttemptTelemetrySequence) ||
+                    runtime.telemetrySequence <= runtime.restartOffAttemptTelemetrySequence)) runMode = null;
+            recoveryJournalCleared = await advanceRestart(runMode);
+            await driveRestartCommandsTracked();
+        }
     }
     recoveryJournalCleared = await resumeAfterObservedRecovery() || recoveryJournalCleared;
     const restartPaused = runtime.restart?.status === 'running' || runtime.restartControlPaused;

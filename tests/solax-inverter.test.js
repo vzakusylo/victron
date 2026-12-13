@@ -1786,6 +1786,50 @@ test('startup recovery waits for a post-delay On sample without writing register
     assert.equal(JSON.parse(config.files.get(journalPath)).phase, 'on-confirmed');
 });
 
+test('startup recovery does not use an On sample read before the delay during a slow poll', async () => {
+    const journalPath = '/data/home/nodered/grid-control-config/solax-restart.json';
+    const journal = { phase: 'off-sent', offSentAt: now, lastRestartAt: now, host: 'fixture', unit: 1 };
+    const config = memoryConfigFs({ [journalPath]: JSON.stringify(journal) });
+    let monotonic = 0;
+    const timing = { performance: { now: () => monotonic } };
+    const model = loadSolax(historyDisk(), config.settings, timing, noNetwork);
+    await model.run({ topic: 'solax-tick' }, { now, env: { VICTRON_SOLAX_HOST: 'fixture' } }).result;
+    const runtime = model.context.get('solaxRuntime');
+    runtime.nextMonotonic = 0;
+    let releaseRemote;
+    let remoteRequested;
+    const remoteStarted = new Promise(resolve => { remoteRequested = resolve; });
+    const remotePending = new Promise(resolve => { releaseRemote = resolve; });
+    const writes = [];
+    runtime.client = { takeStats: emptyStats, async exchange(pdu) {
+        const fc = pdu[0], address = pdu.readUInt16BE(1), value = pdu.readUInt16BE(3);
+        if (fc === 6) { writes.push({ address, value }); return; }
+        if (fc === 4 && address === 0) return Object.assign(Array(38).fill(0), { 9: 2, 20: 3787, 28: 77 });
+        if (fc === 4 && address === 0x100) { remoteRequested(); await remotePending; return Array(14).fill(0); }
+        if (fc === 3) return Array(7).fill(0);
+        assert.fail(`Unexpected SolaX request ${fc}/${address}`);
+    } };
+
+    monotonic = 9000;
+    const slowPoll = model.run({ topic: 'solax-tick' }, { now: now + 9000 });
+    await remoteStarted;
+    monotonic = 10000;
+    releaseRemote();
+    await slowPoll.result;
+    assert.equal(runtime.stateMonotonicAt, 9000);
+    assert.equal(runtime.restart.status, 'running');
+    assert.equal(runtime.restart.phase, 'recovery-delay');
+    assert.equal(runtime.restartRecoveryPending, true);
+    assert.deepEqual(writes, []);
+
+    monotonic = 11000;
+    runtime.nextMonotonic = 0;
+    await model.run({ topic: 'solax-tick' }, { now: now + 11000 }).result;
+    assert.equal(runtime.restart.status, 'done');
+    assert.equal(runtime.restartRecoveryPending, false);
+    assert.deepEqual(writes, []);
+});
+
 test('normal telemetry during recovery delay completes and persists the result for a cold start', async () => {
     const journalPath = '/data/home/nodered/grid-control-config/solax-restart.json';
     const journal = { phase: 'off-sent', offSentAt: now, lastRestartAt: now, host: 'fixture', unit: 1 };
@@ -3450,6 +3494,22 @@ test('stopping during the System On attempt journal fsync prevents the subsequen
     assert.deepEqual(writes, []);
     assert.equal(JSON.parse(config.files.get(journalPath)).phase, 'off-sent');
     assert.equal(runtime.restartRecoveryPending, true);
+});
+
+test('SolaX shutdown waits for pending history persistence', async () => {
+    const model = loadSolax();
+    let releaseHistory;
+    const runtime = { historyWrite: new Promise(resolve => { releaseHistory = resolve; }), client: { close() {} } };
+    model.context.set('solaxRuntime', runtime);
+    let stopFinished = false;
+    const stopped = new Promise(resolve => loadLifecycle('77 SolaX inverter.stop.js', model.context,
+        { now, modules: { flow: model.flow } })(() => { stopFinished = true; resolve(); }));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(stopFinished, false);
+    releaseHistory();
+    await stopped;
+    assert.equal(stopFinished, true);
+    assert.equal(model.context.get('solaxRuntime'), undefined);
 });
 
 test('a replacement node waits for stopped persistence before reading the recovery journal', async () => {
