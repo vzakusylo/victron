@@ -14,6 +14,7 @@ class Fixture:
         self.soc = 77
         self.battery_decivolts = 3787
         self.offline = False
+        self.hold_off_after_on = False
         self.target = 0
         self.until = 0
         self.last = None
@@ -30,6 +31,7 @@ class Fixture:
             self.soc = 77
             self.battery_decivolts = 3787
             self.offline = False
+            self.hold_off_after_on = False
             self.target = 0
             self.until = 0
             self.last = None
@@ -41,7 +43,7 @@ class Fixture:
     def configure(self, body):
         bounds = {'soc': 100, 'batteryDecivolts': 65535}
         if not isinstance(body, dict) or any(
-                not (type(value) is bool if key in ('manual', 'offline')
+                not (type(value) is bool if key in ('manual', 'offline', 'holdOffAfterOn')
                      else key in bounds and type(value) is int and 0 <= value <= bounds[key])
                 for key, value in body.items()):
             raise ValueError('invalid synthetic SolaX options')
@@ -50,6 +52,8 @@ class Fixture:
                 self.use_mode = 3 if body['manual'] else 0
             if 'offline' in body:
                 self.offline = body['offline']
+            if 'holdOffAfterOn' in body:
+                self.hold_off_after_on = body['holdOffAfterOn']
             if 'soc' in body:
                 self.soc = body['soc']
             if 'batteryDecivolts' in body:
@@ -97,7 +101,7 @@ class Fixture:
                 return pdu
             leased = time.monotonic() < self.until
             if (fc, address, count) == (4, 0, 0x26):
-                run_mode = 0 if not self.system_on else 20 if leased else 2
+                run_mode = 0 if not self.system_on or self.hold_off_after_on else 20 if leased else 2
                 values = {0: 2312, 1: 8, 2: 190, 7: 5002, 8: 15, 9: run_mode,
                           0x14: self.battery_decivolts, 0x15: 0xfff5, 0x16: 0xfe43,
                           0x1c: self.soc, 0x24: 15, 0x25: 15}

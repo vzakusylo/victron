@@ -355,10 +355,11 @@ if (msg.topic === 'solax-restart-ack-ui') {
             runtime.restartRequestError = 'The restart journal could not be reread; automatic recovery remains blocked.';
         } else {
             const previousCooldownUntil = runtime.restartCooldownUntilMonotonic;
+            const previousCooldownActive = Number.isFinite(previousCooldownUntil) && previousCooldownUntil > ioClock();
             runtime.lastRestartAt = Math.max(runtime.lastRestartAt ?? -Infinity,
-                currentJournal.journal?.lastRestartAt ?? now);
+                currentJournal.journal?.lastRestartAt ?? now, previousCooldownActive ? -Infinity : now);
             setRestartCooldownDeadline(runtime.lastRestartAt, now);
-            if (Number.isFinite(previousCooldownUntil)) {
+            if (previousCooldownActive) {
                 runtime.restartCooldownUntilMonotonic = Math.max(previousCooldownUntil,
                     runtime.restartCooldownUntilMonotonic);
             }
@@ -488,7 +489,7 @@ function advanceRestart(runMode) {
     const onConfirmed = ['wait-on', 'recovery-delay'].includes(previous.phase) && [2, 20, 9].includes(runMode) &&
         runtime.restart.status !== 'running';
     if (onConfirmed && !clearRecoveryJournal()) {
-        runtime.restart = { ...runtime.restart, status: 'failed',
+        runtime.restart = { ...runtime.restart, status: 'failed', journalClearFailed: true,
             message: 'System On was confirmed, but the restart journal could not be cleared' };
         pauseRestartControl();
         publish();
@@ -499,7 +500,8 @@ function resumeAfterObservedRecovery() {
         runtime.telemetrySequence <= (runtime.restartControlPauseSequence ?? -1) ||
         ![2, 20, 9].includes(runtime.state.runMode)) return;
     if (!clearRecoveryJournal()) return;
-    const confirmedAfterTimeout = runtime.restart?.status === 'failed' && runtime.restart.phase === 'wait-on';
+    const confirmedAfterTimeout = runtime.restart?.status === 'failed' && runtime.restart.phase === 'wait-on' &&
+        runtime.restart.onTimedOut === true;
     const recoveryResolved = runtime.restart?.status === 'failed' &&
         (runtime.restart.recovery === true || runtime.restart.phase === 'journal-error' ||
             /turn it on locally if it is off|turn on from the inverter menu|restart journal could not be cleared|system on was not acknowledged or confirmed/i
@@ -511,7 +513,8 @@ function resumeAfterObservedRecovery() {
     if (recoveryResolved) {
         runtime.restart = { ...runtime.restart,
             phase: 'complete', command: null,
-            message: confirmedAfterTimeout ? `${runtime.restart.message}; System On was confirmed later`
+            message: confirmedAfterTimeout
+                ? 'System On was confirmed after the verification timeout; restart remains marked failed'
                 : 'System On confirmed; restart failure remains recorded' };
         publish();
     }

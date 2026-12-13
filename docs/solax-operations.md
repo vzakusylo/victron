@@ -80,6 +80,8 @@ Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / 
   shorten the remaining cooldown. The cooldown cannot distinguish elapsed downtime from a wall-clock correction.
   Recovery is logged and normal control remains paused until fresh
   On telemetry arrives; a verification timeout asks the operator to check the inverter and turn it On locally if it is Off.
+  If On is confirmed later, the stale local-turn-On instruction is replaced with the historical timeout outcome. When
+  acknowledging a journal without a still-active monotonic cooldown deadline, the node starts a fresh 10-minute cooldown.
   An unreadable journal blocks
   automatic restart recovery and is shown on the page;
   normal control remains paused until the operator inspects the inverter and explicitly confirms On on the page.

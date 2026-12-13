@@ -50,6 +50,22 @@ class SolaxOptionsTest(unittest.TestCase):
         self.assertEqual([item['value'] for item in fixture.snapshot()['writeHistory'] if item['fc'] == 6],
                          [2014, 0, 2014, 1])
 
+    def test_on_write_can_be_held_off_until_the_fixture_is_released(self):
+        unlock = struct.pack('>BHH', 6, 0x00, 2014)
+        off = struct.pack('>BHH', 6, 0x1c, 0)
+        on = struct.pack('>BHH', 6, 0x1c, 1)
+        self.assertEqual(post({'holdOffAfterOn': True}), 200)
+        fixture.exchange(unlock)
+        fixture.exchange(off)
+        fixture.exchange(unlock)
+        self.assertEqual(fixture.exchange(on), on)
+        registers = struct.unpack('>38H', fixture.exchange(struct.pack('>BHH', 4, 0, 0x26))[2:])
+        self.assertEqual(registers[9], 0)
+        self.assertTrue(fixture.snapshot()['systemOn'])
+        self.assertEqual(post({'holdOffAfterOn': False}), 200)
+        registers = struct.unpack('>38H', fixture.exchange(struct.pack('>BHH', 4, 0, 0x26))[2:])
+        self.assertEqual(registers[9], 2)
+
     def test_fc06_rejects_other_registers_and_values(self):
         for address, value in [(0x00, 0), (0x00, 2015), (0x1c, 2), (0x1d, 0)]:
             with self.subTest(address=address, value=value):
@@ -77,7 +93,7 @@ class SolaxOptionsTest(unittest.TestCase):
         self.assertEqual(post({'soc': 77}), 200)
         for invalid in [[], {'soc': True}, {'soc': 101}, {'soc': -1}, {'soc': 60.5},
                         {'soc': 60, 'batteryDecivolts': 65536}, {'batteryDecivolts': -1},
-                        {'manual': 1}, {'offline': 'true'}, {'watts': 1}]:
+                        {'manual': 1}, {'offline': 'true'}, {'holdOffAfterOn': 1}, {'watts': 1}]:
             with self.subTest(invalid=invalid):
                 self.assertEqual(post(invalid), 400)
                 self.assertEqual(fixture.soc, 77)

@@ -152,16 +152,19 @@
     - when: 21s
       settle: 60s
       solaxRestart: true
+      solaxFixture: {"holdOffAfterOn":true}
       expect:
         solax:
           - path: status.restart.status
-            equals: done
+            equals: running
           - path: status.restart.step
             equals: verify inverter on
-          - path: status.restart.message
-            equals: Restart complete
           - path: status.restartLimited
             equals: true
+          - path: status.runMode
+            equals: 0
+          - path: stepWrites
+            equals: 1
           - path: writeHistory.0.fc
             equals: 16
           - path: writeHistory.0.release
@@ -184,9 +187,24 @@
             equals: 28
           - path: writeHistory.4.value
             equals: 1
-          - path: writeHistory.5.fc
+    - when: 82s
+      settle: 25s
+      solaxFixture: {"holdOffAfterOn":false}
+      expect:
+        solax:
+          - path: status.restart.status
+            equals: done
+          - path: status.restart.message
+            equals: Restart complete
+          - path: status.restartLimited
+            equals: false
+          - path: status.runMode
+            equals: 20
+          - path: stepWrites
+            equals: 1
+          - path: writeHistory.0.fc
             equals: 16
-          - path: writeHistory.5.target
+          - path: writeHistory.0.target
             equals: 0
-          - path: writeHistory.5.release
+          - path: writeHistory.0.release
             equals: false
