@@ -354,9 +354,14 @@ if (msg.topic === 'solax-restart-ack-ui') {
         } else if (currentJournal.readFailure) {
             runtime.restartRequestError = 'The restart journal could not be reread; automatic recovery remains blocked.';
         } else {
+            const previousCooldownUntil = runtime.restartCooldownUntilMonotonic;
             runtime.lastRestartAt = Math.max(runtime.lastRestartAt ?? -Infinity,
                 currentJournal.journal?.lastRestartAt ?? now);
             setRestartCooldownDeadline(runtime.lastRestartAt, now);
+            if (Number.isFinite(previousCooldownUntil)) {
+                runtime.restartCooldownUntilMonotonic = Math.max(previousCooldownUntil,
+                    runtime.restartCooldownUntilMonotonic);
+            }
             if (!clearRestartJournal()) runtime.restartRequestError = 'Could not clear the restart journal.';
             else {
                 runtime.restartJournalBlocked = false;
@@ -555,7 +560,9 @@ async function driveRestartCommands() {
             }
             if (!skipCommand) {
                 if (current.phase === 'system-on' || current.phase === 'recovery-on') {
-                    try { saveRestartJournal('on-attempted'); }
+                    try {
+                        if (runtime.restartJournal?.phase !== 'on-attempted') saveRestartJournal('on-attempted');
+                    }
                     catch (error) {
                         journalSaveFailed = true;
                         journalFailurePhase = current.phase;
@@ -581,7 +588,7 @@ async function driveRestartCommands() {
                 ? { ...current, status: 'failed', step: 'persist System On attempt journal', command: null,
                     failure: current.failure || { step: 'persist System On attempt journal', error: error.code || error.message },
                     message: `${current.phase === 'recovery-on' ? 'Node-RED restart ' : ''}` +
-                        'could not persist System On attempt; no System On write was sent' }
+                        'could not persist System On attempt; no System On write was sent; check the inverter and turn it On locally if it is Off' }
                 : journalSaveFailed
                     ? { ...current, status: 'failed', command: null,
                     failure: { step: 'persist restart journal', error: error.code || error.message },

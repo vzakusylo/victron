@@ -129,14 +129,26 @@
 
 - name: SolaX supervised restart releases, stops, and turns the inverter back on
   faketime: '@2026-11-16 12:00:00'
+  initial:
+    inputs: {"batt_v":54,"consumed_ah":-40,"grid_w":100,"grid_sample_dither_w":1,"load_w":100}
   steps:
     - when: 5s
       settle: 15s
-      solaxMode: Off
+      solaxMode: On
       expect:
         solax:
           - path: status.online
             equals: true
+          - path: status.remoteMode
+            equals: 1
+          - path: status.targetW
+            equals: 0
+          - path: writeHistory.0.fc
+            equals: 16
+          - path: writeHistory.0.target
+            equals: 0
+          - path: writeHistory.0.release
+            equals: false
     - when: 21s
       settle: 60s
       solaxRestart: true
@@ -150,8 +162,6 @@
             equals: Restart complete
           - path: status.restartLimited
             equals: true
-          - path: writeHistory.length
-            equals: 5
           - path: writeHistory.0.fc
             equals: 16
           - path: writeHistory.0.release
@@ -174,3 +184,9 @@
             equals: 28
           - path: writeHistory.4.value
             equals: 1
+          - path: writeHistory.5.fc
+            equals: 16
+          - path: writeHistory.5.target
+            equals: 0
+          - path: writeHistory.5.release
+            equals: false

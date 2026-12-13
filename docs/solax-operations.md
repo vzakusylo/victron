@@ -58,7 +58,8 @@ Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / 
 - **Restart (SX12):** the page's Restart inverter button is a separately confirmed System Off → On request; it is
   accepted only with fresh online telemetry and when On control is not actively pushing. The node first releases the
   13-word remote command, then pauses all normal control writes while the sequence runs. It writes FC06 holding
-  `0x00=2014` to unlock, then `0x1C=0` for System Off. It waits up to 30 s for run mode 0 (Waiting/Off) or 3 (Off),
+  `0x00=2014` to unlock, then `0x1C=0` for System Off. It waits up to 30 s for run mode 0 (Waiting/Off) or 3
+  (treated as Off by the restart sequence per owner requirement; the G4 map's Fault classification is unverified),
   waits 10 s, unlocks again, and writes `0x1C=1` for System On. It waits up to 180 s for run mode 2 (Normal), 20
   (Normal (R)), or 9 (Idle). Run mode 9 is named Idle on the page but does not by itself authorize push control.
   The Off confirmation timeout does not abort the attempt to turn the system back on. Each write is retried once.
