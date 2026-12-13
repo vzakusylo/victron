@@ -1015,6 +1015,17 @@ test('journal acknowledgement does not shorten a live monotonic cooldown after a
     assert.equal(runtime.restartCooldownUntilMonotonic, 596000);
     assert.equal(acknowledged.sent.at(-1).payload.restartLimited, true);
     assert.ok(runtime.restartCooldownUntilMonotonic - monotonic > 590000);
+
+    const wallNow = now + 3600000;
+    const persisted = JSON.parse(config.files.get(cooldownPath));
+    assert.equal(persisted.lastRestartAt,
+        wallNow - SOLAX_RESTART_LIMIT_MS + runtime.restartCooldownUntilMonotonic - monotonic);
+    monotonic = 3000;
+    const restarted = loadSolax(historyDisk(), config.settings, timing, noNetwork);
+    await restarted.run({ topic: 'solax-tick' }, { now: wallNow + 1000 }).result;
+    const restartedRuntime = restarted.context.get('solaxRuntime');
+    assert.ok(restartedRuntime.restartCooldownUntilMonotonic - monotonic >= 593000);
+    assert.equal(solaxRestartCanStart(false, restartedRuntime.lastRestartAt, wallNow + 1000), false);
 });
 
 test('node startup without a restart journal sends no recovery writes', async () => {
@@ -1326,10 +1337,13 @@ test('late On telemetry after journal-clear failure is not reclassified as a ver
     } };
 
     runtime.nextMonotonic = 0;
-    await model.run({ topic: 'solax-tick' }, { now: now + 1 }).result;
+    const timelyOn = model.run({ topic: 'solax-tick' }, { now: now + 1 });
+    await timelyOn.result;
     assert.equal(runtime.restart.status, 'failed');
     assert.match(runtime.restart.message, /journal could not be cleared/i);
     assert.equal(runtime.restart.onTimedOut, undefined);
+    assert.equal(timelyOn.sent.at(-1).payload.restart.status, 'failed');
+    assert.equal(timelyOn.sent.some(item => item.payload?.restart?.status === 'done'), false);
 
     runMode = 0;
     monotonic = 180001;
@@ -1347,6 +1361,63 @@ test('late On telemetry after journal-clear failure is not reclassified as a ver
     assert.doesNotMatch(runtime.restart.message, /timed out/i);
     assert.equal(runtime.restartControlPaused, false);
     assert.equal(config.files.has(journalPath), false);
+});
+
+test('late On confirmation followed by journal-clear failure removes local-turn-On guidance', async () => {
+    const journalPath = '/data/home/nodered/grid-control-config/solax-restart.json';
+    const journal = { phase: 'on-attempted', offSentAt: now - 30000, lastRestartAt: now - 30000,
+        host: 'fixture', unit: 1 };
+    const config = memoryConfigFs({ [journalPath]: JSON.stringify(journal) });
+    const unlink = config.settings.unlinkSync;
+    let failClear = false;
+    config.settings.unlinkSync = path => {
+        if (path === journalPath && failClear) throw Error('simulated journal cleanup failure');
+        unlink(path);
+    };
+    let monotonic = 0;
+    const timing = { performance: { now: () => monotonic } };
+    const model = loadSolax(historyDisk(), config.settings, timing, noNetwork);
+    await model.run({ topic: 'solax-tick' }, { now, env: { VICTRON_SOLAX_HOST: 'fixture' } }).result;
+    const runtime = model.context.get('solaxRuntime');
+    let runMode = 0;
+    runtime.client = { takeStats: emptyStats, async exchange(pdu) {
+        const fc = pdu[0], address = pdu.readUInt16BE(1);
+        if (fc === 4 && address === 0) return Object.assign(Array(38).fill(0), { 9: runMode, 20: 3787, 28: 77 });
+        if (fc === 4 && address === 0x100) return Array(14).fill(0);
+        if (fc === 3) return Array(7).fill(0);
+        assert.fail(`Unexpected SolaX request ${fc}/${address}`);
+    } };
+
+    monotonic = 180000;
+    runtime.nextMonotonic = 0;
+    const timedOut = model.run({ topic: 'solax-tick' }, { now: now + 180000 });
+    await timedOut.result;
+    assert.match(runtime.restart.message, /turn it On locally if it is Off/i);
+
+    runMode = 2;
+    failClear = true;
+    monotonic = 181000;
+    runtime.nextMonotonic = 0;
+    const confirmedWithCleanupFailure = model.run({ topic: 'solax-tick' }, { now: now + 181000 });
+    await confirmedWithCleanupFailure.result;
+    assert.equal(runtime.restart.status, 'failed');
+    assert.match(runtime.restart.message,
+        /System On was confirmed after the verification timeout, but the restart journal could not be cleared/i);
+    assert.doesNotMatch(runtime.restart.message, /turn it On locally/i);
+    assert.equal(confirmedWithCleanupFailure.sent.at(-1).payload.restart.status, 'failed');
+    assert.equal(confirmedWithCleanupFailure.sent.some(item => item.payload?.restart?.status === 'done'), false);
+    assert.equal(config.files.has(journalPath), true);
+
+    failClear = false;
+    monotonic = 182000;
+    runtime.nextMonotonic = 0;
+    const cleared = model.run({ topic: 'solax-tick' }, { now: now + 182000 });
+    await cleared.result;
+    assert.equal(runtime.restart.phase, 'complete');
+    assert.equal(runtime.restart.message,
+        'System On was confirmed after the verification timeout; restart remains marked failed');
+    assert.equal(config.files.has(journalPath), false);
+    assert.equal(cleared.sent.at(-1).payload.restart.message, runtime.restart.message);
 });
 
 test('completed restart cooldown survives a separate Node-RED runtime', async () => {

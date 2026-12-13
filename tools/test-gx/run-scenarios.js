@@ -521,6 +521,30 @@ function solaxWriteHistorySince(snapshot, baseline, requireComplete) {
     return writes;
 }
 
+function solaxEventHistorySince(snapshot, baseline, requireComplete) {
+    if (snapshot.eventEpoch !== baseline.eventEpoch) {
+        throw new ScenarioAssertionError('SolaX event history was reset during the scenario');
+    }
+    if (!Number.isSafeInteger(snapshot.eventSequence) || snapshot.eventSequence < baseline.eventSequence) {
+        throw new ScenarioAssertionError('SolaX event sequence moved backwards during the scenario');
+    }
+    const events = (snapshot.eventHistory || []).filter(event => event.eventSequence > baseline.eventSequence);
+    if (requireComplete) {
+        const expectedCount = snapshot.eventSequence - baseline.eventSequence;
+        if (events.length !== expectedCount || events.some((event, index) =>
+            event.eventSequence !== baseline.eventSequence + index + 1)) {
+            throw new ScenarioAssertionError('SolaX event history is incomplete or was trimmed before assertion');
+        }
+    }
+    return events;
+}
+
+function solaxHoldAfterNormalRead(events) {
+    const firstHold = events.find(event => event.kind === 'write' && event.fc === 16 && event.release === false);
+    return Boolean(firstHold && events.some(event => event.kind === 'telemetry' && [2, 20, 9].includes(event.runMode) &&
+        event.eventSequence < firstHold.eventSequence));
+}
+
 function isEqual(a, b) {
     return Number.isNaN(a) && Number.isNaN(b) || JSON.stringify(a) === JSON.stringify(b);
 }
@@ -1006,12 +1030,18 @@ async function runScenario(scenario, options = {}) {
                 const fixture = await api.getSolax();
                 const [previous, latest] = fixture.history.slice(-2);
                 const runtime = await admin.readContext('node', 'solax-model', 'solaxRuntime');
+                const eventHistoryRequested = step.expect.solax.some(item => item.path === 'ioHistory' ||
+                    item.path.startsWith('ioHistory.') || item.path === 'holdAfterNormalObserved');
+                const events = eventHistoryRequested ? solaxEventHistorySince(fixture, {
+                    eventSequence: solaxBefore.eventSequence, eventEpoch: solaxBefore.eventEpoch
+                }, true) : [];
                 assertView({
                     status: await admin.readContext('flow', AUTOMATIONS_FLOW, 'solaxStatus'),
                     writes: fixture.count - solaxBaseline, stepWrites: fixture.count - solaxBefore.count,
                     writeHistory: solaxWriteHistorySince(fixture, {
                         writeSequence: solaxBefore.writeSequence, writeEpoch: solaxBefore.writeEpoch
                     }, step.expect.solax.some(item => item.path === 'writeHistory' || item.path.startsWith('writeHistory.'))),
+                    ioHistory: events, holdAfterNormalObserved: solaxHoldAfterNormalRead(events),
                     last: fixture.last, target: fixture.target,
                     previousW: previous?.watts, intervalS: latest && latest.at - previous.at,
                     decision: runtime?.decision

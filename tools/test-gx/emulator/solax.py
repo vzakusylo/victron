@@ -23,6 +23,9 @@ class Fixture:
         self.write_epoch = uuid.uuid4().hex
         self.history = []
         self.write_history = []
+        self.event_sequence = 0
+        self.event_epoch = uuid.uuid4().hex
+        self.event_history = []
 
     def reset(self):
         with self.lock:
@@ -39,6 +42,9 @@ class Fixture:
             self.write_epoch = uuid.uuid4().hex
             self.history.clear()
             self.write_history.clear()
+            self.event_sequence = 0
+            self.event_epoch = uuid.uuid4().hex
+            self.event_history.clear()
 
     def configure(self, body):
         bounds = {'soc': 100, 'batteryDecivolts': 65535}
@@ -65,12 +71,20 @@ class Fixture:
                         target=self.target if time.monotonic() < self.until else 0,
                         writeSequence=self.write_sequence, writeEpoch=self.write_epoch,
                         writeHistory=self.write_history[-200:],
+                        eventSequence=self.event_sequence, eventEpoch=self.event_epoch,
+                        eventHistory=self.event_history[-500:],
                         systemOn=self.system_on)
+
+    def record_event(self, item):
+        self.event_sequence += 1
+        self.event_history.append(dict(eventSequence=self.event_sequence, **item))
+        del self.event_history[:-500]
 
     def record_write(self, item):
         self.write_sequence += 1
         self.write_history.append(dict(sequence=self.write_sequence, **item))
         del self.write_history[:-200]
+        self.record_event(dict(kind='write', **item))
 
     def exchange(self, pdu):
         with self.lock:
@@ -102,6 +116,7 @@ class Fixture:
             leased = time.monotonic() < self.until
             if (fc, address, count) == (4, 0, 0x26):
                 run_mode = 0 if not self.system_on or self.hold_off_after_on else 20 if leased else 2
+                self.record_event(dict(kind='telemetry', fc=fc, address=address, runMode=run_mode))
                 values = {0: 2312, 1: 8, 2: 190, 7: 5002, 8: 15, 9: run_mode,
                           0x14: self.battery_decivolts, 0x15: 0xfff5, 0x16: 0xfe43,
                           0x1c: self.soc, 0x24: 15, 0x25: 15}

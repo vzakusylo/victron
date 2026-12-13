@@ -62,9 +62,13 @@ class SolaxOptionsTest(unittest.TestCase):
         registers = struct.unpack('>38H', fixture.exchange(struct.pack('>BHH', 4, 0, 0x26))[2:])
         self.assertEqual(registers[9], 0)
         self.assertTrue(fixture.snapshot()['systemOn'])
+        events = fixture.snapshot()['eventHistory']
+        self.assertEqual(events[-1]['kind'], 'telemetry')
+        self.assertEqual(events[-1]['runMode'], 0)
         self.assertEqual(post({'holdOffAfterOn': False}), 200)
         registers = struct.unpack('>38H', fixture.exchange(struct.pack('>BHH', 4, 0, 0x26))[2:])
         self.assertEqual(registers[9], 2)
+        self.assertEqual(fixture.snapshot()['eventHistory'][-1]['runMode'], 2)
 
     def test_fc06_rejects_other_registers_and_values(self):
         for address, value in [(0x00, 0), (0x00, 2015), (0x1c, 2), (0x1d, 0)]:

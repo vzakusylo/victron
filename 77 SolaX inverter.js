@@ -355,9 +355,12 @@ if (msg.topic === 'solax-restart-ack-ui') {
             runtime.restartRequestError = 'The restart journal could not be reread; automatic recovery remains blocked.';
         } else {
             const previousCooldownUntil = runtime.restartCooldownUntilMonotonic;
-            const previousCooldownActive = Number.isFinite(previousCooldownUntil) && previousCooldownUntil > ioClock();
+            const cooldownNow = ioClock();
+            const previousCooldownActive = Number.isFinite(previousCooldownUntil) && previousCooldownUntil > cooldownNow;
+            const persistedCooldownBaseline = previousCooldownActive
+                ? now - SOLAX_RESTART_LIMIT_MS + previousCooldownUntil - cooldownNow : now;
             runtime.lastRestartAt = Math.max(runtime.lastRestartAt ?? -Infinity,
-                currentJournal.journal?.lastRestartAt ?? now, previousCooldownActive ? -Infinity : now);
+                currentJournal.journal?.lastRestartAt ?? now, persistedCooldownBaseline);
             setRestartCooldownDeadline(runtime.lastRestartAt, now);
             if (previousCooldownActive) {
                 runtime.restartCooldownUntilMonotonic = Math.max(previousCooldownUntil,
@@ -482,24 +485,39 @@ function clearRecoveryJournal() {
 function advanceRestart(runMode) {
     const previous = runtime.restart;
     runtime.restart = solaxRestartTransition(previous, { type: 'tick', runMode }, ioClock());
-    if (runtime.restart.phase !== previous.phase || runtime.restart.status !== previous.status) {
+    const stateChanged = runtime.restart.phase !== previous.phase || runtime.restart.status !== previous.status;
+    let shouldPublish = stateChanged;
+    if (stateChanged) {
         node.log(`SolaX restart: ${runtime.restart.step}`);
-        publish();
     }
     const onConfirmed = ['wait-on', 'recovery-delay'].includes(previous.phase) && [2, 20, 9].includes(runMode) &&
         runtime.restart.status !== 'running';
     if (onConfirmed && !clearRecoveryJournal()) {
         runtime.restart = { ...runtime.restart, status: 'failed', journalClearFailed: true,
-            message: 'System On was confirmed, but the restart journal could not be cleared' };
+            message: runtime.restart.onTimedOut
+                ? 'System On was confirmed after the verification timeout, but the restart journal could not be cleared'
+                : 'System On was confirmed, but the restart journal could not be cleared' };
         pauseRestartControl();
-        publish();
+        shouldPublish = true;
     } else if (runtime.restart.status === 'failed' && !onConfirmed) pauseRestartControl();
+    if (shouldPublish) publish();
 }
 function resumeAfterObservedRecovery() {
     if (runtime.restartJournalBlocked || runtime.restart?.status === 'running' || !runtime.restartControlPaused ||
         runtime.telemetrySequence <= (runtime.restartControlPauseSequence ?? -1) ||
         ![2, 20, 9].includes(runtime.state.runMode)) return;
-    if (!clearRecoveryJournal()) return;
+    if (!clearRecoveryJournal()) {
+        if (runtime.restart?.status === 'failed' && runtime.restart.phase === 'wait-on') {
+            const message = runtime.restart.onTimedOut
+                ? 'System On was confirmed after the verification timeout, but the restart journal could not be cleared'
+                : 'System On was confirmed, but the restart journal could not be cleared';
+            if (runtime.restart.message !== message || !runtime.restart.journalClearFailed) {
+                runtime.restart = { ...runtime.restart, journalClearFailed: true, message };
+                publish();
+            }
+        }
+        return;
+    }
     const confirmedAfterTimeout = runtime.restart?.status === 'failed' && runtime.restart.phase === 'wait-on' &&
         runtime.restart.onTimedOut === true;
     const recoveryResolved = runtime.restart?.status === 'failed' &&

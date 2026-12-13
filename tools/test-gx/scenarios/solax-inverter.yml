@@ -158,7 +158,7 @@
           - path: status.restart.status
             equals: running
           - path: status.restart.step
-            equals: verify inverter on
+            equals: wait for inverter to return
           - path: status.restartLimited
             equals: true
           - path: status.runMode
@@ -197,11 +197,11 @@
           - path: status.restart.message
             equals: Restart complete
           - path: status.restartLimited
-            equals: false
+            equals: true
           - path: status.runMode
             equals: 20
-          - path: stepWrites
-            equals: 1
+          - path: holdAfterNormalObserved
+            equals: true
           - path: writeHistory.0.fc
             equals: 16
           - path: writeHistory.0.target
