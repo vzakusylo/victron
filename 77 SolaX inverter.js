@@ -853,6 +853,10 @@ async function advanceRestart(runMode) {
                     : 'System On was confirmed, but the restart journal could not be cleared' };
             pauseRestartControl();
             shouldPublish = true;
+            if (runtime.stopped && runtime.restartJournal?.phase === 'on-attempted') {
+                try { await saveRestartJournal('on-attempted', false, undefined, true); }
+                catch (error) { node.warn(`SolaX restart outcome save: ${error.message}`); }
+            }
         } else {
             runtime.restart = next;
             journalCleared = hadPendingJournal;
@@ -1021,10 +1025,9 @@ async function driveRestartCommands() {
                 }
                 if (!skipCommand && !restartTelemetryFresh()) {
                     if (current.attempts > 0) {
-                        runtime.restart = { ...solaxRestartTransition(current,
-                            { type: 'write', phase: current.phase, ok: false,
-                                error: 'telemetry expired before System Off retry' }, ioClock()),
-                        step: 'System Off retry withheld; wait for inverter to stop' };
+                        runtime.restart = { ...current, phase: 'wait-off',
+                            step: 'System Off retry withheld; wait for inverter to stop',
+                            command: null, deadlineAt: ioClock() + 30000 };
                     } else {
                         runtime.restart = { ...current, status: 'failed', command: null,
                             step: 'verify fresh telemetry before System Off',
@@ -1034,6 +1037,14 @@ async function driveRestartCommands() {
                         if (!await clearRestartJournal(() => true, 'off-not-sent')) {
                             runtime.restart = { ...runtime.restart,
                                 message: 'Run-mode telemetry expired; System Off was not sent, and restart journal cleanup failed' };
+                            if (runtime.stopped) {
+                                try {
+                                    await saveRestartJournal('off-not-sent', false, undefined, true);
+                                    runtime.restartRecoveryPending = false;
+                                } catch (error) {
+                                    node.warn(`SolaX restart cancellation journal: ${error.message}`);
+                                }
+                            }
                         } else runtime.restartRecoveryPending = false;
                     }
                     skipCommand = true;
@@ -1087,7 +1098,6 @@ async function driveRestartCommands() {
                     node.warn(`SolaX restart attempt-marker rollback: ${rollbackError.message}`);
                 }
             }
-            if (runtime.stopped) break;
             reportProblem(error, 'SolaX restart write');
             runtime.restart = journalSaveFailed && ['system-on', 'recovery-unlock', 'recovery-on'].includes(journalFailurePhase)
                 ? { ...current, status: 'failed', step: 'persist System On attempt journal', command: null,
@@ -1104,11 +1114,13 @@ async function driveRestartCommands() {
                     : solaxRestartTransition(current, { type: 'write', phase: current.phase,
                         ok: false, error: error.code || error.message }, ioClock());
         }
-        if (runtime.stopped) break;
-        if (runtime.restartJournal?.phase === 'on-attempted' && runtime.restart?.failure) {
-            try { await saveRestartJournal('on-attempted'); }
+        const outcomePhase = runtime.restartJournal?.phase;
+        if (!journalSaveFailed && ['off-sent', 'on-attempted'].includes(outcomePhase) && runtime.restart?.failure &&
+            JSON.stringify(restartJournalOutcome(outcomePhase)) !== JSON.stringify(runtime.restartJournal.outcome ?? null)) {
+            try { await saveRestartJournal(outcomePhase, false, undefined, true, outcomePhase === 'off-sent'); }
             catch (error) { node.warn(`SolaX restart outcome save: ${error.message}`); }
         }
+        if (runtime.stopped) break;
         if (runtime.restart.phase !== current.phase || runtime.restart.status !== current.status) {
             node.log(`SolaX restart: ${runtime.restart.step}`);
         }
@@ -1200,13 +1212,18 @@ try {
         runtime.failures++;
         if (runtime.restart?.status === 'running') {
             const partialRunModeAge = Number.isFinite(partialRunModeAt) ? ioClock() - partialRunModeAt : Infinity;
-            const observedRunMode = runtime.restart.phase === 'recovery-delay' &&
+            const observedRunMode = ['recovery-delay', 'wait-on'].includes(runtime.restart.phase) &&
                 Number.isFinite(partialRunModeAt) && partialRunModeAt >= runtime.restart.deadlineAt &&
                 partialRunModeAge >= 0 && partialRunModeAge <= SOLAX.staleMs &&
                 Number.isInteger(partialRunMode) ? partialRunMode : null;
-            await advanceRestart(observedRunMode);
-            await driveRestartCommandsTracked();
-            if (runtime.stopped) return;
+            const deferUntilPostDelaySample = runtime.restart.phase === 'recovery-delay' &&
+                ioClock() >= runtime.restart.deadlineAt && Number.isFinite(partialRunModeAt) &&
+                partialRunModeAt < runtime.restart.deadlineAt;
+            if (!deferUntilPostDelaySample) {
+                await advanceRestart(observedRunMode);
+                await driveRestartCommandsTracked();
+                if (runtime.stopped) return;
+            }
         }
         runtime.nextMonotonic = ioClock() + SOLAX.cadenceMs * (runtime.restart?.status === 'running'
             ? 1 : Math.min(6, runtime.failures));
