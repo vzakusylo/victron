@@ -71,7 +71,8 @@ Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / 
   The Off confirmation timeout does not abort the attempt to turn the system back on. Each write is retried once.
   A failure before System On skips the remaining Off work and starts a best-effort unlock/On recovery. If the On write
   fails twice, the page says System On is unconfirmed and directs the operator to check the inverter and turn it On
-  locally if it is Off. GX control remains paused until Normal or Idle telemetry returns. If System Off is not observed
+  locally if it is Off. GX control remains paused until Normal or Idle telemetry returns. The poll that confirms System On
+  is also held; normal control resumes only on a subsequent fresh poll. If System Off is not observed
   before its timeout, a later confirmed On is reported as an unverified restart rather than a successful restart.
   Other failures are reported with the failed step, even if recovery On is confirmed. If both System Off acknowledgements are lost, it still waits for stop telemetry (or the bounded timeout)
   and the 10-second delay before attempting On. Before sending System Off, the node writes a mode-0600 journal to
@@ -93,8 +94,8 @@ Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / 
   the conservative ten-minute limit remains; after it expires, the page re-enables Restart only to retry durable
   persistence before a new attempt. The prior uptime-based file format without a
   boot ID is accepted conservatively for upgrades.
-  Recovery is logged and normal control remains paused until fresh
-  On telemetry arrives; a verification timeout asks the operator to check the inverter and turn it On locally if it is Off.
+  Recovery is logged and normal control remains paused through the poll that confirms On, then resumes only on a
+  subsequent fresh poll; a verification timeout asks the operator to check the inverter and turn it On locally if it is Off.
   If On is confirmed later, the stale local-turn-On instruction is replaced with the historical timeout outcome. When
   acknowledging a journal without a still-active monotonic cooldown deadline, the node starts a fresh 10-minute cooldown.
   An unreadable journal blocks

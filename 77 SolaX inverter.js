@@ -596,7 +596,10 @@ async function advanceRestart(runMode) {
                     : 'System On was confirmed, but the restart journal could not be cleared' };
             pauseRestartControl();
             shouldPublish = true;
-        } else journalCleared = hadPendingJournal;
+        } else {
+            journalCleared = hadPendingJournal;
+            pauseRestartControl();
+        }
     } else if (runtime.restart.status === 'failed' && !onConfirmed) pauseRestartControl();
     if (shouldPublish) publish();
     return journalCleared;
@@ -619,6 +622,7 @@ async function resumeAfterObservedRecovery() {
         }
         return false;
     }
+    if (runtime.telemetrySequence <= (runtime.restartControlPauseSequence ?? -1) || !restartTelemetryFresh()) return false;
     const confirmedAfterTimeout = runtime.restart?.status === 'failed' && runtime.restart.phase === 'wait-on' &&
         runtime.restart.onTimedOut === true;
     const recoveryResolved = runtime.restart?.status === 'failed' &&
@@ -798,7 +802,11 @@ try {
     runtime.previewW = runtime.mode === 'Test'
         ? solaxDecision({ ...inputState, mode: 'On', previousW: runtime.previewW ?? 0, appliedW: previousW }) : null;
     if (runtime.restart?.status === 'running') {
-        recoveryJournalCleared = await advanceRestart(telemetryFresh() ? runtime.state.runMode : null);
+        let runMode = telemetryFresh() ? runtime.state.runMode : null;
+        if (runtime.restart.phase === 'wait-off' && runtime.restart.attempts === 1 &&
+            [2, 20, 9].includes(runMode) && (!Number.isFinite(runtime.restartOffAttemptTelemetrySequence) ||
+                runtime.telemetrySequence <= runtime.restartOffAttemptTelemetrySequence)) runMode = null;
+        recoveryJournalCleared = await advanceRestart(runMode);
         await driveRestartCommands();
     }
     recoveryJournalCleared = await resumeAfterObservedRecovery() || recoveryJournalCleared;
