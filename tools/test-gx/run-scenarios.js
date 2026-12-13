@@ -22,6 +22,8 @@ const BMS_VIEW = 'bmsWatchdogState';
 const GRID_BOOKKEEPING = 'grid-bookkeeping-01';
 const GRID_VIEWS = ['hourBudget', 'tariffDay', 'tariffMonth', 'gridFeedbackAlarm', 'gridTrackingView', 'gridLoopHealth',
     'gridLiveView', 'gridBudgetPlan', 'gridBudgetLastHour'];
+const realApiClients = new WeakSet();
+const realAdminClients = new WeakSet();
 
 class ScenarioTimeoutError extends Error {}
 
@@ -687,7 +689,8 @@ function createApi(baseUrl = DEFAULT_API, fetchImpl = globalThis.fetch) {
                 method,
                 headers: body === undefined ? {} : { 'content-type': 'application/json' },
                 body: body === undefined ? undefined : JSON.stringify(body),
-                signal: requestSignal
+                signal: requestSignal,
+                redirect: 'error'
             });
         } catch (error) {
             throw new Error(`Test GX API ${method} ${route} failed: ${error.message}`);
@@ -698,7 +701,7 @@ function createApi(baseUrl = DEFAULT_API, fetchImpl = globalThis.fetch) {
         if (!response.ok) throw new Error(`Test GX API ${method} ${route} returned ${response.status}: ${JSON.stringify(data)}`);
         return data;
     }
-    return {
+    const api = {
         getIdentity: () => request('GET', '/identity'),
         getState: signal => request('GET', '/state', undefined, signal),
         getWrites: signal => request('GET', '/writes', undefined, signal),
@@ -706,6 +709,8 @@ function createApi(baseUrl = DEFAULT_API, fetchImpl = globalThis.fetch) {
         post: (route, body = {}, signal, uncancellableMutation = false) =>
             request('POST', route, body, signal, uncancellableMutation)
     };
+    realApiClients.add(api);
+    return api;
 }
 
 function runCompose(command, options = {}) {
@@ -728,7 +733,7 @@ function localHttpPort(value, label) {
     let url;
     try { url = new URL(value); }
     catch { throw new ScenarioFixtureError(`${label} must be an HTTP loopback URL`); }
-    if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]', '::1'].includes(url.hostname) ||
+    if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' ||
         url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
         throw new ScenarioFixtureError(`${label} must be an HTTP loopback URL without credentials or a path`);
     }
@@ -761,13 +766,39 @@ async function assertSolaxFixtureIsolation({ baseUrl = DEFAULT_API, adminUrl = D
         services.nodered.environment?.NODE_RED_DBUS_ADDRESS !== 'venus:3000') {
         throw new ScenarioFixtureError('Selected Compose project is not the isolated synthetic Test GX fixture');
     }
-    const running = new Set(compose(['ps', '--services'], { project }).trim().split(/\s+/).filter(Boolean));
-    if (!['nodered', 'venus', 'fixture-gateway'].every(service => running.has(service))) {
+    let containers;
+    const listing = compose(['ps', '--format', 'json'], { project }).trim();
+    try {
+        const parsed = listing.startsWith('[') ? JSON.parse(listing)
+            : listing.split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line));
+        containers = Array.isArray(parsed) ? parsed : [parsed];
+    } catch (error) {
+        throw new ScenarioFixtureError(`Could not verify live Test GX containers: ${error.message}`);
+    }
+    const networkName = name => networks[name]?.name || `${project}_${name}`;
+    const byService = new Map(containers.map(container => [container.Service, container]));
+    const expectedNetworks = {
+        nodered: [networkName('default')],
+        venus: [networkName('default')],
+        'fixture-gateway': [networkName('default'), networkName('fixture-ingress')]
+    };
+    if (!Object.entries(expectedNetworks).every(([service, expected]) => {
+        const container = byService.get(service);
+        const attached = String(container?.Networks || '').split(',').map(name => name.trim()).filter(Boolean).sort();
+        return container?.Project === project && container.State === 'running' &&
+            JSON.stringify(attached) === JSON.stringify([...expected].sort());
+    })) {
         throw new ScenarioFixtureError('Synthetic Test GX Node-RED, Venus emulator, and fixture gateway must all be running');
     }
+    const gatewayPublishers = byService.get('fixture-gateway').Publishers || [];
+    if (!Array.isArray(gatewayPublishers) || containers.some(container => container.Service !== 'fixture-gateway' &&
+        container.Publishers?.length)) {
+        throw new ScenarioFixtureError('Only the selected fixture gateway may publish Test GX ports');
+    }
     for (const [targetPort, expectedPort, label] of [[1881, adminPort, 'admin'], [8081, apiPort, 'API']]) {
-        const published = compose(['port', 'fixture-gateway', String(targetPort)], { project }).trim();
-        if (published !== `127.0.0.1:${expectedPort}`) {
+        const published = gatewayPublishers.some(publisher => publisher.TargetPort === targetPort &&
+            publisher.PublishedPort === expectedPort && publisher.URL === '127.0.0.1' && publisher.Protocol === 'tcp');
+        if (!published) {
             throw new ScenarioFixtureError(`Test GX ${label} endpoint does not match the selected fixture project's loopback port`);
         }
     }
@@ -786,20 +817,47 @@ function hourBudgetFixtureProgress(start, usedWh) {
         maxW: 5601, missSeconds: 0, satSeconds: 0, staleSeconds: 0, topLoads: [], lastMeasuredW: 5600 };
 }
 
-function seedHourBudgetCheckpoint(scenario) {
+async function seedHourBudgetCheckpoint(scenario) {
     if (process.env.TEST_GX_BACKUP ||
         path.resolve(process.env.TEST_GX_COMPOSE_OVERRIDE || '.') !== path.join(__dirname, 'docker-compose.fixture.yml')) {
         throw new Error('Hour budget checkpoint seeding requires the synthetic fixture override');
     }
-    // Resolve the hour in the Node-RED container's timezone, not the runner's.
-    runCompose(['run', '--rm', '--no-deps', '-T', '--entrypoint', 'node', 'nodered', '-e', `
+    const runNode = (script, ...args) => runCompose(['run', '--rm', '--no-deps', '-T', '--entrypoint', 'node', 'nodered', '-e', script, ...args]);
+    const dir = '/data/home/nodered/grid-control-logs/grid-hour-budget';
+    const file = `${dir}/progress.json`;
+    const snapshot = JSON.parse(runNode(`
 const fs = require('node:fs');
-const dir = '/data/home/nodered/grid-control-logs/grid-hour-budget';
+const file = ${JSON.stringify(file)};
+let saved = { exists: false };
+if (fs.existsSync(file)) saved = { exists: true, content: fs.readFileSync(file).toString('base64'), mode: fs.statSync(file).mode & 511 };
+process.stdout.write(JSON.stringify(saved));
+`));
+    const restore = async () => runNode(`
+const fs = require('node:fs');
+const file = ${JSON.stringify(file)};
+const dir = ${JSON.stringify(dir)};
+const saved = JSON.parse(process.argv[1]);
+if (saved.exists) {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(file, Buffer.from(saved.content, 'base64'), { mode: saved.mode });
+    fs.chmodSync(file, saved.mode);
+} else if (fs.existsSync(file)) fs.unlinkSync(file);
+`, JSON.stringify(snapshot));
+    try {
+        // Resolve the hour in the Node-RED container's timezone, not the runner's.
+        runCompose(['run', '--rm', '--no-deps', '-T', '--entrypoint', 'node', 'nodered', '-e', `
+const fs = require('node:fs');
+const dir = ${JSON.stringify(dir)};
 const makeProgress = ${hourBudgetFixtureProgress.toString()};
 const progress = makeProgress(new Date(process.argv[1]), Number(process.argv[2]));
 fs.mkdirSync(dir, { recursive: true });
-fs.writeFileSync(dir + '/progress.json', JSON.stringify({ progress }));
+fs.writeFileSync(${JSON.stringify(file)}, JSON.stringify({ progress }));
 `, scenario.faketime.slice(1, 20).replace(' ', 'T'), String(scenario.controller.checkpointUsedWh)]);
+    } catch (error) {
+        try { await restore(); } catch (restoreError) { throw new AggregateError([error, restoreError], 'Could not seed or restore the hour-budget checkpoint'); }
+        throw error;
+    }
+    return { restore };
 }
 
 function setFaketime(value, options = {}) {
@@ -819,14 +877,15 @@ function createAdmin(baseUrl = DEFAULT_ADMIN, fetchImpl = globalThis.fetch,
             method,
             headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...headers },
             body: body === undefined ? undefined : JSON.stringify(body),
-            signal: requestSignal
+            signal: requestSignal,
+            redirect: 'error'
         });
         if (!response.ok) throw new Error(`Node-RED ${method} ${route} returned ${response.status}: ${await response.text()}`);
         const text = await response.text();
         if (!text) return null;
         try { return JSON.parse(text); } catch { return text; }
     }
-    return {
+    const admin = {
         async ready(signal) { await request('GET', '/flows', undefined, {}, signal); },
         async solaxMode(mode, signal, uncancellableMutation = false) {
             return request('POST', '/inject/solax-clock', {
@@ -854,7 +913,7 @@ function createAdmin(baseUrl = DEFAULT_ADMIN, fetchImpl = globalThis.fetch,
         },
         async deployElapsed() {
             const route = `/context/node/${DEPLOY_GATE}/${DEPLOY_KEY}`;
-            const response = await fetchImpl(new URL(route, baseUrl), { signal: AbortSignal.timeout(10000) });
+            const response = await fetchImpl(new URL(route, baseUrl), { signal: AbortSignal.timeout(10000), redirect: 'error' });
             if (!response.ok) throw new Error(`Node-RED GET ${route} returned ${response.status}`);
             const now = Date.parse(response.headers.get('date'));
             const encoded = (await response.json())?.msg;
@@ -994,6 +1053,8 @@ function createAdmin(baseUrl = DEFAULT_ADMIN, fetchImpl = globalThis.fetch,
             }
         }
     };
+    realAdminClients.add(admin);
+    return admin;
 }
 
 function sleep(ms, signal) {
@@ -1074,6 +1135,13 @@ async function runScenario(scenario, options = {}) {
     const rawClock = options.setFaketime || setFaketime;
     // Cleanup uses raw handles after all scenario operations have settled.
     const rawApi = options.api || createApi(options.baseUrl);
+    const solax = scenario.steps.some(step => step.expect.solax);
+    const mockedSolaxClients = options.testOnlyAllowMockedSolax === true && options.api && options.admin &&
+        !realApiClients.has(options.api) && !realAdminClients.has(options.admin);
+    if (solax && !mockedSolaxClients) {
+        await assertSolaxFixtureIsolation({ baseUrl: options.baseUrl, adminUrl: options.adminUrl,
+            api: rawApi, compose: options.compose, project: options.project });
+    }
     const pendingOperations = new Set();
     const api = abortable(rawApi, signal, pendingOperations);
     // preserveSettings, preserveController and loadSettings must finish so restore() always runs; only ready is open-ended.
@@ -1089,12 +1157,12 @@ async function runScenario(scenario, options = {}) {
     let saved;
     let heating;
     let controller;
+    let checkpointRestore;
     let controllerSettingsApplied = false;
     let failure;
     let stopped = false;
     let activeStep;
     const anenjiUi = scenario.steps.some(step => step.anenjiUi);
-    const solax = scenario.steps.some(step => step.expect.solax);
     const rate = faketimeRate(scenario.faketime);
     const hourBudget = scenario.controller?.hourBudget === true;
     const fakeMonotonic = hourBudget && rate === 60;
@@ -1104,8 +1172,8 @@ async function runScenario(scenario, options = {}) {
     try {
         if (scenario.controller) {
             if (options.waitReady !== false) await waitReady(api, options.readyTimeoutMs, signal);
-            stopped = true;
             await (options.stopNodeRed || stopNodeRed)();
+            stopped = true;
             await api.post('/reset', { outputs: true });
             const resetState = await api.getState();
             const baseline = resetState.outputs;
@@ -1120,7 +1188,8 @@ async function runScenario(scenario, options = {}) {
             safeToRestartNodeRed = true;
             await applyActions(api, scenario.initial || {});
             if (scenario.controller.checkpointUsedWh !== undefined) {
-                await (options.seedHourBudgetCheckpoint || seedHourBudgetCheckpoint)(scenario);
+                const checkpoint = await (options.seedHourBudgetCheckpoint || seedHourBudgetCheckpoint)(scenario);
+                checkpointRestore = typeof checkpoint === 'function' ? checkpoint : checkpoint?.restore;
             }
         }
         if (fakeMonotonic) {
@@ -1367,11 +1436,13 @@ async function runScenario(scenario, options = {}) {
                 try { await state.restore(); } catch (error) { errors.push(error); }
             }
         }
-        try { await rawAdmin.verifyDeployed(); } catch (error) { errors.push(error); }
+        if (!stopped) {
+            try { await rawAdmin.verifyDeployed(); } catch (error) { errors.push(error); }
+        }
         if (solax && solaxTargetVerified && errors.length === 0) {
             try { await rawAdmin.solaxMode('Off'); } catch (error) { errors.push(error); }
         }
-        if (solax) {
+        if (solax || checkpointRestore) {
             try {
                 if (!stopped) {
                     await (options.stopNodeRed || stopNodeRed)();
@@ -1379,7 +1450,7 @@ async function runScenario(scenario, options = {}) {
                 }
                 safeToRestartNodeRed = false;
             } catch (error) { errors.push(error); }
-            if (stopped) {
+            if (stopped && solax) {
                 try {
                     await rawApi.post('/reset', {});
                     const fixture = await rawApi.getSolax();
@@ -1390,12 +1461,19 @@ async function runScenario(scenario, options = {}) {
                     safeToRestartNodeRed = errors.length === 0 && solaxTargetVerified;
                 } catch (error) { errors.push(error); }
             }
+            if (stopped && checkpointRestore) {
+                try { await checkpointRestore(); }
+                catch (error) { errors.push(error); }
+            }
+            if (stopped && !solax && checkpointRestore) safeToRestartNodeRed = errors.length === 0;
         }
         if (stopped && safeToRestartNodeRed && errors.length === 0) {
             try {
                 await rawClock('');
                 stopped = false;
                 if (options.waitReady !== false) await waitReady({ getState: rawAdmin.ready }, options.readyTimeoutMs);
+                await rawAdmin.verifyDeployed();
+                options.onClockRestored?.();
             } catch (error) {
                 errors.push(error);
                 unsafeToRestoreClock = true;
@@ -1459,7 +1537,8 @@ async function runScenarios(scenarios, options = {}) {
             try {
                 running = runScenario(scenario, {
                     ...options, signal: abort.signal,
-                    setFaketime: async (value, clockOptions) => { shifted = true; await setClock(value, clockOptions); }
+                    setFaketime: async (value, clockOptions) => { shifted = true; await setClock(value, clockOptions); },
+                    onClockRestored: () => { shifted = false; options.onClockRestored?.(); }
                 });
                 running.catch(() => {});
                 await Promise.race([running, new Promise((resolve, reject) => {
@@ -1493,6 +1572,8 @@ async function runScenarios(scenarios, options = {}) {
                     } else if (outcome instanceof ScenarioCleanupError) {
                         cleanupFailed = true;
                         if (outcome.unsafeToRestoreClock) unsafeToRestoreClock = true;
+                    } else if (outcome?.unsafeToRestoreClock) {
+                        unsafeToRestoreClock = true;
                     }
                 }
                 const expected = scenario.expected_fail && error instanceof ScenarioAssertionError &&
@@ -1593,11 +1674,6 @@ async function main(args = process.argv.slice(2), overrides = {}) {
     const { scenarios: injectedScenarios, ...injectedOptions } = overrides;
     if (injectedScenarios) scenarios = injectedScenarios;
     Object.assign(options, injectedOptions);
-    if (!selfTest && !injectedOptions.api && !injectedOptions.admin && scenarios.some(scenario =>
-        scenario.steps.some(step => step.solaxMode !== undefined || step.solaxFixture !== undefined || step.solaxRestart === true ||
-            step.expect.solax?.length))) {
-        await assertSolaxFixtureIsolation({ baseUrl: options.baseUrl, adminUrl: options.adminUrl });
-    }
     options.onResult = result => console.log(
         `${result.status === 'pass' ? 'PASS' : result.status === 'expected_fail' ? 'EXPECTED_FAIL' : 'FAIL'} ${result.name}${result.message ? `: ${result.message}` : ''}`);
     options.onProgress = result => console.log(`RUNNING ${result.name}: ${Math.floor(result.durationMs / 60000)} real min elapsed`);
@@ -1651,6 +1727,7 @@ module.exports = {
     newLogEvents,
     logSnapshot,
     createAdmin,
+    createApi,
     faketimeRate,
     junitXml,
     loadScenarios,

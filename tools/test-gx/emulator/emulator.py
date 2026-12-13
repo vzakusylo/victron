@@ -472,7 +472,11 @@ class Api(BaseHTTPRequestHandler):
                     with lock:
                         if not ready:
                             return self._send(503, dict(error='starting'))
-                    reset_outputs()
+                        failed.clear()
+                        for name in SERVICES:
+                            if name not in services:
+                                build(name)
+                        reset_outputs()
             if self.path == '/mqtt':
                 with lock:
                     if not ready:

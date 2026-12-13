@@ -10,15 +10,16 @@ from unittest.mock import MagicMock, patch
 dbus = MagicMock(DBusException=type('DBusException', (Exception,), {}))
 with patch.dict(sys.modules, {name: MagicMock() for name in (
         'dbus.mainloop.glib', 'gi.repository', 'vedbus')} | {'dbus': dbus}):
+    import emulator
     from emulator import Api
 
 from solax import fixture
 
 
-def post(options):
+def post(options, path='/solax'):
     body = json.dumps(options).encode()
     responses = []
-    request = SimpleNamespace(path='/solax', headers={'Content-Length': str(len(body))},
+    request = SimpleNamespace(path=path, headers={'Content-Length': str(len(body))},
                               rfile=io.BytesIO(body), _send=lambda status, _: responses.append(status))
     Api.do_POST(request)
     status, = responses
@@ -122,6 +123,36 @@ class SolaxOptionsTest(unittest.TestCase):
             with self.subTest(invalid=invalid):
                 self.assertEqual(post(invalid), 400)
                 self.assertEqual(fixture.soc, 77)
+
+    def test_reset_recovers_offline_services_before_resetting_outputs(self):
+        events = []
+        services = {'system': object()}
+        failed = {'vebus': 'offline'}
+
+        def build(name):
+            events.append(('build', name))
+            services[name] = object()
+
+        def reset_outputs():
+            self.assertEqual(failed, {})
+            self.assertIn('vebus', services)
+            events.append(('outputs', None))
+
+        with patch.object(emulator, 'ready', True), \
+                patch.object(emulator, 'services', services), \
+                patch.object(emulator, 'failed', failed), \
+                patch.object(emulator, 'build', side_effect=build), \
+                patch.object(emulator, 'reset_outputs', side_effect=reset_outputs), \
+                patch.object(emulator, 'set_bms_instance'), \
+                patch.object(emulator, 'state', {}), \
+                patch.object(emulator, 'forced', {}), \
+                patch.object(emulator, 'stale_until', {}), \
+                patch.object(emulator, 'bms', {}), \
+                patch.object(emulator, 'writes', []), \
+                patch.object(emulator.tuya, 'reset'):
+            self.assertEqual(post({'outputs': True}, '/reset'), 200)
+
+        self.assertEqual(events, [('build', 'vebus'), ('build', 'battery'), ('outputs', None)])
 
 
 if __name__ == '__main__':

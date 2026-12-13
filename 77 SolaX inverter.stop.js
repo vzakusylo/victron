@@ -8,7 +8,7 @@ const finish = () => {
 if (runtime) {
     runtime.stopped = true;
     runtime.client?.close();
-    const pending = [runtime.restartCommandWork, runtime.controlModeWrite, runtime.historyWrite].filter(Boolean);
+    const pending = [runtime.pollWork, runtime.restartCommandWork, runtime.controlModeWrite, runtime.historyWrite].filter(Boolean);
     if (pending.length || context.get('solaxControlStorageTail') || context.get('solaxRestartStorageTail')) {
         const work = (async () => {
             let failure;

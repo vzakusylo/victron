@@ -798,6 +798,9 @@ if (!runtime.client || runtime.busy || (ioClock() < (runtime.nextMonotonic ?? 0)
     return;
 }
 runtime.busy = true;
+let settlePoll;
+const pollWork = new Promise(resolve => { settlePoll = resolve; });
+runtime.pollWork = pollWork;
 const exchange = (fc, address, count, watts) => {
     if (runtime.stopped) throw Error('SolaX node stopped');
     return runtime.client.exchange(solaxRequest(fc, address, count, watts));
@@ -973,10 +976,17 @@ async function driveRestartCommands() {
         let skipCommand = false;
         try {
             if (current.phase === 'system-off' && current.attempts > 0 &&
-                (!restartTelemetryFresh() || !Number.isFinite(runtime.restartOffAttemptTelemetrySequence) ||
+                (!Number.isFinite(current.retryDeadlineAt) || ioClock() >= current.retryDeadlineAt)) {
+                const retryDeadlineAt = Number.isFinite(current.retryDeadlineAt) ? current.retryDeadlineAt : ioClock();
+                runtime.restart = { ...current, phase: 'wait-off', step: 'System Off retry window expired; wait for inverter state',
+                    command: null, deadlineAt: retryDeadlineAt };
+                skipCommand = true;
+            }
+            if (current.phase === 'system-off' && current.attempts > 0 &&
+                !skipCommand && (!restartTelemetryFresh() || !Number.isFinite(runtime.restartOffAttemptTelemetrySequence) ||
                     runtime.telemetrySequence <= runtime.restartOffAttemptTelemetrySequence)) {
                 runtime.restart = { ...current, phase: 'wait-off', step: 'verify inverter state before System Off retry',
-                    command: null, deadlineAt: ioClock() + 30000 };
+                    command: null, deadlineAt: Number.isFinite(current.retryDeadlineAt) ? current.retryDeadlineAt : ioClock() };
                 skipCommand = true;
             }
             if (!skipCommand && current.phase === 'system-off') {
@@ -990,7 +1000,8 @@ async function driveRestartCommands() {
                         runtime.restartRecoveryPending = true;
                         runtime.restart = { ...current, phase: 'wait-off',
                             step: 'System Off retry was not sent; wait for inverter to stop', command: null,
-                            attempts: 0, deadlineAt: ioClock() + 30000,
+                            attempts: 0, deadlineAt: Number.isFinite(current.retryDeadlineAt)
+                                ? current.retryDeadlineAt : ioClock(),
                             failure: current.failure || { step: 'persist System Off retry journal',
                                 error: error.code || error.message } };
                         skipCommand = true;
@@ -1023,11 +1034,20 @@ async function driveRestartCommands() {
                     }
                     break;
                 }
+                if (!skipCommand && current.phase === 'system-off' && current.attempts > 0 &&
+                    (!Number.isFinite(current.retryDeadlineAt) || ioClock() >= current.retryDeadlineAt)) {
+                    const retryDeadlineAt = Number.isFinite(current.retryDeadlineAt) ? current.retryDeadlineAt : ioClock();
+                    runtime.restart = { ...current, phase: 'wait-off',
+                        step: 'System Off retry window expired; wait for inverter state',
+                        command: null, deadlineAt: retryDeadlineAt };
+                    skipCommand = true;
+                }
                 if (!skipCommand && !restartTelemetryFresh()) {
                     if (current.attempts > 0) {
                         runtime.restart = { ...current, phase: 'wait-off',
                             step: 'System Off retry withheld; wait for inverter to stop',
-                            command: null, deadlineAt: ioClock() + 30000 };
+                            command: null, deadlineAt: Number.isFinite(current.retryDeadlineAt)
+                                ? current.retryDeadlineAt : ioClock() };
                     } else {
                         runtime.restart = { ...current, status: 'failed', command: null,
                             step: 'verify fresh telemetry before System Off',
@@ -1113,9 +1133,14 @@ async function driveRestartCommands() {
                         : 'Could not persist restart journal; System Off was not sent' }
                     : solaxRestartTransition(current, { type: 'write', phase: current.phase,
                         ok: false, error: error.code || error.message }, ioClock());
+            if (runtime.stopped && !journalSaveFailed && ['system-on', 'recovery-unlock', 'recovery-on'].includes(current.phase) &&
+                runtime.restart?.status === 'running' && runtime.restart.attempts > current.attempts) {
+                runtime.restart = { ...runtime.restart,
+                    failure: { step: current.step, error: error.code || error.message } };
+            }
         }
         const outcomePhase = runtime.restartJournal?.phase;
-        if (!journalSaveFailed && ['off-sent', 'on-attempted'].includes(outcomePhase) && runtime.restart?.failure &&
+        if (['off-sent', 'on-attempted'].includes(outcomePhase) && runtime.restart?.failure &&
             JSON.stringify(restartJournalOutcome(outcomePhase)) !== JSON.stringify(runtime.restartJournal.outcome ?? null)) {
             try { await saveRestartJournal(outcomePhase, false, undefined, true, outcomePhase === 'off-sent'); }
             catch (error) { node.warn(`SolaX restart outcome save: ${error.message}`); }
@@ -1212,10 +1237,11 @@ try {
         runtime.failures++;
         if (runtime.restart?.status === 'running') {
             const partialRunModeAge = Number.isFinite(partialRunModeAt) ? ioClock() - partialRunModeAt : Infinity;
-            const observedRunMode = ['recovery-delay', 'wait-on'].includes(runtime.restart.phase) &&
-                Number.isFinite(partialRunModeAt) && partialRunModeAt >= runtime.restart.deadlineAt &&
-                partialRunModeAge >= 0 && partialRunModeAge <= SOLAX.staleMs &&
-                Number.isInteger(partialRunMode) ? partialRunMode : null;
+            const partialRunModeIsUsable = Number.isFinite(partialRunModeAt) && partialRunModeAge >= 0 &&
+                partialRunModeAge <= SOLAX.staleMs && Number.isInteger(partialRunMode);
+            const observedRunMode = partialRunModeIsUsable &&
+                (runtime.restart.phase === 'wait-on' || runtime.restart.phase === 'recovery-delay' &&
+                    partialRunModeAt >= runtime.restart.deadlineAt) ? partialRunMode : null;
             const deferUntilPostDelaySample = runtime.restart.phase === 'recovery-delay' &&
                 ioClock() >= runtime.restart.deadlineAt && Number.isFinite(partialRunModeAt) &&
                 partialRunModeAt < runtime.restart.deadlineAt;
@@ -1234,5 +1260,7 @@ try {
     }
 } finally {
     runtime.busy = false;
+    settlePoll();
+    if (runtime.pollWork === pollWork) runtime.pollWork = null;
     publish();
 }

@@ -13,6 +13,7 @@ const {
     assertLog,
     assertView,
     createAdmin,
+    createApi,
     logSnapshot,
     newLogEvents,
     faketimeRate,
@@ -32,6 +33,7 @@ const {
     assertSolaxFc06AllowList,
     assertSolaxFc06RestartScope,
     assertSolaxFixtureIsolation,
+    localHttpPort,
     solaxHistoryMetrics,
     solaxRunMode2BeforeHold,
     waitForSolaxRestart
@@ -39,7 +41,7 @@ const {
 const { preserveSettings, assertNoTemporaryFlows } = require('../tools/test-gx/scenario-state');
 const { loadNode } = require('./harness');
 const { GATED_INJECTS, GATE_SUFFIX, TICK_COUNT_KEY } = require('../tools/test-gx/tick-gate');
-const isolatedOptions = options => ({ stopNodeRed: async () => {}, ...options,
+const isolatedOptions = options => ({ stopNodeRed: async () => {}, testOnlyAllowMockedSolax: true, ...options,
     admin: { verifyDeployed: async () => {}, ...options?.admin } });
 const runScenario = (scenario, options) => runWithAdmin(scenario, isolatedOptions(options));
 const runScenarios = (scenarios, options) => runAllWithAdmin(scenarios, isolatedOptions(options));
@@ -178,13 +180,21 @@ test('SolaX fixture isolation checks the selected internal Compose project and e
             'fixture-gateway': { networks: { default: {}, 'fixture-ingress': {} } }
         }
     };
-    const makeOptions = (composeConfig = config, identity = { kind: 'test-gx-solax-emulator', version: 1 }) => {
+    const makeOptions = (composeConfig = config, identity = { kind: 'test-gx-solax-emulator', version: 1 }, liveOverride) => {
         const calls = [];
         const compose = (args, { project }) => {
             calls.push([args, project]);
             if (args[0] === 'config') return JSON.stringify(composeConfig);
-            if (args[0] === 'ps') return 'nodered\nvenus\nfixture-gateway\n';
-            return args[2] === '1881' ? '127.0.0.1:1881' : '127.0.0.1:8081';
+            if (args[0] === 'ps') return JSON.stringify(liveOverride || [
+                { Project: project, Service: 'nodered', State: 'running', Networks: `${project}_default`, Publishers: [] },
+                { Project: project, Service: 'venus', State: 'running', Networks: `${project}_default`, Publishers: [] },
+                { Project: project, Service: 'fixture-gateway', State: 'running',
+                    Networks: `${project}_default,${project}_fixture-ingress`, Publishers: [
+                        { TargetPort: 1881, PublishedPort: 1881, URL: '127.0.0.1', Protocol: 'tcp' },
+                        { TargetPort: 8081, PublishedPort: 8081, URL: '127.0.0.1', Protocol: 'tcp' }
+                    ] }
+            ]);
+            return '';
         };
         return { calls, compose, api: { getIdentity: async () => identity } };
     };
@@ -201,6 +211,45 @@ test('SolaX fixture isolation checks the selected internal Compose project and e
     const wrongIdentity = makeOptions(config, { kind: 'other-emulator', version: 1 });
     await assert.rejects(assertSolaxFixtureIsolation({ ...wrongIdentity, baseUrl: 'http://127.0.0.1:8081',
         adminUrl: 'http://127.0.0.1:1881' }), /did not identify the synthetic SolaX emulator/);
+
+    const wrongProject = makeOptions(config, undefined, [
+        { Project: 'other-project', Service: 'nodered', State: 'running', Networks: 'fixture-project_default' },
+        { Project: 'other-project', Service: 'venus', State: 'running', Networks: 'fixture-project_default' },
+        { Project: 'other-project', Service: 'fixture-gateway', State: 'running',
+            Networks: 'fixture-project_default,fixture-project_fixture-ingress', Publishers: [] }
+    ]);
+    await assert.rejects(assertSolaxFixtureIsolation({ ...wrongProject, project: 'fixture-project',
+        baseUrl: 'http://127.0.0.1:8081', adminUrl: 'http://127.0.0.1:1881' }), /must all be running/);
+});
+
+test('SolaX fixture endpoints require IPv4 loopback and reject redirects', async () => {
+    assert.equal(localHttpPort('http://127.0.0.1:8081', 'Test GX API'), 8081);
+    assert.throws(() => localHttpPort('http://[::1]:8081', 'Test GX API'), /HTTP loopback URL/);
+    const api = createApi('http://127.0.0.1:8081', async (_url, options) => {
+        assert.equal(options.redirect, 'error');
+        throw Error('redirect blocked');
+    });
+    await assert.rejects(api.getIdentity(), /redirect blocked/);
+    const admin = createAdmin('http://127.0.0.1:1881', async (_url, options) => {
+        assert.equal(options.redirect, 'error');
+        throw Error('redirect blocked');
+    });
+    await assert.rejects(admin.ready(), /redirect blocked/);
+});
+
+test('direct SolaX scenario callers cannot bypass fixture isolation with partial clients', async () => {
+    const scenario = { name: 'direct partial SolaX clients', faketime: '@2026-11-16 12:00:00',
+        steps: [{ when: '0s', settle: '0s', solaxRestart: true,
+            expect: { solax: [{ path: 'status.restart.status', equals: 'done' }] } }] };
+    let mutations = 0;
+    await assert.rejects(runWithAdmin(scenario, {
+        waitReady: false,
+        setFaketime: async () => { mutations++; },
+        api: { getIdentity: async () => ({ kind: 'test-gx-solax-emulator', version: 1 }), post: async () => { mutations++; } },
+        admin: { verifyDeployed: async () => {}, solaxRestart: async () => { mutations++; } },
+        compose: () => JSON.stringify({})
+    }), /isolated synthetic Test GX fixture|fixture Compose override/);
+    assert.equal(mutations, 0);
 });
 
 test('SolaX history metrics tolerate a single sample and report the last interval', () => {
