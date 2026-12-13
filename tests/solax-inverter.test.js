@@ -1155,8 +1155,10 @@ test('a lost System On acknowledgement verifies without retrying across ticks or
         lastRestartAt: now, host: 'fixture', unit: 1 }) });
     const writes = [];
     let runMode = 0;
+    let monotonic = now;
     let uptime = 100;
-    const model = loadSolax(historyDisk(), config.settings, solaxPerf, noNetwork, () => uptime);
+    const timing = { performance: { now: () => monotonic } };
+    const model = loadSolax(historyDisk(), config.settings, timing, noNetwork, () => uptime);
     const runtime = { mode: 'Off', state: { ...state, remoteMode: 0, targetW: 0 }, lastRestartAt: now,
         solaxTarget: { host: 'fixture', unit: 1 },
         restartJournal: { phase: 'off-sent', offSentAt: now, lastRestartAt: now, host: 'fixture', unit: 1 },
@@ -1169,6 +1171,8 @@ test('a lost System On acknowledgement verifies without retrying across ticks or
             if (fc === 6) {
                 writes.push({ address, value });
                 if (address === 0x1c && value === 1 && writes.filter(write => write.address === 0x1c).length === 1) {
+                    monotonic = now + 50000;
+                    uptime = 150;
                     throw Object.assign(Error('lost System On acknowledgement'), { code: 'EIO' });
                 }
                 if (address === 0x1c && value === 1) { runMode = 2; uptime = 190; }
@@ -2058,9 +2062,9 @@ test('node performs one journaled System On recovery at startup and preserves it
         event.startsWith(`rename:${journalPath}.tmp.`) && event.endsWith(`:${journalPath}`));
     const markerDirectorySync = config.events.findIndex((event, index) => index > markerRename &&
         event === 'fsync:/data/home/nodered/grid-control-config');
-    assert.ok(recoveryUnlock >= 0 && markerWrite > recoveryUnlock && markerRename > markerWrite &&
-        markerDirectorySync > markerRename && recoveryOnWrite > markerDirectorySync,
-    'the On-attempt marker must be directory-synced after unlock and before the System On write');
+    assert.ok(markerWrite >= 0 && markerRename > markerWrite && markerDirectorySync > markerRename &&
+        recoveryUnlock > markerDirectorySync && recoveryOnWrite > recoveryUnlock,
+    'the recovery attempt marker must be directory-synced before either recovery write');
     assert.equal(recoveryOnTick.sent.at(-1).payload.restart.status, 'running');
     monotonic = 20000;
     const onConfirmed = model.run({ topic: 'solax-tick' }, { now: now + 20000 });
@@ -3328,6 +3332,40 @@ test('startup cooldown read retries with backoff and restores a repaired checkpo
     assert.equal(limited.sent.at(-1).payload.restart.message, 'Restart is limited to once every 10 minutes.');
 });
 
+test('a cooldown read failure cannot be replaced by an older journal checkpoint', async () => {
+    const cooldownPath = '/data/home/nodered/grid-control-config/solax-restart-cooldown.json';
+    const journalPath = '/data/home/nodered/grid-control-config/solax-restart.json';
+    const persisted = { lastRestartAt: now - 1000, lastRestartBootId: 'test-boot-id',
+        lastRestartUptime: 100, remainingMs: SOLAX_RESTART_LIMIT_MS - 1000 };
+    const journal = { phase: 'off-not-sent', offSentAt: now - SOLAX_RESTART_LIMIT_MS - 1,
+        lastRestartAt: now - SOLAX_RESTART_LIMIT_MS - 1, host: 'fixture', unit: 1 };
+    const config = memoryConfigFs({ [cooldownPath]: JSON.stringify(persisted), [journalPath]: JSON.stringify(journal) });
+    const readFileSync = config.settings.readFileSync;
+    config.settings.readFileSync = path => {
+        if (path === cooldownPath) throw Object.assign(Error('temporary read failure'), { code: 'EIO' });
+        return readFileSync(path);
+    };
+    let monotonic = now;
+    const timing = { performance: { now: () => monotonic } };
+    const model = loadSolax(historyDisk(), config.settings, timing, noNetwork, () => 100, 'test-boot-id');
+    await model.run({ topic: 'solax-history' }, { now, env: { VICTRON_SOLAX_HOST: 'fixture' } }).result;
+    const runtime = model.context.get('solaxRuntime');
+    assert.equal(runtime.restartCooldownReadRetryNeeded, true);
+    assert.equal(runtime.restartCooldownCheckpoint, undefined);
+    assert.equal(config.files.get(cooldownPath), JSON.stringify(persisted));
+    assert.equal(config.events.some(event => event.startsWith(`rename:`) && event.endsWith(`:${cooldownPath}`)), false);
+
+    monotonic = now + SOLAX_RESTART_LIMIT_MS + 1;
+    runtime.state = { ...state, online: true, at: monotonic, runMode: 2, remoteMode: 0, targetW: 0 };
+    runtime.stateMonotonicAt = monotonic;
+    runtime.mode = 'On';
+    const blocked = model.run({ topic: 'solax-restart-ui', payload: { confirmed: true } }, { now: monotonic });
+    await blocked.result;
+    assert.equal(blocked.sent.at(-1).payload.restartRequestError, 'Restart cooldown storage is unavailable');
+    assert.equal(config.files.get(cooldownPath), JSON.stringify(persisted));
+    assert.equal(runtime.restartCooldownReadRetryNeeded, true);
+});
+
 test('upgrade from the uptime-based cooldown format without a journal restores a full limit', async () => {
     const cooldownPath = '/data/home/nodered/grid-control-config/solax-restart-cooldown.json';
     const config = memoryConfigFs({ [cooldownPath]: JSON.stringify({ lastRestartAt: now,
@@ -3688,6 +3726,42 @@ test('late On telemetry after terminal-marker failure is not reclassified as a v
     assert.doesNotMatch(runtime.restart.message, /timed out/i);
     assert.equal(runtime.restartControlPaused, false);
     assertRestartJournalPhase(config, journalPath);
+});
+
+test('a late first On sample is checkpointed when terminal-marker persistence fails', async () => {
+    const journalPath = '/data/home/nodered/grid-control-config/solax-restart.json';
+    const journal = { phase: 'on-attempted', offSentAt: now - 30000, lastRestartAt: now - 30000,
+        host: 'fixture', unit: 1 };
+    const config = memoryConfigFs({ [journalPath]: JSON.stringify(journal) });
+    const rename = config.settings.renameSync;
+    config.settings.renameSync = (from, to) => {
+        if (to === journalPath && config.files.get(from)?.includes('"phase":"on-confirmed"')) {
+            throw Error('simulated terminal-marker write failure');
+        }
+        rename(from, to);
+    };
+    let monotonic = 0;
+    const timing = { performance: { now: () => monotonic } };
+    const model = loadSolax(historyDisk(), config.settings, timing, noNetwork);
+    await model.run({ topic: 'solax-history' }, { now, env: { VICTRON_SOLAX_HOST: 'fixture' } }).result;
+    const runtime = model.context.get('solaxRuntime');
+    runtime.client = { takeStats: emptyStats, async exchange(pdu) {
+        const fc = pdu[0], address = pdu.readUInt16BE(1);
+        if (fc === 4 && address === 0) return Object.assign(Array(38).fill(0), { 9: 2, 20: 3787, 28: 77 });
+        if (fc === 4 && address === 0x100) return Array(14).fill(0);
+        if (fc === 3) return Array(7).fill(0);
+        assert.fail(`Unexpected SolaX request ${fc}/${address}`);
+    } };
+    monotonic = 181000;
+    runtime.nextMonotonic = 0;
+    const lateOn = model.run({ topic: 'solax-tick' }, { now: now + monotonic });
+    await lateOn.result;
+
+    assert.equal(runtime.restart.status, 'failed');
+    assert.equal(runtime.restart.onTimedOut, true);
+    assert.equal(runtime.restart.journalClearFailed, true);
+    assert.equal(JSON.parse(config.files.get(journalPath)).phase, 'on-attempted');
+    assert.equal(JSON.parse(config.files.get(journalPath)).outcome.onTimedOut, true);
 });
 
 test('late On confirmation followed by terminal-marker failure removes local-turn-On guidance', async () => {
@@ -4222,7 +4296,7 @@ test('startup recovery sends no System On until the attempt marker directory syn
     for (let i = 0; i < 20 && !delayed.waiting; i++) await new Promise(resolve => setImmediate(resolve));
 
     assert.equal(delayed.waiting, true);
-    assert.deepEqual(writes, [{ address: 0x00, value: 2014 }]);
+    assert.deepEqual(writes, [], 'recovery must not unlock before the attempt marker is directory-synced');
     delayed.reject(Object.assign(Error('attempt marker directory sync failed'), { code: 'EIO' }));
     await attempt.result;
     assert.equal(writes.some(write => write.address === 0x1c), false);
@@ -4493,8 +4567,6 @@ test('shutdown waits for a durable marker of a failed System On write', async ()
         client: { takeStats: emptyStats, exchange(pdu) {
             if (pdu[0] === 6 && pdu.readUInt16BE(1) === 0x1c && pdu.readUInt16BE(3) === 1) {
                 attempts++;
-                if (attempts === 1) return Promise.reject(Object.assign(Error('first System On acknowledgement lost'),
-                    { code: 'EIO' }));
                 requestOn();
                 return onPending;
             }
@@ -4522,7 +4594,7 @@ test('shutdown waits for a durable marker of a failed System On write', async ()
     const saved = JSON.parse(config.files.get(journalPath));
     assert.equal(saved.phase, 'on-attempted');
     assert.equal(saved.outcome.failure.error, 'EIO');
-    assert.equal(attempts, 2);
+    assert.equal(attempts, 1);
     assert.equal(stopFinished, true);
 });
 
@@ -4552,7 +4624,8 @@ test('shutdown after the first failed System On write preserves failure for cold
     await model.run({ topic: 'solax-tick' }, { now }).result;
     await runtime.stopWork;
     assert.equal(JSON.parse(config.files.get(journalPath)).outcome.failure.error, 'EIO');
-    assert.equal(runtime.restart.attempts, 1);
+    assert.equal(runtime.restart.phase, 'wait-on');
+    assert.equal(runtime.restart.failure.step, 'turn system on');
 
     const replacement = loadSolax(historyDisk(), config.settings, timing, noNetwork);
     await replacement.run({ topic: 'solax-history' }, { now: now + 1000,
@@ -4632,8 +4705,17 @@ test('a replacement node waits for stopped persistence before reading the recove
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(stopFinished, false);
 
-    release();
-    await Promise.all([oldPoll.result, stopped]);
+    let pollFinished = false;
+    const pollResult = oldPoll.result.then(() => { pollFinished = true; });
+    for (let i = 0; i < 10 && (!pollFinished || !stopFinished); i++) {
+        const releaseSync = release;
+        release = undefined;
+        releaseSync?.();
+        await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.equal(pollFinished, true);
+    assert.equal(stopFinished, true);
+    await Promise.all([pollResult, stopped]);
     assert.equal(JSON.parse(config.files.get(journalPath)).phase, 'off-sent');
 
     const replacementModel = loadSolax(historyDisk(), settings, solaxPerf, noNetwork);

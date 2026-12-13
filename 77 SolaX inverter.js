@@ -298,7 +298,7 @@ function initializeRuntimeState(initialRuntime) {
     }
     initialRuntime.telemetrySequence = 0;
     restoreRestartCooldown(cooldown);
-    if (initialRuntime.restartCooldownCheckpointNeeded) {
+    if (initialRuntime.restartCooldownCheckpointNeeded && !cooldown.error) {
         initialRuntime.restartCooldownError = 'Restart cooldown storage is unavailable';
         return saveRestartCooldown(initialRuntime.lastRestartAt, restartCooldownRemaining(), solaxOs.uptime())
             .then(() => { initialRuntime.restartCooldownCheckpointNeeded = false; })
@@ -441,6 +441,7 @@ function restartBlockReason() {
     if (runtime.restartRecoveryPending) return 'Wait for inverter recovery after Node-RED restart.';
     if (runtime.busy) return 'Wait for the current SolaX poll to finish.';
     if (runtime.restart?.status === 'running') return 'A restart is already running.';
+    if (runtime.restartCooldownReadRetryNeeded) return 'Restart cooldown storage is unavailable';
     const cooldownRemaining = restartCooldownRemaining();
     if (runtime.restartCooldownCheckpointNeeded || runtime.restartCooldownCheckpoint) {
         return 'Wait for restart cooldown storage to finish updating.';
@@ -932,7 +933,7 @@ async function advanceRestart(runMode, observedAt = ioClock()) {
                     : 'System On was confirmed, but the restart journal could not be cleared' };
             pauseRestartControl();
             shouldPublish = true;
-            if (runtime.stopped && runtime.restartJournal?.phase === 'on-attempted') {
+            if (runtime.restartJournal?.phase === 'on-attempted') {
                 await checkpointRestartOutcome('on-attempted');
             }
         } else {
@@ -1153,7 +1154,7 @@ async function driveRestartCommands() {
                 }
             }
             if (!skipCommand) {
-                if (current.phase === 'system-on' || current.phase === 'recovery-on') {
+                if (current.phase === 'system-on' || current.phase === 'recovery-unlock' || current.phase === 'recovery-on') {
                     onAttemptWasDurable = runtime.restartJournal?.phase === 'on-attempted';
                     try {
                         if (runtime.restartJournal?.phase !== 'on-attempted') await saveRestartJournal('on-attempted');
@@ -1218,7 +1219,9 @@ async function driveRestartCommands() {
                         ? 'Could not sync restart journal; System Off was not sent and control remains paused'
                         : 'Could not persist restart journal; System Off was not sent' }
                     : solaxRestartTransition(current, { type: 'write', phase: current.phase,
-                        ok: false, error: error.code || error.message }, ioClock());
+                        ok: false, error: error.code || error.message,
+                        ...(current.phase === 'system-on'
+                            ? { verificationRemainingMs: restartVerificationRemainingMs() } : {}) }, ioClock());
             if (runtime.stopped && !journalSaveFailed && ['system-on', 'recovery-unlock', 'recovery-on'].includes(current.phase) &&
                 runtime.restart?.status === 'running' && runtime.restart.attempts > current.attempts) {
                 runtime.restart = { ...runtime.restart,

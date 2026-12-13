@@ -92,8 +92,8 @@ Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / 
   The `off-sent` journal also preserves a failed Off write and Off-confirmation timeout across a cold start, so confirming
   On during recovery cannot erase an unverified or failed result.
   A journal for a different configured inverter blocks automatic recovery until the original host and unit are
-  restored. Before System On in the supervised sequence, or after the recovery unlock and immediately before the
-  recovery System On write, it durably records `on-attempted`; a later Node-RED start treats that
+  restored. Before System On in the supervised sequence, or before either recovery write (unlock or System On), it
+  durably records `on-attempted`; a later Node-RED start treats that
   phase as verification-only, so a possibly accepted On command is never replayed. Its marker stores the operating-system
   boot ID and uptime; after a same-boot Node-RED restart, verification resumes with the remaining 180-second budget.
   If the boot/uptime relationship cannot be established (including older markers), an On observation is reported with
@@ -101,10 +101,10 @@ Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / 
   but its directory sync fails, the node attempts to durably roll it back to `off-sent` and withholds the System On
   write. This is at-most-once recovery:
   `on-attempted` means System On may have been sent, not that it succeeded. A crash after saving the marker but before
-  the register write can leave the inverter Off; the next start verifies but never replays it, so inspect locally and
-  turn it On if needed. The marker also retains a failed write or verification timeout, so a later On observation
-  cannot erase the earlier failure. A pending `off-sent` journal waits up to 10 seconds from Node-RED start on a
-  monotonic clock;
+  recovery unlock or System On can leave the inverter Off; the next start verifies but never retries the recovery
+  writes, so inspect locally and turn it On if needed. The marker also retains a failed write or verification timeout,
+  so a later On observation cannot erase the earlier failure. A pending `off-sent` journal waits up to 10 seconds from
+  Node-RED start on a monotonic clock;
   fresh telemetry already confirming On/Normal/Idle resolves it without register writes, otherwise the node unlocks
   and attempts System On once (never System Off). Any persisted Off failure or timeout remains visible in the terminal
   result even if recovery confirms On.
