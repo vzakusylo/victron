@@ -30,9 +30,11 @@ shared stack without clearance.
 
 `build-fixture.js` reads repository sources only. Existing function bodies,
 initializers, finalizers and copied tool bytes are unchanged. Only broker
-configuration, the TEST-GX tab suffix and the existing four-device MQTT
+configuration, the TEST-GX tab suffix, the synthetic SolaX target
+(`VICTRON_SOLAX_HOST=venus`, unit `1`) and the existing four-device MQTT
 transformation differ. The broker's other fields, including its inactive TLS
-reference, remain unchanged. `fixture-tuya.json` supplies synthetic identities,
+reference, remain unchanged. The SolaX environment is scoped to the synthetic
+flow tab so Node-RED connects to the emulator. `fixture-tuya.json` supplies synthetic identities,
 keys and config names; the proxy messages retain repository device labels so
 the scenario runner can verify their function hashes. `fixture-versions.json`
 preserves the approved GX version metadata; the

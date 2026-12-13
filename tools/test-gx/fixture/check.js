@@ -4,7 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
-const { DEVICES, transformTuya } = require('../transform-tuya');
+const { DEVICES, transformTuya, configureSyntheticSolax } = require('../transform-tuya');
 const devices = require('../fixture-tuya.json');
 const { gateTickInjects, GATED_INJECTS, GATE_SUFFIX } = require('../tick-gate');
 
@@ -41,7 +41,7 @@ function verify(repo, actual) {
         if (node.type === 'tab' && /d#\d+/.test(node.label || '')) node.label += ' TEST-GX';
     }
     if (repo.some(node => node.id.endsWith(GATE_SUFFIX))) throw new Error('Production flows must not contain a test tick gate');
-    const expected = gateTickInjects(transformTuya(source, registry).flows);
+    const expected = gateTickInjects(transformTuya(configureSyntheticSolax(source), registry).flows);
     const gates = actual.filter(node => node.id.endsWith(GATE_SUFFIX));
     if (gates.length !== GATED_INJECTS.length) throw new Error('Fixture must contain exactly one tick gate per gated inject');
     if (!isDeepStrictEqual(actual, expected)) {

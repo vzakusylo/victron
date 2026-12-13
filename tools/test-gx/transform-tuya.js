@@ -79,4 +79,17 @@ function transformTuya(flows, registry = {}) {
     return { flows: result, transformed };
 }
 
-module.exports = { DEVICES, transformTuya };
+function configureSyntheticSolax(flows) {
+    const solax = flows.find(node => node.type === 'function' && node.id === 'solax-model');
+    const tab = flows.find(node => node.type === 'tab' && node.id === solax?.z);
+    if (!solax || !tab) throw new Error('Synthetic SolaX configuration requires the SolaX function and its tab');
+    const names = new Set(['VICTRON_SOLAX_HOST', 'VICTRON_SOLAX_UNIT']);
+    tab.env = (Array.isArray(tab.env) ? tab.env : []).filter(entry => !names.has(entry.name));
+    tab.env.push(
+        { name: 'VICTRON_SOLAX_HOST', type: 'str', value: 'venus' },
+        { name: 'VICTRON_SOLAX_UNIT', type: 'num', value: 1 }
+    );
+    return flows;
+}
+
+module.exports = { DEVICES, transformTuya, configureSyntheticSolax };
