@@ -18,6 +18,16 @@ const summaryMs = 60000;
 const timeoutSummaryMs = 300000;
 const now = Date.now();
 const ioClock = () => solaxPerf.performance.now();
+function setRestartCooldownDeadline(lastRestartAt, wallNow = Date.now()) {
+    const remaining = Number.isFinite(lastRestartAt)
+        ? Math.max(0, Math.min(SOLAX_RESTART_LIMIT_MS, lastRestartAt + SOLAX_RESTART_LIMIT_MS - wallNow)) : 0;
+    runtime.restartCooldownUntilMonotonic = ioClock() + remaining;
+}
+function restartCooldownRemaining() {
+    if (!Number.isFinite(runtime.lastRestartAt)) return 0;
+    if (!Number.isFinite(runtime.restartCooldownUntilMonotonic)) setRestartCooldownDeadline(runtime.lastRestartAt);
+    return Math.max(0, runtime.restartCooldownUntilMonotonic - ioClock());
+}
 function reportSlowConfig(action, started) {
     const ms = ioClock() - started;
     if (ms > 50) node.warn(`SolaX settings ${action} took ${ms.toFixed(1)} ms`);
@@ -72,22 +82,20 @@ function syncDirectoryPath(path) {
     try { fs.fsyncSync(fd); }
     finally { fs.closeSync(fd); }
 }
+function syncDirectoryEntries(path) {
+    const ancestors = [];
+    for (let current = path; current === '/data' || current.startsWith('/data/');
+        current = current.slice(0, current.lastIndexOf('/'))) {
+        ancestors.push(current);
+        if (current === '/data') break;
+    }
+    if (ancestors.at(-1) !== '/data') throw Error('SolaX configuration directory must be under /data');
+    for (let i = ancestors.length - 1; i >= 0; i--) syncDirectoryPath(ancestors[i]);
+}
 
 function writeAtomicJson(target, value) {
-    const createdDirectory = fs.mkdirSync(dir, { recursive: true });
-    if (typeof createdDirectory === 'string' && createdDirectory) {
-        if (createdDirectory !== dir && !dir.startsWith(`${createdDirectory}/`)) {
-            throw Error('Unexpected path returned while creating SolaX configuration directory');
-        }
-        const parent = createdDirectory.slice(0, createdDirectory.lastIndexOf('/'));
-        if (!parent) throw Error('Could not determine SolaX configuration directory parent');
-        syncDirectoryPath(parent);
-        let current = createdDirectory;
-        for (const segment of dir.slice(createdDirectory.length).split('/').filter(Boolean)) {
-            syncDirectoryPath(current);
-            current += `/${segment}`;
-        }
-    }
+    fs.mkdirSync(dir, { recursive: true });
+    syncDirectoryEntries(dir.slice(0, dir.lastIndexOf('/')));
     const temporary = `${target}.tmp.${crypto.randomBytes(8).toString('hex')}`;
     let fd;
     let created = false;
@@ -148,7 +156,7 @@ if (!runtime) {
                 : 'Restart journal is unreadable; verify the inverter is On manually');
         runtime.restartRecoveryPending = true;
         runtime.restartControlPaused = true;
-        runtime.restartControlPauseAt = now;
+        runtime.restartControlPauseSequence = 0;
         runtime.restartJournalBlocked = true;
         runtime.restartJournalTargetMismatch = Boolean(targetMismatch);
         node.warn(`SolaX restart: automatic recovery blocked: ${runtime.restart.message}`);
@@ -159,12 +167,21 @@ if (!runtime) {
             : solaxRestartRecoverBegin(ioClock());
         runtime.restartRecoveryPending = true;
         runtime.restartControlPaused = true;
-        runtime.restartControlPauseAt = now;
+        runtime.restartControlPauseSequence = 0;
         node.warn(journal.phase === 'on-attempted'
             ? 'SolaX restart: verifying the prior System On attempt after Node-RED restart'
             : 'SolaX restart: System On recovery scheduled after Node-RED restart');
     }
+    runtime.telemetrySequence = 0;
+    setRestartCooldownDeadline(runtime.lastRestartAt, now);
     context.set('solaxRuntime', runtime);
+}
+runtime.telemetrySequence ??= 0;
+if (runtime.restartControlPaused && !Number.isFinite(runtime.restartControlPauseSequence)) {
+    runtime.restartControlPauseSequence = runtime.telemetrySequence;
+}
+if (!Number.isFinite(runtime.restartCooldownUntilMonotonic) && Number.isFinite(runtime.lastRestartAt)) {
+    setRestartCooldownDeadline(runtime.lastRestartAt, now);
 }
 
 function saveRestartJournal(phase) {
@@ -236,8 +253,7 @@ function publish() {
     const stale = !runtime.state.at || at - runtime.state.at > SOLAX.staleMs;
     const configured = Boolean(runtime.client);
     let status = runtime.publishedStatus;
-    const restartLimited = Boolean(runtime.restartCooldownError) || Number.isFinite(runtime.lastRestartAt) &&
-        at < runtime.lastRestartAt + SOLAX_RESTART_LIMIT_MS;
+    const restartLimited = Boolean(runtime.restartCooldownError) || restartCooldownRemaining() > 0;
     const restart = runtime.restart ? { status: runtime.restart.status, step: runtime.restart.step,
         message: ['running', 'failed'].includes(runtime.restart.status)
             ? runtime.restart.message || runtime.restartRequestError || runtime.restartCooldownError || null
@@ -260,7 +276,7 @@ function publish() {
             restartRequestError, restartRecoveryPending,
             restartJournalBlocked,
             restartAvailableAt: Number.isFinite(runtime.lastRestartAt)
-                ? runtime.lastRestartAt + SOLAX_RESTART_LIMIT_MS : null,
+                ? at + restartCooldownRemaining() : null,
             deliveredW: solaxDeliveredW({ ...runtime.state, stale }) };
         runtime.publishedStatus = status;
         runtime.publishedState = runtime.state;
@@ -335,16 +351,21 @@ if (msg.topic === 'solax-restart-ack-ui') {
             runtime.restartRequestError = 'Restore the original SolaX host and unit before acknowledging this journal.';
         } else if (currentJournal.readFailure) {
             runtime.restartRequestError = 'The restart journal could not be reread; automatic recovery remains blocked.';
-        } else if (!clearRestartJournal()) runtime.restartRequestError = 'Could not clear the restart journal.';
-        else {
-            runtime.restartJournalBlocked = false;
-            runtime.restartJournalTargetMismatch = false;
-            runtime.restartRecoveryPending = false;
-            runtime.restartControlPaused = false;
-            runtime.restartControlPauseAt = null;
-            runtime.restart = { status: 'done', phase: 'complete', step: 'operator verified inverter On', command: null,
-                message: 'Operator verified the inverter is On; the unreadable restart journal was cleared' };
-            node.log('SolaX restart: operator verified inverter On and cleared the unreadable journal');
+        } else {
+            runtime.lastRestartAt = Math.max(runtime.lastRestartAt ?? -Infinity,
+                currentJournal.journal?.lastRestartAt ?? now);
+            setRestartCooldownDeadline(runtime.lastRestartAt, now);
+            if (!clearRestartJournal()) runtime.restartRequestError = 'Could not clear the restart journal.';
+            else {
+                runtime.restartJournalBlocked = false;
+                runtime.restartJournalTargetMismatch = false;
+                runtime.restartRecoveryPending = false;
+                runtime.restartControlPaused = false;
+                runtime.restartControlPauseSequence = null;
+                runtime.restart = { status: 'done', phase: 'complete', step: 'operator verified inverter On', command: null,
+                    message: 'Operator verified the inverter is On; the unreadable restart journal was cleared' };
+                node.log('SolaX restart: operator verified inverter On and cleared the unreadable journal');
+            }
         }
     }
     publish();
@@ -363,15 +384,16 @@ if (msg.topic === 'solax-restart-ui') {
     else if (!runtime.client) runtime.restartRequestError = 'SolaX is not configured.';
     else if (runtime.busy) runtime.restartRequestError = 'Wait for the current SolaX poll to finish.';
     else if (runtime.restartCooldownError) runtime.restartRequestError = runtime.restartCooldownError;
-    else if (!solaxRestartCanStart(inProgress, runtime.lastRestartAt, now)) {
+    else if (inProgress || restartCooldownRemaining() > 0) {
         runtime.restartRequestError = inProgress ? 'A restart is already running.' : 'Restart is limited to once every 10 minutes.';
     } else if (pushing) runtime.restartRequestError = 'Stop active SolaX push control before restarting.';
     else if (!runtime.state.online || !stateFresh) {
         runtime.restartRequestError = 'Fresh online inverter telemetry is required to restart.';
     } else {
         try {
-            saveRestartCooldown(now);
-            runtime.lastRestartAt = now;
+            runtime.lastRestartAt = Math.max(runtime.lastRestartAt ?? -Infinity, now);
+            saveRestartCooldown(runtime.lastRestartAt);
+            runtime.restartCooldownUntilMonotonic = ioClock() + SOLAX_RESTART_LIMIT_MS;
             runtime.restart = solaxRestartBegin(ioClock());
             runtime.restartRequestError = null;
             runtime.restartControlPaused = false;
@@ -441,7 +463,7 @@ async function write(watts) {
 }
 function pauseRestartControl() {
     runtime.restartControlPaused = true;
-    runtime.restartControlPauseAt = Date.now();
+    runtime.restartControlPauseSequence = runtime.telemetrySequence;
 }
 function clearRecoveryJournal() {
     if (!runtime.restartRecoveryPending) return true;
@@ -467,8 +489,8 @@ function advanceRestart(runMode) {
 }
 function resumeAfterObservedRecovery() {
     if (runtime.restartJournalBlocked || runtime.restart?.status === 'running' || !runtime.restartControlPaused ||
-        !Number.isFinite(runtime.restartControlPauseAt) ||
-        runtime.state.at <= runtime.restartControlPauseAt || ![2, 20, 9].includes(runtime.state.runMode)) return;
+        runtime.telemetrySequence <= (runtime.restartControlPauseSequence ?? -1) ||
+        ![2, 20, 9].includes(runtime.state.runMode)) return;
     if (!clearRecoveryJournal()) return;
     const confirmedAfterTimeout = runtime.restart?.status === 'failed' && runtime.restart.phase === 'wait-on';
     const recoveryResolved = runtime.restart?.status === 'failed' &&
@@ -477,28 +499,29 @@ function resumeAfterObservedRecovery() {
                 .test(runtime.restart.message || '') ||
             confirmedAfterTimeout);
     runtime.restartControlPaused = false;
-    runtime.restartControlPauseAt = null;
+    runtime.restartControlPauseSequence = null;
     node.log('SolaX restart: control resumed after inverter recovery');
     if (recoveryResolved) {
-        runtime.restart = { ...runtime.restart, status: confirmedAfterTimeout ? 'failed' : 'done',
+        runtime.restart = { ...runtime.restart,
             phase: 'complete', command: null,
             message: confirmedAfterTimeout ? `${runtime.restart.message}; System On was confirmed later`
-                : 'System On confirmed; previous recovery issue resolved' };
+                : 'System On confirmed; restart failure remains recorded' };
         publish();
     }
 }
 async function driveRestartCommands() {
+    const pending = runtime.restart;
+    if (pending?.status === 'running' && !solaxRestartCommandAllowed(pending.phase, pending.command)) {
+        runtime.restart = { ...pending, status: 'failed', step: 'validate restart command', command: null,
+            failure: { step: 'validate restart command', error: 'unsupported phase/command pair' },
+            message: 'Unsupported SolaX restart command; no register write was sent' };
+        pauseRestartControl();
+        publish();
+        return;
+    }
     while (!runtime.stopped && runtime.restart?.status === 'running' && runtime.restart.command) {
         const current = runtime.restart;
         node.log(`SolaX restart: ${current.step} (attempt ${current.attempts + 1}/2)`);
-        if (!solaxRestartCommandAllowed(current.phase, current.command)) {
-            runtime.restart = { ...current, status: 'failed', step: 'validate restart command', command: null,
-                failure: { step: 'validate restart command', error: 'unsupported phase/command pair' },
-                message: 'Unsupported SolaX restart command; no register write was sent' };
-            pauseRestartControl();
-            publish();
-            break;
-        }
         let journalSaveFailed = false;
         let skipCommand = false;
         try {
@@ -562,7 +585,7 @@ async function driveRestartCommands() {
     }
 }
 try {
-    if (runtime.restart?.status === 'running' && runtime.restart.command) {
+    if (runtime.restart?.status === 'running') {
         await driveRestartCommands();
         if (runtime.stopped) return;
     }
@@ -583,6 +606,7 @@ try {
     const remote = await exchange(4, 0x100, 14);
     const holding = await exchange(3, 0x8b, 7);
     runtime.state = { ...solaxDecode(input, remote, holding), online: true, at: Date.now() };
+    runtime.telemetrySequence++;
     const last = runtime.lastCommand;
     const previousW = last && Date.now() - last.at < SOLAX.leaseS * 1000 &&
         runtime.state.remoteMode === 1 && runtime.state.targetW === last.watts ? last.watts : 0;
@@ -617,7 +641,7 @@ try {
         }
         runtime.nextMonotonic = ioClock() + SOLAX.cadenceMs * (runtime.restart?.status === 'running'
             ? 1 : Math.min(6, runtime.failures));
-        if (hasLease() && !releaseAttempted) {
+        if (hasLease() && !releaseAttempted && runtime.restart?.status !== 'running' && !runtime.restartControlPaused) {
             try { await write(null); }
             catch (releaseError) { reportProblem(releaseError, 'SolaX release failed; relying on lease'); }
         }
