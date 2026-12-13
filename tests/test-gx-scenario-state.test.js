@@ -9,6 +9,7 @@ const {
     preserveSettings, SETTINGS_FILES, fileBridgeSource, ScenarioCleanupError, assertFunctionHashes
 } = require('../tools/test-gx/scenario-state');
 const { runScenario } = require('../tools/test-gx/run-scenarios');
+const { fixtureFiles } = require('../tools/test-gx/build-fixture');
 
 test('function hashes reject byte changes, missing nodes, hooks and extra functions', () => {
     const original = [
@@ -26,8 +27,7 @@ test('function hashes reject byte changes, missing nodes, hooks and extra functi
 
 test('integrity check rejects SolaX target and synthetic Tuya identity mutations', () => {
     const source = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'flows.json'), 'utf8'));
-    const fixturePath = path.join(__dirname, '..', 'tools', 'test-gx', 'fixture-synthetic', 'nodered', '.node-red', 'flows.json');
-    const fixture = JSON.parse(fs.readFileSync(fixturePath, 'utf8'));
+    const fixture = JSON.parse(fixtureFiles().get('nodered/.node-red/flows.json'));
     assert.doesNotThrow(() => assertFunctionHashes(fixture, source));
     for (const [name, value] of [['VICTRON_SOLAX_HOST', 'other-host'], ['VICTRON_SOLAX_UNIT', 2]]) {
         const changed = structuredClone(fixture);
