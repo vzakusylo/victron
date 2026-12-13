@@ -2680,9 +2680,10 @@ test('stopping during a post-rename On setting failure waits for the safe-mode r
     for (let i = 0; i < 20 && !delayed.waiting; i++) await new Promise(resolve => setImmediate(resolve));
     assert.equal(delayed.waiting, true);
     assert.equal(JSON.parse(config.files.get(controlPath)).mode, 'On');
+    const stop = loadLifecycle('77 SolaX inverter.stop.js', model.context,
+        { now, modules: { flow: model.flow } });
     let stopFinished = false;
-    const stopped = new Promise(resolve => loadLifecycle('77 SolaX inverter.stop.js', model.context,
-        { now, modules: { flow: model.flow } })(() => { stopFinished = true; resolve(); }));
+    const stopped = stop().then(() => { stopFinished = true; });
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(stopFinished, false);
     delayed.reject(Object.assign(Error('setting sync failed while stopping'), { code: 'EIO' }));
@@ -2710,9 +2711,10 @@ test('stopping waits for a queued safe-mode save behind an in-flight On save', a
     assert.equal(delayed.waiting, true);
     const turnOff = model.run({ topic: 'solax-ui', payload: { mode: 'Off' } }, { now });
     await new Promise(resolve => setImmediate(resolve));
+    const stop = loadLifecycle('77 SolaX inverter.stop.js', model.context,
+        { now, modules: { flow: model.flow } });
     let stopFinished = false;
-    const stopped = new Promise(resolve => loadLifecycle('77 SolaX inverter.stop.js', model.context,
-        { now, modules: { flow: model.flow } })(() => { stopFinished = true; resolve(); }));
+    const stopped = stop().then(() => { stopFinished = true; });
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(stopFinished, false);
     delayed.reject(Object.assign(Error('On save was interrupted by shutdown'), { code: 'EIO' }));
@@ -3720,9 +3722,10 @@ test('SolaX shutdown waits for pending history persistence', async () => {
     let releaseHistory;
     const runtime = { historyWrite: new Promise(resolve => { releaseHistory = resolve; }), client: { close() {} } };
     model.context.set('solaxRuntime', runtime);
+    const stop = loadLifecycle('77 SolaX inverter.stop.js', model.context,
+        { now, modules: { flow: model.flow } });
     let stopFinished = false;
-    const stopped = new Promise(resolve => loadLifecycle('77 SolaX inverter.stop.js', model.context,
-        { now, modules: { flow: model.flow } })(() => { stopFinished = true; resolve(); }));
+    const stopped = stop().then(() => { stopFinished = true; });
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(stopFinished, false);
     releaseHistory();
@@ -3763,9 +3766,10 @@ test('a replacement node waits for stopped persistence before reading the recove
     const oldPoll = model.run({ topic: 'solax-tick' }, { now });
     for (let i = 0; i < 20 && !waiting; i++) await new Promise(resolve => setImmediate(resolve));
     assert.equal(waiting, true);
+    const stop = loadLifecycle('77 SolaX inverter.stop.js', model.context,
+        { now, modules: { flow: model.flow } });
     let stopFinished = false;
-    const stopped = new Promise(resolve => loadLifecycle('77 SolaX inverter.stop.js', model.context,
-        { now, modules: { flow: model.flow } })(() => { stopFinished = true; resolve(); }));
+    const stopped = stop().then(() => { stopFinished = true; });
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(stopFinished, false);
 
@@ -3780,6 +3784,25 @@ test('a replacement node waits for stopped persistence before reading the recove
     assert.equal(restarted.restartJournal.phase, 'off-sent');
     assert.equal(restarted.restart.phase, 'recovery-delay');
     assert.equal(restarted.restartRecoveryPending, true);
+});
+
+test('an old SolaX stop hook does not clear replacement runtime status', async () => {
+    const model = loadSolax();
+    let releaseHistory;
+    const oldRuntime = { historyWrite: new Promise(resolve => { releaseHistory = resolve; }), client: { close() {} } };
+    const replacementRuntime = { mode: 'On', client: { close() {} } };
+    const replacementStatus = { mode: 'On', online: true };
+    model.context.set('solaxRuntime', oldRuntime);
+    model.flow.set('solaxStatus', { mode: 'Off', online: false });
+    const stop = loadLifecycle('77 SolaX inverter.stop.js', model.context,
+        { now, modules: { flow: model.flow } });
+    const stopped = stop();
+    model.context.set('solaxRuntime', replacementRuntime);
+    model.flow.set('solaxStatus', replacementStatus);
+    releaseHistory();
+    await stopped;
+    assert.equal(model.context.get('solaxRuntime'), replacementRuntime);
+    assert.equal(model.flow.get('solaxStatus'), replacementStatus);
 });
 
 test('node refuses to restart while SolaX push control is active', async () => {

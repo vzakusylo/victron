@@ -1,14 +1,16 @@
 const runtime = context.get('solaxRuntime');
 const finish = () => {
-    if (runtime && context.get('solaxRuntime') === runtime) context.set('solaxRuntime', undefined);
-    flow.set('solaxStatus', undefined);
+    if (runtime && context.get('solaxRuntime') === runtime) {
+        context.set('solaxRuntime', undefined);
+        flow.set('solaxStatus', undefined);
+    }
 };
 if (runtime) {
     runtime.stopped = true;
     runtime.client?.close();
     const pending = [runtime.restartCommandWork, runtime.controlModeWrite, runtime.historyWrite].filter(Boolean);
     if (pending.length || context.get('solaxControlStorageTail') || context.get('solaxRestartStorageTail')) {
-        (async () => {
+        const work = (async () => {
             let failure;
             for (const work of pending) {
                 try { await work; }
@@ -26,14 +28,13 @@ if (runtime) {
             }
             if (failure) node.warn?.(`SolaX shutdown: ${failure.message}`);
             finish();
-            done?.(failure);
-        })().catch(error => {
+        })();
+        runtime.stopWork = work;
+        work.catch(error => {
             node.warn?.(`SolaX storage shutdown: ${error.message}`);
             finish();
-            done?.(error);
         });
-        return;
+        return work;
     }
 }
 finish();
-done?.();
