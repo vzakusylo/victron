@@ -110,6 +110,10 @@ function decodeContext(response, name) {
 
 async function preserveSettings(request, wait, options = {}) {
     await assertNoTemporaryFlows(request);
+    const settings = decodeContext(await request('GET', '/context/node/hpa-fn-01/settings'), 'heat-pump settings');
+    if (settings === undefined) {
+        throw new Error('Cannot safely preserve an absent heat-pump settings context; refusing to inject this scenario');
+    }
     const token = randomBytes(8).toString('hex');
     const route = `/test-gx-state-${token}`;
     const prefix = `tgx-state-${token}`;
@@ -134,7 +138,6 @@ async function preserveSettings(request, wait, options = {}) {
         const inject = deployed.nodes?.find(node => node.name === 'Restore scenario heat pump settings');
         if (!inject) throw new Error('Node-RED did not deploy the settings restore inject');
         const files = await request('POST', route, { action: 'snapshot' });
-        const settings = decodeContext(await request('GET', '/context/node/hpa-fn-01/settings'), 'heat-pump settings');
         const directory = options.backupDirectory || path.join(os.tmpdir(), 'test-gx-scenario-backups');
         fs.mkdirSync(directory, { recursive: true });
         const backupPath = path.join(directory, `${token}.json`);

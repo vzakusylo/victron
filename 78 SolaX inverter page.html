@@ -7,8 +7,9 @@
         · Run mode: {{s.runMode === 2 ? 'Normal' : s.runMode === 20 ? 'Normal (R)' : s.runMode === 9 ? 'Idle' : s.runMode}}
         · Remote mode: {{s.remoteMode}} · Finish: {{s.finish}} · Command target (negative = push) / delivered: {{s.targetW}} / {{s.deliveredW}} W
         · Raw real: {{s.realW}} W</p>
-    <p>Control: {{s.mode}} <span ng-if="s.previewW != null">· Test: {{s.previewW}} W</span>
+    <p>GX power control mode: {{s.mode}} <span ng-if="s.previewW != null">· Test: {{s.previewW}} W</span>
         <span ng-if="s.lastCommand">· Last acknowledged: {{s.lastCommand.watts === null ? 'release' : s.lastCommand.watts + ' W'}} at {{s.lastCommand.at | date:'mediumTime'}}</span></p>
+    <p>Off and Test stop GX control; they do not stop autonomous Self Use operation.</p>
     <p>{{s.error}}</p>
     <md-button ng-click="send({topic:'solax-ui',payload:{mode:'Off'}})">Off</md-button>
     <md-button ng-click="send({topic:'solax-ui',payload:{mode:'Test'}})">Test</md-button>
@@ -17,10 +18,12 @@
     <p>Restart: {{s.restart.status}}<span ng-if="s.restart.step"> · {{s.restart.step}}</span>
         <span ng-if="s.restart.message"> — {{s.restart.message}}</span>
         <span ng-if="s.restartRequestError && s.restart.message !== s.restartRequestError"> — {{s.restartRequestError}}</span></p>
-    <md-button ng-if="s.restartJournalBlocked" ng-disabled="!s.online || s.stale"
+    <md-button ng-if="s.restartJournalBlocked" ng-disabled="!s.restartCanAcknowledge"
         ng-click="solaxRestartAcknowledge()">I verified the inverter is On</md-button>
-    <md-button ng-disabled="!s.configured || s.restart.status === 'running' || s.restartLimited || s.restartRecoveryPending"
+    <p ng-if="s.restartJournalBlocked && !s.restartCanAcknowledge && s.restartAcknowledgeBlockReason">Journal acknowledgement unavailable: {{s.restartAcknowledgeBlockReason}}</p>
+    <md-button ng-disabled="!s.restartCanStart"
         ng-click="solaxRestart()">Restart inverter</md-button>
+    <p ng-if="!s.restartCanStart && s.restartBlockReason">Restart unavailable: {{s.restartBlockReason}}</p>
 </div>
 <h3>Daily history</h3>
 <md-button aria-label="Previous day" ng-disabled="!solaxDay || solaxBusy" ng-click="solaxNavigate(-1)">&#9664; Previous</md-button>
@@ -53,12 +56,12 @@
 (function (scope) {
     let requestId = 0;
     scope.solaxRestart = function () {
-        if (window.confirm('The inverter stops for about a minute')) {
+        if (window.confirm('Restart the inverter now? Power conversion will be interrupted. Return to service is not guaranteed; be ready to verify locally and turn it On if needed.')) {
             scope.send({ topic: 'solax-restart-ui', payload: { confirmed: true } });
         }
     };
     scope.solaxRestartAcknowledge = function () {
-        if (window.confirm('Only continue after manually verifying that the inverter is On. This clears the blocked restart journal.')) {
+        if (window.confirm('Only continue after manually verifying that the inverter is On. This records your confirmation and resolves the blocked restart journal.')) {
             scope.send({ topic: 'solax-restart-ack-ui', payload: { confirmed: true } });
         }
     };

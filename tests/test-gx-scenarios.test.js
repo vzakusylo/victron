@@ -8,6 +8,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const {
     ScenarioAssertionError,
+    ScenarioFixtureError,
     assertWrites,
     assertLog,
     assertView,
@@ -31,6 +32,7 @@ const {
     solaxRunMode2BeforeHold,
     waitForSolaxRestart
 } = require('../tools/test-gx/run-scenarios.js');
+const { preserveSettings } = require('../tools/test-gx/scenario-state');
 const { loadNode } = require('./harness');
 const { GATED_INJECTS, GATE_SUFFIX, TICK_COUNT_KEY } = require('../tools/test-gx/tick-gate');
 const isolatedOptions = options => ({ stopNodeRed: async () => {}, ...options,
@@ -94,6 +96,12 @@ test('SolaX restart scenario actions require boolean intent and an observed Sola
     assert.throws(() => validateScenario({ ...scenario, steps: [{ ...scenario.steps[0], solaxRestart: 'yes' }] }), /solaxRestart/);
     assert.throws(() => validateScenario({ ...scenario, steps: [{ when: '1s', solaxRestart: true,
         expect: { writes: [] } }] }), /solaxRestart/);
+    assert.throws(() => validateScenario({ ...scenario, steps: [{ when: '1s', solaxMode: 'On', expect: { writes: [] } }] }),
+        /SolaX actions require a nonempty expect\.solax/);
+    assert.throws(() => validateScenario({ ...scenario, steps: [{ when: '1s', solaxFixture: { offline: true },
+        expect: { writes: [] } }] }), /SolaX actions require a nonempty expect\.solax/);
+    assert.throws(() => validateScenario({ ...scenario, steps: [{ when: '1s', solaxMode: 'Restart',
+        expect: { solax: [{ path: 'status.online', equals: true }] } }] }), /solaxMode must be Off, Test, or On/);
 });
 
 test('SolaX expectations require exactly one supported comparison', () => {
@@ -154,6 +162,10 @@ test('SolaX restart completion wait polls until the terminal state', async () =>
     await waitForSolaxRestart({ readContext: async () => ({ restart: { status: statuses.shift() } }) },
         1000, async () => { waits++; });
     assert.equal(waits, 2);
+    let holds = 0;
+    await waitForSolaxRestart({ readContext: async () => ({ restart: { status: 'done' } }) }, 1000,
+        async () => { waits++; }, async () => ++holds > 1);
+    assert.equal(holds, 2);
     await assert.rejects(waitForSolaxRestart({ readContext: async () => ({ restart: { status: 'failed' } }) },
         1000, async () => {}), /reported failure/);
 });
@@ -162,6 +174,7 @@ test('a post-restart SolaX target integrity failure blocks restart injection', a
     const calls = [];
     let verifies = 0;
     let injections = 0;
+    let cleanupModes = 0;
     const scenario = { name: 'bad recreated SolaX target', faketime: '@2026-11-16 12:00:00',
         steps: [{ when: '0s', settle: '0s', solaxRestart: true,
             expect: { solax: [{ path: 'status.restart.status', equals: 'done' }] } }] };
@@ -175,11 +188,12 @@ test('a post-restart SolaX target integrity failure blocks restart injection', a
             verifyDeployed: async () => {
                 if (++verifies === 2) throw Error('deployed SolaX target mismatch');
             },
-            solaxMode: async () => {},
+            solaxMode: async () => { cleanupModes++; },
             solaxRestart: async () => { injections++; }
         }
     }), /deployed SolaX target mismatch/);
     assert.equal(injections, 0);
+    assert.equal(cleanupModes, 0);
     assert.ok(calls.indexOf('stop') < calls.findIndex(call => call.startsWith('post:/reset:')));
     assert.ok(calls.findIndex(call => call.startsWith('post:/reset:')) < calls.lastIndexOf('clock:'));
 });
@@ -279,12 +293,45 @@ test('SolaX history cursors reject resets, backwards sequences and truncated req
         { sequence: 11 }, { sequence: 12 }
     ] }, baseline, true), [{ sequence: 11 }, { sequence: 12 }]);
     assert.throws(() => solaxWriteHistorySince({ writeSequence: 12, writeEpoch: 'after', writeHistory: [] }, baseline, true),
-        /history was reset/);
+        error => error instanceof ScenarioFixtureError && /history was reset/.test(error.message));
     assert.throws(() => solaxWriteHistorySince({ writeSequence: 9, writeEpoch: 'before', writeHistory: [] }, baseline, false),
         /moved backwards/);
     assert.throws(() => solaxWriteHistorySince({ writeSequence: 12, writeEpoch: 'before', writeHistory: [
         { sequence: 12 }
-    ] }, baseline, true), /incomplete or was trimmed/);
+    ] }, baseline, true), error => error instanceof ScenarioFixtureError && /incomplete or was trimmed/.test(error.message));
+});
+
+test('an expected_fail scenario cannot hide a truncated SolaX fixture trace', async () => {
+    let reads = 0;
+    const scenario = { name: 'fixture trace integrity', faketime: '@2026-11-16 12:00:00',
+        expected_fail: 'BUG-SolaX-example', steps: [{ when: '0s', settle: '0s',
+            expect: { solax: [{ path: 'status.online', equals: true }] } }] };
+    const results = await runScenarios([scenario], {
+        waitReady: false,
+        setFaketime: async () => {},
+        restoreFaketime: false,
+        api: {
+            post: async () => {}, getWrites: async () => [],
+            getSolax: async () => ++reads === 1 ? solaxSnapshot() : solaxSnapshot({
+                writeSequence: 2, writeHistory: [{ sequence: 2 }]
+            })
+        },
+        admin: { verifyDeployed: async () => {}, solaxMode: async () => {} }
+    });
+    assert.equal(results[0].status, 'fail');
+    assert.match(results[0].message, /SolaX write history is incomplete or was trimmed/);
+});
+
+test('scenario settings preservation refuses an absent context before creating a flow', async () => {
+    const calls = [];
+    const request = async (method, route) => {
+        calls.push(`${method} ${route}`);
+        if (route === '/flows') return [];
+        if (route === '/context/node/hpa-fn-01/settings') return { format: 'undefined', msg: '(undefined)' };
+        throw Error(`Unexpected request ${method} ${route}`);
+    };
+    await assert.rejects(preserveSettings(request, async () => {}), /absent heat-pump settings context/);
+    assert.deepEqual(calls, ['GET /flows', 'GET /context/node/hpa-fn-01/settings']);
 });
 
 test('log and view assertions count new log events and read dotted view paths', () => {
@@ -813,9 +860,10 @@ test('a hung scenario times out on its own and the run continues', async () => {
     const results = await runScenarios([hung, { ...hung, name: 'next' }], {
         api,
         waitReady: false,
-        setFaketime: async () => { if (first) { first = false; await new Promise(() => {}); } },
+        setFaketime: async () => { if (first) { first = false; await new Promise(resolve => setTimeout(resolve, 75)); } },
         restoreFaketime: false,
-        scenarioTimeoutMs: 50
+        scenarioTimeoutMs: 50,
+        cleanupGraceMs: 1000
     });
     assert.deepEqual(results.map(r => r.status), ['fail', 'pass']);
     assert.match(results[0].message, /timed out after \d+ s/);
@@ -829,8 +877,11 @@ test('a timed-out scenario is cleaned up before the next one starts', async () =
     let verifies = 0;
     const api = {
         post: async () => {
-            events.push(`start ${current}`);
-            if (current === 'hung') await new Promise(() => {});
+            if (current === 'hung') {
+                events.push('mutation start');
+                await new Promise(resolve => setTimeout(resolve, 250));
+                events.push('mutation finish');
+            }
             return { ok: true };
         },
         getState: async () => ({}),
@@ -852,7 +903,7 @@ test('a timed-out scenario is cleaned up before the next one starts', async () =
     });
     assert.deepEqual(results.map(r => r.status), ['fail', 'pass']);
     assert.match(results[0].message, /timed out/);
-    assert.deepEqual(events, ['start hung', 'cleanup hung', 'start next', 'cleanup next']);
+    assert.deepEqual(events, ['mutation start', 'mutation finish', 'cleanup hung', 'cleanup next']);
 });
 
 test('the run stops when the cleanup of a timed-out scenario does not finish', async () => {
@@ -865,7 +916,7 @@ test('the run stops when the cleanup of a timed-out scenario does not finish', a
         getState: async () => ({}),
         getWrites: async () => []
     };
-    const admin = { verifyDeployed: async () => { if (++verifies > 1) await new Promise(() => {}); } };
+    const admin = { verifyDeployed: async () => { if (++verifies === 4) await new Promise(() => {}); } };
     const results = [];
     await assert.rejects(runScenarios([hung, { ...hung, name: 'next' }], {
         api, admin,
@@ -890,7 +941,7 @@ test('a run stopped on the cleanup grace timeout still writes JUnit with the ear
         getWrites: async () => []
     };
     let verifies = 0;
-    const admin = { verifyDeployed: async () => { if (++verifies > 2) await new Promise(() => {}); } };
+    const admin = { verifyDeployed: async () => { if (++verifies === 4) await new Promise(() => {}); } };
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tgx-junit-'));
     const junit = path.join(dir, 'out.xml');
     const log = console.log;

@@ -74,13 +74,15 @@ class SolaxOptionsTest(unittest.TestCase):
         self.assertEqual(fixture.snapshot()['eventHistory'][-1]['runMode'], 2)
 
     def test_fc06_rejects_other_registers_and_values(self):
+        before = fixture.snapshot()
         for address, value in [(0x00, 0), (0x00, 2015), (0x1c, 2), (0x1d, 0)]:
             with self.subTest(address=address, value=value):
                 reply = fixture.exchange(struct.pack('>BHH', 6, address, value))
                 self.assertEqual(reply, bytes((0x86, 3)))
         self.assertEqual(fixture.snapshot()['writeHistory'], [])
-        self.assertEqual(fixture.snapshot()['rejectedWriteSequence'], 4)
-        self.assertEqual([(item['address'], item['value']) for item in fixture.snapshot()['rejectedWriteHistory']],
+        after = fixture.snapshot()
+        self.assertEqual(after['rejectedWriteSequence'], before['rejectedWriteSequence'] + 4)
+        self.assertEqual([(item['address'], item['value']) for item in after['rejectedWriteHistory'][-4:]],
                          [(0, 0), (0, 2015), (0x1c, 2), (0x1d, 0)])
 
     def test_rejected_fc16_and_other_modbus_write_functions_are_audited_without_actuation(self):
