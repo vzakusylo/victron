@@ -76,22 +76,29 @@ Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / 
   locally if it is Off. GX control remains paused until Normal or Idle telemetry returns. The poll that confirms System On
   is also held; normal control resumes only on a subsequent fresh poll. If System Off is not observed
   before its timeout, a later confirmed On is reported as an unverified restart rather than a successful restart.
-  Other failures are reported with the failed step, even if recovery On is confirmed. If both System Off acknowledgements are lost, it still waits for stop telemetry (or the bounded timeout)
-  and the   10-second delay before attempting On. A fresh On/Normal/Idle sample during startup cannot resolve a pending
+  Other failures are reported with the failed step, even if recovery On is confirmed. If both System Off acknowledgements
+  are lost, it still waits for stop telemetry (or the bounded timeout) and the 10-second delay before attempting On. A
+  fresh On/Normal/Idle sample during startup cannot resolve a pending
   `off-sent` journal before the full 10-second recovery delay; only then can it confirm that no register write is needed.
   Before sending System Off, the node writes a mode-0600 journal to
   `/data/home/nodered/grid-control-config/solax-restart.json` through an exclusive mode-0600 temporary file, file
   `fsync`, atomic rename, and directory `fsync`. It records the phase, Off-attempt time, last restart time, and inverter host / unit identity.
+  The `off-sent` journal also preserves a failed Off write and Off-confirmation timeout across a cold start, so confirming
+  On during recovery cannot erase an unverified or failed result.
   A journal for a different configured inverter blocks automatic recovery until the original host and unit are
   restored. Before System On in the supervised sequence, or after the recovery unlock and immediately before the
   recovery System On write, it durably records `on-attempted`; a later Node-RED start treats that
-  phase as verification-only, so a possibly accepted On command is never replayed. This is at-most-once recovery:
+  phase as verification-only, so a possibly accepted On command is never replayed. If the attempt marker was renamed
+  but its directory sync fails, the node attempts to durably roll it back to `off-sent` and withholds the System On
+  write. This is at-most-once recovery:
   `on-attempted` means System On may have been sent, not that it succeeded. A crash after saving the marker but before
   the register write can leave the inverter Off; the next start verifies but never replays it, so inspect locally and
   turn it On if needed. The marker also retains a failed write or verification timeout, so a later On observation
-  cannot erase the earlier failure. A pending `off-sent` journal waits up to 10 seconds from Node-RED start on a monotonic clock;
+  cannot erase the earlier failure. A pending `off-sent` journal waits up to 10 seconds from Node-RED start on a
+  monotonic clock;
   fresh telemetry already confirming On/Normal/Idle resolves it without register writes, otherwise the node unlocks
-  and attempts System On once (never System Off).
+  and attempts System On once (never System Off). Any persisted Off failure or timeout remains visible in the terminal
+  result even if recovery confirms On.
   All in-process restart deadlines, active lease deadlines, and run-mode freshness checks use monotonic time. Stale
   run-mode samples cannot confirm recovery, clear its journal, or resume control. A retained legacy lease without a
   monotonic deadline is conservatively migrated to one bounded 30-second lease. The

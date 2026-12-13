@@ -35,6 +35,8 @@ function restartCooldownRemaining() {
         const checkpoint = saveRestartCooldown(runtime.lastRestartAt, 0, solaxOs.uptime())
             .catch(error => {
                 runtime.restartCooldownError = 'Restart cooldown storage is unavailable';
+                runtime.restartCooldownCheckpointNeeded = true;
+                runtime.restartCooldownCheckpointRetryAt = ioClock() + restartCooldownRetryMs;
                 node.warn(`SolaX restart cooldown expiry checkpoint: ${error.message}`);
             }).finally(() => {
                 if (runtime.restartCooldownCheckpoint === checkpoint) runtime.restartCooldownCheckpoint = null;
@@ -114,9 +116,12 @@ function readRestartJournal(host, unit) {
             journal.result && typeof journal.result === 'object' && !Array.isArray(journal.result) &&
             ['done', 'failed'].includes(journal.result.status) && typeof journal.result.message === 'string' &&
             journal.result.message.length <= 256;
-        const validOutcome = journal.outcome === undefined || journal.phase === 'on-attempted' &&
+        const outcomePhase = ['off-sent', 'on-attempted'].includes(journal.phase);
+        const allowedOutcomeKeys = journal.phase === 'off-sent'
+            ? ['failure', 'offTimedOut'] : ['failure', 'offTimedOut', 'onTimedOut'];
+        const validOutcome = journal.outcome === undefined || outcomePhase &&
             journal.outcome && typeof journal.outcome === 'object' && !Array.isArray(journal.outcome) &&
-            Object.keys(journal.outcome).every(key => ['failure', 'offTimedOut', 'onTimedOut'].includes(key)) &&
+            Object.keys(journal.outcome).every(key => allowedOutcomeKeys.includes(key)) &&
             (journal.outcome.failure === undefined || journal.outcome.failure &&
                 typeof journal.outcome.failure === 'object' && !Array.isArray(journal.outcome.failure) &&
                 typeof journal.outcome.failure.step === 'string' && journal.outcome.failure.step.length <= 256 &&
@@ -239,10 +244,12 @@ function initializeRuntimeState(initialRuntime) {
             }
             node.log(`SolaX restart: ${initialRuntime.restart.message}`);
         } else {
+            const outcome = journal.outcome || {};
             initialRuntime.restart = journal.phase === 'on-attempted'
-                ? { ...solaxRestartRecoverVerifyBegin(ioClock()), failure: journal.outcome?.failure ?? null,
-                    offTimedOut: journal.outcome?.offTimedOut === true }
-                : solaxRestartRecoverBegin(ioClock());
+                ? { ...solaxRestartRecoverVerifyBegin(ioClock()), failure: outcome.failure ?? null,
+                    offTimedOut: outcome.offTimedOut === true }
+                : { ...solaxRestartRecoverBegin(ioClock()), failure: outcome.failure ?? null,
+                    offTimedOut: outcome.offTimedOut === true };
             if (journal.phase === 'on-attempted') {
                 if (journal.outcome?.onTimedOut === true) initialRuntime.restart.onTimedOut = true;
             }
@@ -441,16 +448,8 @@ async function saveRestartJournal(phase, storageLocked = false, result, allowSto
         const journal = { phase, offSentAt: phase === 'off-sent' && !preserveOffSentAt ? Date.now()
             : runtime.restartJournal?.offSentAt ?? Date.now(), lastRestartAt: runtime.lastRestartAt,
             host: target.host, unit: target.unit };
-        if (phase === 'on-attempted') {
-            const outcome = {};
-            const failure = runtime.restart?.failure;
-            if (failure && typeof failure.step === 'string' && typeof failure.error === 'string') {
-                outcome.failure = { step: failure.step.slice(0, 256), error: failure.error.slice(0, 256) };
-            }
-            if (runtime.restart?.offTimedOut === true) outcome.offTimedOut = true;
-            if (runtime.restart?.onTimedOut === true) outcome.onTimedOut = true;
-            if (Object.keys(outcome).length) journal.outcome = outcome;
-        }
+        const outcome = restartJournalOutcome(phase);
+        if (outcome) journal.outcome = outcome;
         if (phase === 'on-confirmed' && result && ['done', 'failed'].includes(result.status) &&
             typeof result.message === 'string') {
             journal.result = { status: result.status, message: result.message.slice(0, 256) };
@@ -460,11 +459,27 @@ async function saveRestartJournal(phase, storageLocked = false, result, allowSto
             else await writeAtomicJson(restartFile, journal, undefined, allowStopped);
         }
         catch (error) {
-            if (error.atomicRenameCompleted) runtime.restartJournal = journal;
+            if (error.atomicRenameCompleted) {
+                runtime.restartJournal = journal;
+                runtime.restartJournalSyncPending = true;
+            }
             throw error;
         }
         runtime.restartJournal = journal;
+        runtime.restartJournalSyncPending = false;
     } finally { reportSlowConfig('restart journal save', started); }
+}
+
+function restartJournalOutcome(phase) {
+    if (!['off-sent', 'on-attempted'].includes(phase)) return null;
+    const outcome = {};
+    const failure = runtime.restart?.failure;
+    if (failure && typeof failure.step === 'string' && typeof failure.error === 'string') {
+        outcome.failure = { step: failure.step.slice(0, 256), error: failure.error.slice(0, 256) };
+    }
+    if (runtime.restart?.offTimedOut === true) outcome.offTimedOut = true;
+    if (phase === 'on-attempted' && runtime.restart?.onTimedOut === true) outcome.onTimedOut = true;
+    return Object.keys(outcome).length ? outcome : null;
 }
 
 async function saveRestartCooldown(at, remainingMs = SOLAX_RESTART_LIMIT_MS,
@@ -846,8 +861,11 @@ async function advanceRestart(runMode) {
     } else {
         runtime.restart = next;
         if (next.status === 'failed') pauseRestartControl();
-        if (next.status === 'failed' && next.failure && runtime.restartJournal?.phase === 'on-attempted') {
-            try { await saveRestartJournal('on-attempted'); }
+        const journalPhase = runtime.restartJournal?.phase;
+        if (['off-sent', 'on-attempted'].includes(journalPhase) &&
+            (runtime.restartJournalSyncPending ||
+                JSON.stringify(restartJournalOutcome(journalPhase)) !== JSON.stringify(runtime.restartJournal.outcome ?? null))) {
+            try { await saveRestartJournal(journalPhase, false, undefined, false, journalPhase === 'off-sent'); }
             catch (error) { node.warn(`SolaX restart outcome save: ${error.message}`); }
         }
     }
@@ -1052,6 +1070,15 @@ async function driveRestartCommands() {
                 runtime.restart = solaxRestartTransition(current, { type: 'write', phase: current.phase, ok: true }, ioClock());
             }
         } catch (error) {
+            if (journalSaveFailed && ['system-on', 'recovery-unlock', 'recovery-on'].includes(journalFailurePhase) &&
+                !onAttemptWasDurable && runtime.restartJournal?.phase === 'on-attempted') {
+                try {
+                    await saveRestartJournal('off-sent', false, undefined, true, true);
+                    runtime.restartRecoveryPending = true;
+                } catch (rollbackError) {
+                    node.warn(`SolaX restart attempt-marker rollback: ${rollbackError.message}`);
+                }
+            }
             if (runtime.stopped) break;
             reportProblem(error, 'SolaX restart write');
             runtime.restart = journalSaveFailed && ['system-on', 'recovery-unlock', 'recovery-on'].includes(journalFailurePhase)
@@ -1088,6 +1115,8 @@ async function driveRestartCommandsTracked() {
     finally { if (runtime.restartCommandWork === work) runtime.restartCommandWork = null; }
 }
 let recoveryJournalCleared = false;
+let partialRunMode;
+let partialRunModeAt;
 try {
     if (runtime.restart?.status === 'running') {
         await driveRestartCommandsTracked();
@@ -1113,9 +1142,11 @@ try {
     }
     runtime.nextMonotonic = runtime.nextMonotonic && ioClock() - runtime.nextMonotonic < SOLAX.cadenceMs
         ? runtime.nextMonotonic + SOLAX.cadenceMs : ioClock() + SOLAX.cadenceMs;
-    const input = await exchange(4, 0, 0x26);
-    const inputAt = Date.now();
     const inputMonotonicAt = ioClock();
+    const input = await exchange(4, 0, 0x26);
+    partialRunMode = input[9];
+    partialRunModeAt = inputMonotonicAt;
+    const inputAt = Date.now();
     const remote = await exchange(4, 0x100, 14);
     const holding = await exchange(3, 0x8b, 7);
     runtime.state = { ...solaxDecode(input, remote, holding), online: true, at: inputAt };
@@ -1160,7 +1191,10 @@ try {
         if (runtime.state.online !== false) runtime.state = { ...runtime.state, online: false };
         runtime.failures++;
         if (runtime.restart?.status === 'running') {
-            await advanceRestart(null);
+            const observedRunMode = runtime.restart.phase === 'recovery-delay' &&
+                Number.isFinite(partialRunModeAt) && partialRunModeAt >= runtime.restart.deadlineAt &&
+                Number.isInteger(partialRunMode) ? partialRunMode : null;
+            await advanceRestart(observedRunMode);
             await driveRestartCommandsTracked();
             if (runtime.stopped) return;
         }
