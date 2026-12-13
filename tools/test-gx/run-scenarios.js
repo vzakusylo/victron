@@ -641,7 +641,12 @@ async function waitForSolaxRestart(admin, timeoutMs, wait, isReady = async () =>
     const deadline = Date.now() + timeoutMs;
     while (true) {
         const status = (await admin.readContext('flow', AUTOMATIONS_FLOW, 'solaxStatus'))?.restart?.status;
-        if (status === 'done' && await isReady()) return;
+        if (Date.now() >= deadline) throw new ScenarioAssertionError(`SolaX restart did not complete within ${timeoutMs} ms`);
+        if (status === 'done') {
+            const ready = await isReady();
+            if (Date.now() >= deadline) throw new ScenarioAssertionError(`SolaX restart did not complete within ${timeoutMs} ms`);
+            if (ready) return;
+        }
         if (status === 'failed') throw new ScenarioAssertionError('SolaX restart reported failure before recovery completed');
         const remaining = deadline - Date.now();
         if (remaining <= 0) throw new ScenarioAssertionError(`SolaX restart did not complete within ${timeoutMs} ms`);
@@ -843,7 +848,7 @@ function createAdmin(baseUrl = DEFAULT_ADMIN, fetchImpl = globalThis.fetch,
                 func: "msg.payload = {temperatureSensors:[{key:'test-only-stue:Temperature',name:'stue / Temperature',value:msg.payload,t:Date.now(),online:true}]}; return msg;",
                 outputs: 1, x: 340, y: 80, wires: [[target]]
             } : null;
-            const flow = await request('POST', '/flow', { label: 'Temporary Rooms scenario action', nodes: [{
+            const flow = await request('POST', '/flow', { label: 'Temporary Test GX scenario Rooms action', nodes: [{
                 id, type: 'inject', name: 'Rooms action', props: [{ p: 'payload' }, { p: 'topic', vt: 'str' }],
                 payload: JSON.stringify(payload), payloadType: 'json', topic,
                 once: true, onceDelay: 0.1, repeat: '', crontab: '',
@@ -1321,8 +1326,11 @@ async function runScenario(scenario, options = {}) {
         try { await rawAdmin.verifyDeployed(); } catch (error) { errors.push(error); }
         if (errors.length) {
             if (failure) errors.unshift(failure);
-            throw new ScenarioCleanupError(errors, errors.map(error => error.message).join('; '));
+            const cleanupError = new ScenarioCleanupError(errors, errors.map(error => error.message).join('; '));
+            if (stopped && !safeToRestartNodeRed) cleanupError.unsafeToRestoreClock = true;
+            throw cleanupError;
         }
+        if (stopped && !safeToRestartNodeRed && failure) failure.unsafeToRestoreClock = true;
     }
 }
 
@@ -1386,6 +1394,7 @@ async function runScenarios(scenarios, options = {}) {
                 }
             } catch (error) {
                 cleanupFailed = error instanceof ScenarioCleanupError;
+                if (cleanupFailed || error.unsafeToRestoreClock) unsafeToRestoreClock = true;
                 let stopError;
                 if (isDockerUnavailable(error)) stopError = error;
                 if (error instanceof ScenarioTimeoutError) {
@@ -1419,7 +1428,7 @@ async function runScenarios(scenarios, options = {}) {
                 if (progress) clearInterval(progress);
             }
             if (options.onResult) options.onResult(results.at(-1));
-            if (cleanupFailed) break;
+            if (cleanupFailed || unsafeToRestoreClock) break;
         }
     } finally {
         if (shifted && !unsafeToRestoreClock && options.restoreFaketime !== false) await setClock('');

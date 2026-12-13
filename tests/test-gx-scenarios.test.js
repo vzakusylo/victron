@@ -33,7 +33,7 @@ const {
     solaxRunMode2BeforeHold,
     waitForSolaxRestart
 } = require('../tools/test-gx/run-scenarios.js');
-const { preserveSettings } = require('../tools/test-gx/scenario-state');
+const { preserveSettings, assertNoTemporaryFlows } = require('../tools/test-gx/scenario-state');
 const { loadNode } = require('./harness');
 const { GATED_INJECTS, GATE_SUFFIX, TICK_COUNT_KEY } = require('../tools/test-gx/tick-gate');
 const isolatedOptions = options => ({ stopNodeRed: async () => {}, ...options,
@@ -183,6 +183,18 @@ test('SolaX restart completion wait polls until the terminal state', async () =>
     assert.equal(holds, 2);
     await assert.rejects(waitForSolaxRestart({ readContext: async () => ({ restart: { status: 'failed' } }) },
         1000, async () => {}), /reported failure/);
+    await assert.rejects(waitForSolaxRestart({ readContext: async () => ({ restart: { status: 'done' } }) },
+        10, async () => {}, async () => { await new Promise(resolve => setTimeout(resolve, 20)); return true; }),
+    /did not complete within 10 ms/);
+});
+
+test('temporary Rooms action flows use the shared cleanup label', async () => {
+    const nodes = [{ id: 'rooms-action', type: 'tab', label: 'Temporary Test GX scenario Rooms action' }];
+    await assert.rejects(assertNoTemporaryFlows(async (method, route) => {
+        assert.equal(method, 'GET');
+        assert.equal(route, '/flows');
+        return nodes;
+    }), /Temporary Test GX flows remain deployed/);
 });
 
 test('a post-restart SolaX target integrity failure blocks restart injection', async () => {
@@ -248,23 +260,6 @@ test('SolaX failure cleanup stops the writer before resetting an interrupted Off
                     ]
                 });
 
-                test('a failed emulator reset verification never restarts Node-RED', async () => {
-                    const calls = [];
-                    const scenario = { name: 'bad reset baseline', faketime: '@2026-11-16 12:00:00', controller: { protection: {} },
-                        observe: [{ service: 'settings', path: '/Settings/CGwacs/AcPowerSetPoint' }],
-                        steps: [{ when: '0s', settle: '0s', expect: { writes: [] } }] };
-                    await assert.rejects(runScenario(scenario, {
-                        waitReady: false,
-                        setFaketime: async value => calls.push(`clock:${value || 'restore'}`),
-                        stopNodeRed: async () => calls.push('stop'),
-                        api: { post: async (route, body) => calls.push(`post:${route}:${JSON.stringify(body)}`),
-                            getState: async () => ({ outputs: [] }), getWrites: async () => [] },
-                        admin: { verifyDeployed: async () => {} }
-                    }), /Emulator \/reset did not restore settings/);
-                    assert.ok(calls.includes('stop'));
-                    assert.ok(calls.some(call => call.startsWith('post:/reset:')));
-                    assert.equal(calls.some(call => call.startsWith('clock:')), false);
-                });
             },
             readContext: async () => ({ restart: { status: 'running' } })
         }
@@ -277,6 +272,30 @@ test('SolaX failure cleanup stops the writer before resetting an interrupted Off
     assert.equal(fixture.systemOn, true);
     assert.equal(fixture.holdOffAfterOn, false);
     assert.equal(fixture.rejectedWriteHistory.length, 0);
+});
+
+test('failed controller reset verification prevents outer clock cleanup from restarting Node-RED', async () => {
+    const calls = [];
+    const simple = name => ({ name, faketime: '@2026-11-16 12:00:00',
+        steps: [{ when: '0s', settle: '0s', expect: { writes: [] } }] });
+    const unsafe = { ...simple('unsafe controller reset'), controller: { protection: {} },
+        observe: [{ service: 'settings', path: '/Settings/CGwacs/AcPowerSetPoint' }] };
+    const results = await runScenarios([simple('first'), unsafe, simple('must not run')], {
+        waitReady: false,
+        setFaketime: async value => calls.push(`clock:${value || 'restore'}`),
+        stopNodeRed: async () => calls.push('stop'),
+        api: {
+            post: async (route, body) => calls.push(`post:${route}:${JSON.stringify(body)}`),
+            getState: async () => ({ outputs: [] }),
+            getWrites: async () => []
+        },
+        admin: { verifyDeployed: async () => {} }
+    });
+
+    assert.deepEqual(results.map(result => result.name), ['first', 'unsafe controller reset']);
+    assert.equal(results[1].status, 'fail');
+    assert.deepEqual(calls.filter(call => call.startsWith('clock:')), ['clock:@2026-11-16 12:00:00']);
+    assert.ok(calls.includes('stop'));
 });
 
 test('scenario admin sends a SolaX restart request through the injected clock', async () => {
@@ -941,6 +960,48 @@ test('a timed-out scenario is cleaned up before the next one starts', async () =
     assert.deepEqual(events, ['mutation start', 'mutation finish', 'cleanup hung', 'cleanup next']);
 });
 
+test('a SolaX mutation that outlives cleanup grace settles before Node-RED restarts', async () => {
+    const events = [];
+    let finishMutation;
+    let mutationStarted;
+    const started = new Promise(resolve => { mutationStarted = resolve; });
+    let finishCleanup;
+    const cleanup = new Promise(resolve => { finishCleanup = resolve; });
+    const scenario = { name: 'slow SolaX mutation', faketime: '@2026-11-16 12:00:00',
+        steps: [{ when: '0s', settle: '0s', solaxMode: 'On',
+            expect: { solax: [{ path: 'status.online', equals: true }] } }] };
+    const run = runScenarios([scenario], {
+        waitReady: false,
+        scenarioTimeoutMs: 20,
+        cleanupGraceMs: 10,
+        setFaketime: async value => {
+            events.push(value ? 'clock:set' : 'clock:restore');
+            if (!value) finishCleanup();
+        },
+        stopNodeRed: async () => events.push('stop'),
+        api: { post: async () => {}, getSolax: async () => solaxSnapshot(), getWrites: async () => [] },
+        admin: {
+            verifyDeployed: async () => {},
+            solaxMode: async mode => {
+                if (mode !== 'On') { events.push('mode:Off'); return; }
+                events.push('mutation:start');
+                mutationStarted();
+                await new Promise(resolve => { finishMutation = resolve; });
+                events.push('mutation:finish');
+            }
+        }
+    });
+    await started;
+    await assert.rejects(run, /cleanup did not finish/);
+    assert.equal(events.includes('clock:restore'), false);
+    assert.equal(events.includes('stop'), false);
+
+    finishMutation();
+    await cleanup;
+    assert.ok(events.indexOf('mutation:finish') < events.indexOf('stop'));
+    assert.ok(events.indexOf('stop') < events.indexOf('clock:restore'));
+});
+
 test('the run stops when the cleanup of a timed-out scenario does not finish', async () => {
     const step = { when: '0s', settle: '0s', expect: { writes: [] } };
     const hung = { name: 'hung', faketime: '@2026-11-16 12:00:00', steps: [step] };
@@ -977,6 +1038,7 @@ test('a run stopped on the cleanup grace timeout still writes JUnit with the ear
     };
     let verifies = 0;
     const admin = { verifyDeployed: async () => { if (++verifies === 4) await new Promise(() => {}); } };
+    const clocks = [];
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tgx-junit-'));
     const junit = path.join(dir, 'out.xml');
     const log = console.log;
@@ -984,8 +1046,11 @@ test('a run stopped on the cleanup grace timeout still writes JUnit with the ear
     try {
         await assert.rejects(main(['--junit', junit], {
             scenarios: [{ ...base, name: 'first' }, { ...base, name: 'hung' }, { ...base, name: 'never' }],
-            api, admin, waitReady: false, restoreFaketime: false,
-            setFaketime: async value => { if (value) current = current === undefined ? 'first' : 'hung'; },
+            api, admin, waitReady: false,
+            setFaketime: async value => {
+                clocks.push(value || 'restore');
+                if (value) current = current === undefined ? 'first' : 'hung';
+            },
             scenarioTimeoutMs: 30, cleanupGraceMs: 50
         }), /cleanup did not finish/);
     } finally {
@@ -997,6 +1062,7 @@ test('a run stopped on the cleanup grace timeout still writes JUnit with the ear
         assert.match(xml, /name="first"/);
         assert.match(xml, /name="hung"[\s\S]*<failure/);
         assert.doesNotMatch(xml, /name="never"/);
+        assert.equal(clocks.includes('restore'), false);
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });
     }

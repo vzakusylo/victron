@@ -1026,7 +1026,7 @@ test('node refuses to restart while telemetry reports Off or Fault', async () =>
         const call = model.run({ topic: 'solax-restart-ui', payload: { confirmed: true } }, { now });
         await call.result;
         assert.equal(call.sent.at(-1).payload.restart.message,
-            'Fresh telemetry confirming the inverter is On is required to restart.');
+            'Fresh online telemetry confirming the inverter is On is required.');
         assert.equal(runtime.restart, undefined);
     }
 
@@ -1501,7 +1501,7 @@ test('System Off freshness is measured from the inverter run-mode read', async (
     await request.result;
     assert.equal(runtime.restart, undefined);
     assert.equal(request.sent.at(-1).payload.restartRequestError,
-        'Fresh telemetry confirming the inverter is On is required to restart.');
+        'Fresh online telemetry confirming the inverter is On is required.');
 });
 
 test('recovery journal cleanup skips the decision computed before its async wait', async () => {
@@ -1742,7 +1742,7 @@ test('node performs one journaled System On recovery at startup and preserves it
     assert.equal(writes.length, 2);
 });
 
-test('startup recovery records a fresh On state during its delay without writing registers', async () => {
+test('startup recovery waits for a post-delay On sample without writing registers', async () => {
     const journalPath = '/data/home/nodered/grid-control-config/solax-restart.json';
     const journal = { phase: 'off-sent', offSentAt: now, lastRestartAt: now, host: 'fixture', unit: 1 };
     const config = memoryConfigFs({ [journalPath]: JSON.stringify(journal) });
@@ -1774,6 +1774,11 @@ test('startup recovery records a fresh On state during its delay without writing
     assert.ok(runtime.nextMonotonic > monotonic, 'the next telemetry poll should still be in the future');
     const afterDelay = model.run({ topic: 'solax-tick' }, { now: now + 10000 });
     await afterDelay.result;
+    assert.equal(runtime.restart.status, 'running');
+    assert.equal(runtime.restartRecoveryPending, true);
+    assert.deepEqual(writes, []);
+    monotonic = 11000;
+    await model.run({ topic: 'solax-tick' }, { now: now + 11000 }).result;
     assert.equal(runtime.restart.status, 'done');
     assert.match(runtime.restart.message, /already On after Node-RED restart/i);
     assert.equal(runtime.restartRecoveryPending, false);
@@ -1911,6 +1916,32 @@ test('an On verification timeout is journaled and survives a cold start', async 
     assert.equal(secondRuntime.restart.failure.error, 'timed out waiting for inverter to return');
     assert.equal(JSON.parse(config.files.get(journalPath)).result.status, 'failed');
     assert.deepEqual(secondWrites, []);
+});
+
+test('a cold-start On confirmation preserves a journaled timeout without failure details', async () => {
+    const journalPath = '/data/home/nodered/grid-control-config/solax-restart.json';
+    const journal = { phase: 'on-attempted', offSentAt: now, lastRestartAt: now, host: 'fixture', unit: 1,
+        outcome: { onTimedOut: true } };
+    const config = memoryConfigFs({ [journalPath]: JSON.stringify(journal) });
+    let monotonic = 0;
+    const timing = { performance: { now: () => monotonic } };
+    const model = loadSolax(historyDisk(), config.settings, timing, noNetwork);
+    await model.run({ topic: 'solax-history' }, { now, env: { VICTRON_SOLAX_HOST: 'fixture' } }).result;
+    const runtime = model.context.get('solaxRuntime');
+    runtime.client = { takeStats: emptyStats, async exchange(pdu) {
+        if (pdu[0] === 4 && pdu.readUInt16BE(1) === 0) return Object.assign(Array(38).fill(0), { 9: 2, 20: 3787, 28: 77 });
+        if (pdu[0] === 4 && pdu.readUInt16BE(1) === 0x100) return Array(14).fill(0);
+        if (pdu[0] === 3) return Array(7).fill(0);
+        assert.fail(`Unexpected SolaX request ${pdu[0]}/${pdu.readUInt16BE(1)}`);
+    } };
+    runtime.nextMonotonic = 0;
+    monotonic = 1000;
+    await model.run({ topic: 'solax-tick' }, { now: now + monotonic }).result;
+
+    assert.equal(runtime.restart.status, 'failed');
+    assert.equal(runtime.restart.onTimedOut, true);
+    assert.match(runtime.restart.message, /confirmed after the verification timeout/i);
+    assert.equal(JSON.parse(config.files.get(journalPath)).result.status, 'failed');
 });
 
 test('journal acknowledgement does not shorten a live monotonic cooldown after a wall-clock jump', async () => {
@@ -2428,6 +2459,33 @@ test('stopping during a post-rename On setting failure waits for the safe-mode r
     const replacement = loadSolax(historyDisk(), delayed.settings);
     await replacement.run({ topic: 'solax-history' }, { now }).result;
     assert.equal(replacement.context.get('solaxRuntime').mode, 'Off');
+});
+
+test('stopping waits for a queued safe-mode save behind an in-flight On save', async () => {
+    const controlPath = '/data/home/nodered/grid-control-config/solax-control.json';
+    const directory = '/data/home/nodered/grid-control-config';
+    const config = memoryConfigFs({ [controlPath]: '{"mode":"Off"}' });
+    const delayed = delayPathFsync(config, directory, 0);
+    const model = loadSolax(historyDisk(), delayed.settings);
+    const runtime = { mode: 'Off', state: { ...state, online: true, runMode: 2 },
+        stateMonotonicAt: now, nextMonotonic: 0, failures: 0,
+        client: { takeStats: emptyStats, exchange: assert.fail, close() {} } };
+    model.context.set('solaxRuntime', runtime);
+
+    const turnOn = model.run({ topic: 'solax-ui', payload: { mode: 'On', confirmed: true } }, { now });
+    for (let i = 0; i < 20 && !delayed.waiting; i++) await new Promise(resolve => setImmediate(resolve));
+    assert.equal(delayed.waiting, true);
+    const turnOff = model.run({ topic: 'solax-ui', payload: { mode: 'Off' } }, { now });
+    await new Promise(resolve => setImmediate(resolve));
+    let stopFinished = false;
+    const stopped = new Promise(resolve => loadLifecycle('77 SolaX inverter.stop.js', model.context,
+        { now, modules: { flow: model.flow } })(() => { stopFinished = true; resolve(); }));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(stopFinished, false);
+    delayed.reject(Object.assign(Error('On save was interrupted by shutdown'), { code: 'EIO' }));
+    await Promise.all([turnOn.result, turnOff.result, stopped]);
+
+    assert.equal(JSON.parse(config.files.get(controlPath)).mode, 'Off');
 });
 
 test('a post-rename cooldown sync failure remains blocked until retry is durable', async () => {
@@ -3285,10 +3343,10 @@ test('restart acknowledgement rechecks freshness after terminal-marker persisten
     delayed.release();
     await acknowledgement.result;
 
-    assert.match(acknowledgement.sent.at(-1).payload.restartRequestError,
-        /telemetry confirming the inverter is On expired before the restart journal was cleared/i);
-    assert.equal(runtime.restartJournalBlocked, true);
+    assert.equal(acknowledgement.sent.at(-1).payload.restartRequestError, null);
+    assert.equal(runtime.restartJournalBlocked, false);
     assert.equal(runtime.restartControlPaused, true);
+    assert.match(runtime.restart.message, /acknowledgement was saved and control remains paused/i);
     assert.equal(JSON.parse(config.files.get(journalPath)).phase, 'on-confirmed');
 
     const replacement = loadSolax(historyDisk(), delayed.settings, timing, noNetwork);
@@ -3361,7 +3419,7 @@ test('stopping during restart journal fsync prevents the subsequent System Off w
     await poll.result;
 
     assert.equal(writes.some(write => write.address === 0x1c && write.value === 0), false);
-    assert.equal(JSON.parse(config.files.get(journalPath)).phase, 'off-sent');
+    assert.equal(JSON.parse(config.files.get(journalPath)).phase, 'off-not-sent');
 });
 
 test('stopping during the System On attempt journal fsync prevents the subsequent On write', async () => {
@@ -3390,7 +3448,8 @@ test('stopping during the System On attempt journal fsync prevents the subsequen
     await poll.result;
 
     assert.deepEqual(writes, []);
-    assert.equal(JSON.parse(config.files.get(journalPath)).phase, 'on-attempted');
+    assert.equal(JSON.parse(config.files.get(journalPath)).phase, 'off-sent');
+    assert.equal(runtime.restartRecoveryPending, true);
 });
 
 test('a replacement node waits for stopped persistence before reading the recovery journal', async () => {
