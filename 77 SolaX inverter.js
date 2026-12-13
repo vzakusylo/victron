@@ -523,6 +523,37 @@ function restartJournalOutcome(phase) {
     return Object.keys(outcome).length ? outcome : null;
 }
 
+function checkpointRestartOutcome(phase) {
+    if (runtime.restartOutcomeCheckpoint) return runtime.restartOutcomeCheckpoint;
+    const checkpoint = saveRestartJournal(phase, false, undefined, true, phase === 'off-sent')
+        .then(() => {
+            runtime.restartOutcomeCheckpointNeeded = false;
+            runtime.restartOutcomeCheckpointRetryAt = null;
+        })
+        .catch(error => {
+            runtime.restartOutcomeCheckpointNeeded = true;
+            runtime.restartOutcomeCheckpointRetryAt = ioClock() + restartCooldownRetryMs;
+            node.warn(`SolaX restart outcome save: ${error.message}`);
+        })
+        .finally(() => {
+            if (runtime.restartOutcomeCheckpoint === checkpoint) runtime.restartOutcomeCheckpoint = null;
+        });
+    runtime.restartOutcomeCheckpoint = checkpoint;
+    return checkpoint;
+}
+
+function retryRestartOutcomeCheckpoint() {
+    if (!runtime.restartOutcomeCheckpointNeeded || runtime.restartOutcomeCheckpoint ||
+        ioClock() < (runtime.restartOutcomeCheckpointRetryAt ?? 0)) return;
+    const phase = runtime.restartJournal?.phase;
+    if (!['off-sent', 'on-attempted'].includes(phase)) {
+        runtime.restartOutcomeCheckpointNeeded = false;
+        runtime.restartOutcomeCheckpointRetryAt = null;
+        return;
+    }
+    return checkpointRestartOutcome(phase);
+}
+
 async function saveRestartCooldown(at, remainingMs = SOLAX_RESTART_LIMIT_MS,
     lastRestartUptime = solaxOs.uptime(), storageLocked = false) {
     const persistedRemainingMs = Math.max(0, Math.min(SOLAX_RESTART_LIMIT_MS, remainingMs));
@@ -899,8 +930,7 @@ async function advanceRestart(runMode, observedAt = ioClock()) {
             pauseRestartControl();
             shouldPublish = true;
             if (runtime.stopped && runtime.restartJournal?.phase === 'on-attempted') {
-                try { await saveRestartJournal('on-attempted', false, undefined, true); }
-                catch (error) { node.warn(`SolaX restart outcome save: ${error.message}`); }
+                await checkpointRestartOutcome('on-attempted');
             }
         } else {
             runtime.restart = next;
@@ -914,8 +944,7 @@ async function advanceRestart(runMode, observedAt = ioClock()) {
         if (['off-sent', 'on-attempted'].includes(journalPhase) &&
             (runtime.restartJournalSyncPending ||
                 JSON.stringify(restartJournalOutcome(journalPhase)) !== JSON.stringify(runtime.restartJournal.outcome ?? null))) {
-            try { await saveRestartJournal(journalPhase, false, undefined, true, journalPhase === 'off-sent'); }
-            catch (error) { node.warn(`SolaX restart outcome save: ${error.message}`); }
+            await checkpointRestartOutcome(journalPhase);
         }
     }
     if (stateChanged) node.log(`SolaX restart: ${runtime.restart.step}`);
@@ -1196,8 +1225,7 @@ async function driveRestartCommands() {
         const outcomePhase = runtime.restartJournal?.phase;
         if (['off-sent', 'on-attempted'].includes(outcomePhase) && runtime.restart?.failure &&
             JSON.stringify(restartJournalOutcome(outcomePhase)) !== JSON.stringify(runtime.restartJournal.outcome ?? null)) {
-            try { await saveRestartJournal(outcomePhase, false, undefined, true, outcomePhase === 'off-sent'); }
-            catch (error) { node.warn(`SolaX restart outcome save: ${error.message}`); }
+            await checkpointRestartOutcome(outcomePhase);
         }
         if (runtime.stopped) break;
         if (runtime.restart.phase !== current.phase || runtime.restart.status !== current.status) {
@@ -1216,7 +1244,10 @@ async function driveRestartCommandsTracked() {
 let recoveryJournalCleared = false;
 let partialRunMode;
 let partialRunModeAt;
+let partialRunModeRequestAt;
 try {
+    if (runtime.restart?.status !== 'running' && runtime.restartOutcomeCheckpointNeeded)
+        await retryRestartOutcomeCheckpoint();
     if (runtime.restart?.status === 'running') {
         await driveRestartCommandsTracked();
         if (runtime.stopped) return;
@@ -1242,9 +1273,10 @@ try {
     runtime.nextMonotonic = runtime.nextMonotonic && ioClock() - runtime.nextMonotonic < SOLAX.cadenceMs
         ? runtime.nextMonotonic + SOLAX.cadenceMs : ioClock() + SOLAX.cadenceMs;
     const inputMonotonicAt = ioClock();
+    partialRunModeRequestAt = inputMonotonicAt;
     const input = await exchange(4, 0, 0x26);
     partialRunMode = input[9];
-    partialRunModeAt = inputMonotonicAt;
+    partialRunModeAt = ioClock();
     const inputAt = Date.now();
     const remote = await exchange(4, 0x100, 14);
     const holding = await exchange(3, 0x8b, 7);
@@ -1298,8 +1330,8 @@ try {
                 runtime.restart.phase === 'wait-on' || runtime.restart.phase === 'recovery-delay' &&
                     partialRunModeAt >= runtime.restart.deadlineAt) ? partialRunMode : null;
             const deferUntilPostDelaySample = runtime.restart.phase === 'recovery-delay' &&
-                ioClock() >= runtime.restart.deadlineAt && Number.isFinite(partialRunModeAt) &&
-                partialRunModeAt < runtime.restart.deadlineAt;
+                ioClock() >= runtime.restart.deadlineAt && Number.isFinite(partialRunModeRequestAt) &&
+                partialRunModeRequestAt < runtime.restart.deadlineAt;
             if (!deferUntilPostDelaySample) {
                 await advanceRestart(observedRunMode, partialRunModeAt);
                 await driveRestartCommandsTracked();

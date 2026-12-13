@@ -607,28 +607,51 @@ function assertSolaxRestartTrace(events, writes) {
     const off = events.findIndex(event => event.kind === 'write' && event.fc === 6 && event.address === 0x1c && event.value === 0);
     const on = events.findIndex((event, index) => index > off && event.kind === 'write' &&
         event.fc === 6 && event.address === 0x1c && event.value === 1);
+    const release = events.findLastIndex(event => event.kind === 'write' && event.fc === 16 &&
+        event.address === 0x7c && event.release === true);
+    const firstUnlock = events.findIndex(event => event.kind === 'write' && event.fc === 6 &&
+        event.address === 0 && event.value === 2014);
     const controlBeforeOff = events.slice(0, off).filter(event => event.kind === 'write' && event.fc === 16);
     const offWriteIndex = writes.findIndex(write => write.fc === 6 && write.address === 0x1c && write.value === 0);
     const offWrite = writes[offWriteIndex];
     const onWrite = writes.find((write, index) => index > offWriteIndex &&
         write.fc === 6 && write.address === 0x1c && write.value === 1);
-    if (off < 0 || on < 0 || !controlBeforeOff.at(-1)?.release ||
+    if (off < 0 || on < 0 || release < 0 || firstUnlock < release || !controlBeforeOff.at(-1)?.release ||
         events.slice(off + 1, on).some(event => event.kind === 'write' && event.fc === 16)) {
         throw new ScenarioAssertionError('SolaX restart did not release control before Off and keep it paused until On');
     }
-    if (!Number.isFinite(offWrite?.at) || !Number.isFinite(onWrite?.at) || onWrite.at - offWrite.at < 10000) {
+    if (!Number.isFinite(offWrite?.at) || !Number.isFinite(onWrite?.at) || onWrite.at - offWrite.at < 10) {
         throw new ScenarioAssertionError('SolaX restart did not keep the inverter Off for at least 10 seconds');
     }
 }
 
-function assertNoSolaxStartupOff(snapshot) {
+function solaxCursor(snapshot) {
+    return { eventSequence: snapshot.eventSequence, eventEpoch: snapshot.eventEpoch,
+        writeSequence: snapshot.writeSequence, writeEpoch: snapshot.writeEpoch,
+        rejectedWriteSequence: snapshot.rejectedWriteSequence,
+        rejectedWriteEpoch: snapshot.rejectedWriteEpoch };
+}
+
+function assertNoSolaxStartupOff(snapshot, baseline) {
     if (!Array.isArray(snapshot?.writeHistory) || !Array.isArray(snapshot?.rejectedWriteHistory)) {
         throw new ScenarioFixtureError('SolaX startup write history is unavailable');
     }
-    const offWrites = [...snapshot.writeHistory, ...snapshot.rejectedWriteHistory].filter(write =>
+    const writes = solaxWriteHistorySince(snapshot, baseline, true);
+    const rejected = solaxRejectedWritesSince(snapshot, baseline, true);
+    const offWrites = [...writes, ...rejected].filter(write =>
         write.fc === 6 && write.address === 0x1c && write.value === 0);
     if (offWrites.length) {
         throw new ScenarioAssertionError(`SolaX sent System Off during Node-RED startup: ${JSON.stringify(offWrites)}`);
+    }
+}
+
+function assertSolaxLeaseRefresh(writes) {
+    const release = writes.findLastIndex(write => write.fc === 16 && write.address === 0x7c && write.release === true);
+    const holds = writes.slice(release + 1).filter(write => write.fc === 16 && write.address === 0x7c && !write.release);
+    const lastTwo = holds.slice(-2);
+    if (lastTwo.length !== 2 || lastTwo.some(write => write.target !== -500 || !Number.isFinite(write.at)) ||
+        lastTwo[1].at - lastTwo[0].at >= 30) {
+        throw new ScenarioAssertionError('SolaX restart did not refresh the resumed -500 W lease before its 30-second expiry');
     }
 }
 
@@ -1187,6 +1210,9 @@ async function runScenario(scenario, options = {}) {
     let restoreEmulatorClock = false;
     let solaxTargetVerified = false;
     let safeToRestartNodeRed = false;
+    let solaxStartupCursor;
+    let solaxRestoreStartupCursor;
+    let solaxCleanupAuditError;
     let solaxTraceCursorForCleanup;
     try {
         if (scenario.controller) {
@@ -1195,6 +1221,7 @@ async function runScenario(scenario, options = {}) {
             stopped = true;
             await api.post('/reset', { outputs: true });
             const resetState = await api.getState();
+            if (solax) solaxStartupCursor = solaxCursor(await api.getSolax());
             const baseline = resetState.outputs;
             for (const [service, outputPath, value] of [
                 ['settings', '/Settings/SystemSetup/MaxChargeCurrent', -1],
@@ -1210,6 +1237,12 @@ async function runScenario(scenario, options = {}) {
                 const checkpoint = await (options.seedHourBudgetCheckpoint || seedHourBudgetCheckpoint)(scenario);
                 checkpointRestore = typeof checkpoint === 'function' ? checkpoint : checkpoint?.restore;
             }
+        } else if (solax) {
+            await (options.stopNodeRed || stopNodeRed)();
+            stopped = true;
+            await api.post('/reset', {});
+            solaxStartupCursor = solaxCursor(await api.getSolax());
+            safeToRestartNodeRed = true;
         }
         if (fakeMonotonic) {
             restoreEmulatorClock = true;
@@ -1224,9 +1257,7 @@ async function runScenario(scenario, options = {}) {
             await waitReady(api, options.readyTimeoutMs, signal);
             await waitReady({ getState: admin.ready }, options.readyTimeoutMs, signal);
         }
-        if (scenario.steps.some(step => step.solaxRestart === true)) {
-            assertNoSolaxStartupOff(await api.getSolax());
-        }
+        if (solax) assertNoSolaxStartupOff(await api.getSolax(), solaxStartupCursor);
         if (solax) {
             await admin.verifyDeployed();
             solaxTargetVerified = true;
@@ -1239,7 +1270,7 @@ async function runScenario(scenario, options = {}) {
             }
         }
         if (!scenario.controller) {
-            await api.post('/reset', {});
+            if (!solax) await api.post('/reset', {});
             await applyActions(api, scenario.initial || {});
         }
 
@@ -1249,12 +1280,7 @@ async function runScenario(scenario, options = {}) {
         const solaxTraceEvents = [];
         const solaxTraceWrites = [];
         let solaxRestartTraceStart = null;
-        let solaxTraceCursor = solaxStart && {
-            eventSequence: solaxStart.eventSequence, eventEpoch: solaxStart.eventEpoch,
-            writeSequence: solaxStart.writeSequence, writeEpoch: solaxStart.writeEpoch,
-            rejectedWriteSequence: solaxStart.rejectedWriteSequence,
-            rejectedWriteEpoch: solaxStart.rejectedWriteEpoch
-        };
+        let solaxTraceCursor = solaxStart && solaxCursor(solaxStart);
         solaxTraceCursorForCleanup = solaxTraceCursor;
         const captureSolaxTrace = snapshot => {
             const events = solaxEventHistorySince(snapshot, solaxTraceCursor, true);
@@ -1265,12 +1291,7 @@ async function runScenario(scenario, options = {}) {
             }
             solaxTraceEvents.push(...events);
             solaxTraceWrites.push(...writes);
-            solaxTraceCursor = {
-                eventSequence: snapshot.eventSequence, eventEpoch: snapshot.eventEpoch,
-                writeSequence: snapshot.writeSequence, writeEpoch: snapshot.writeEpoch,
-                rejectedWriteSequence: snapshot.rejectedWriteSequence,
-                rejectedWriteEpoch: snapshot.rejectedWriteEpoch
-            };
+            solaxTraceCursor = solaxCursor(snapshot);
             solaxTraceCursorForCleanup = solaxTraceCursor;
         };
         const start = Date.now();
@@ -1439,6 +1460,7 @@ async function runScenario(scenario, options = {}) {
                 const restartEvents = solaxTraceEvents.filter(event => event.eventSequence > solaxRestartTraceStart.eventSequence);
                 const restartWrites = solaxTraceWrites.filter(write => write.sequence > solaxRestartTraceStart.writeSequence);
                 assertSolaxRestartTrace(restartEvents, restartWrites);
+                assertSolaxLeaseRefresh(solaxTraceWrites);
             }
         }
     } catch (error) {
@@ -1475,8 +1497,8 @@ async function runScenario(scenario, options = {}) {
                 safeToRestartNodeRed = false;
             } catch (error) { errors.push(error); }
             if (stopped && solax) {
-                try {
-                    if (solaxTraceCursorForCleanup) {
+                if (solaxTraceCursorForCleanup) {
+                    try {
                         const finalFixture = await rawApi.getSolax();
                         const cleanupWrites = solaxWriteHistorySince(finalFixture, solaxTraceCursorForCleanup, true);
                         const rejected = solaxRejectedWritesSince(finalFixture, solaxTraceCursorForCleanup, true);
@@ -1486,14 +1508,22 @@ async function runScenario(scenario, options = {}) {
                         if (cleanupWrites.some(write => write.fc === 6)) {
                             throw new ScenarioAssertionError(`Unexpected SolaX FC06 writes during cleanup: ${JSON.stringify(cleanupWrites)}`);
                         }
+                    } catch (error) {
+                        solaxCleanupAuditError = error;
+                        errors.push(error);
                     }
+                }
+                try {
                     await rawApi.post('/reset', {});
                     const fixture = await rawApi.getSolax();
                     if (!fixture.systemOn || fixture.holdOffAfterOn || fixture.useMode !== 0 || fixture.offline ||
                         fixture.rejectedWriteHistory?.length) {
                         throw new Error('SolaX emulator did not reset to a clean, powered-on state');
                     }
-                    safeToRestartNodeRed = errors.length === 0 && solaxTargetVerified;
+                    solaxRestoreStartupCursor = solaxCursor(fixture);
+                    const onlyCleanupAuditFailed = solaxCleanupAuditError &&
+                        errors.every(error => error === solaxCleanupAuditError);
+                    safeToRestartNodeRed = solaxTargetVerified && (errors.length === 0 || onlyCleanupAuditFailed);
                 } catch (error) { errors.push(error); }
             }
             if (stopped && checkpointRestore) {
@@ -1502,12 +1532,16 @@ async function runScenario(scenario, options = {}) {
             }
             if (stopped && !solax && checkpointRestore) safeToRestartNodeRed = errors.length === 0;
         }
-        if (stopped && safeToRestartNodeRed && errors.length === 0) {
+        const onlyCleanupAuditFailed = solaxCleanupAuditError && errors.every(error => error === solaxCleanupAuditError);
+        if (stopped && safeToRestartNodeRed && (errors.length === 0 || onlyCleanupAuditFailed)) {
             try {
                 await rawClock('');
                 stopped = false;
                 if (options.waitReady !== false) await waitReady({ getState: rawAdmin.ready }, options.readyTimeoutMs);
                 await rawAdmin.verifyDeployed();
+                if (solaxRestoreStartupCursor) {
+                    assertNoSolaxStartupOff(await rawApi.getSolax(), solaxRestoreStartupCursor);
+                }
                 options.onClockRestored?.();
             } catch (error) {
                 errors.push(error);
@@ -1753,6 +1787,8 @@ module.exports = {
     solaxRejectedWritesSince,
     assertSolaxRestartTrace,
     assertNoSolaxStartupOff,
+    solaxCursor,
+    assertSolaxLeaseRefresh,
     assertSolaxFc06AllowList,
     assertSolaxFc06RestartScope,
     assertSolaxFixtureIsolation,

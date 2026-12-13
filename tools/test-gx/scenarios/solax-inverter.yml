@@ -222,3 +222,13 @@
             equals: -500
           - path: writeHistory.0.release
             equals: false
+    - when: 103s
+      settle: 15s
+      expect:
+        solax:
+          - path: status.restart.status
+            equals: done
+          - path: writeHistory.0.target
+            equals: -500
+          - path: writeHistory.0.release
+            equals: false

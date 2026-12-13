@@ -32,6 +32,8 @@ const {
     solaxRejectedWritesSince,
     assertSolaxRestartTrace,
     assertNoSolaxStartupOff,
+    solaxCursor,
+    assertSolaxLeaseRefresh,
     assertSolaxFc06AllowList,
     assertSolaxFc06RestartScope,
     assertSolaxFixtureIsolation,
@@ -140,11 +142,11 @@ test('SolaX expectations require exactly one supported comparison', () => {
 test('SolaX restart trace requires an exact FC06 sequence and Normal telemetry before control resumes', () => {
     const writes = [
         { at: 0, fc: 16, address: 0x7c, release: true },
-        { at: 1, fc: 6, address: 0, value: 2014 },
-        { at: 2, fc: 6, address: 0x1c, value: 0 },
-        { at: 10002, fc: 6, address: 0, value: 2014 },
-        { at: 10003, fc: 6, address: 0x1c, value: 1 },
-        { at: 10004, fc: 16, address: 0x7c, release: false }
+        { at: 0.001, fc: 6, address: 0, value: 2014 },
+        { at: 0.002, fc: 6, address: 0x1c, value: 0 },
+        { at: 10.002, fc: 6, address: 0, value: 2014 },
+        { at: 10.002, fc: 6, address: 0x1c, value: 1 },
+        { at: 10.003, fc: 16, address: 0x7c, release: false }
     ];
     const events = [
         ...writes.slice(0, 5).map((write, index) => ({ eventSequence: index + 1, kind: 'write', ...write })),
@@ -155,22 +157,43 @@ test('SolaX restart trace requires an exact FC06 sequence and Normal telemetry b
     assert.equal(solaxRunMode2BeforeHold(events), true);
     assert.throws(() => assertSolaxRestartTrace([...events, { eventSequence: 8, kind: 'write', fc: 6, address: 0x1c, value: 0 }],
         [...writes, { fc: 6, address: 0x1c, value: 0 }]), /Unexpected SolaX FC06 restart trace/);
-    const tooShort = writes.map((write, index) => index === 4 ? { ...write, at: 10001 } : write);
+    const tooShort = writes.map((write, index) => index === 4 ? { ...write, at: 10.001 } : write);
     assert.throws(() => assertSolaxRestartTrace(events, tooShort), /Off for at least 10 seconds/);
     const notReleasedAtOff = [...events.slice(0, 1), { eventSequence: 2, kind: 'write', fc: 16, release: false }, ...events.slice(1)];
     assert.throws(() => assertSolaxRestartTrace(notReleasedAtOff, writes), /release control before Off/);
+    const unlockBeforeRelease = [events[1], ...events.slice(2)].map((event, index) => ({
+        ...event, eventSequence: index + 1
+    }));
+    unlockBeforeRelease.splice(1, 0, { ...events[0], eventSequence: 2 });
+    assert.throws(() => assertSolaxRestartTrace(unlockBeforeRelease, writes), /release control before Off/);
     assert.equal(solaxRunMode2BeforeHold([...events.filter(event => event.kind !== 'telemetry'),
         { eventSequence: 8, kind: 'telemetry', runMode: 2 }]), false);
 });
 
 test('SolaX startup audit rejects accepted and rejected System Off writes', () => {
-    assert.doesNotThrow(() => assertNoSolaxStartupOff(solaxSnapshot()));
-    assert.throws(() => assertNoSolaxStartupOff(solaxSnapshot({
-        writeHistory: [{ fc: 6, address: 0x1c, value: 0 }]
-    })), /System Off during Node-RED startup/);
-    assert.throws(() => assertNoSolaxStartupOff(solaxSnapshot({
-        rejectedWriteHistory: [{ fc: 6, address: 0x1c, value: 0 }]
-    })), /System Off during Node-RED startup/);
+    const baseline = solaxCursor(solaxSnapshot());
+    assert.doesNotThrow(() => assertNoSolaxStartupOff(solaxSnapshot(), baseline));
+    assert.throws(() => assertNoSolaxStartupOff(solaxSnapshot({ writeSequence: 1,
+        writeHistory: [{ sequence: 1, fc: 6, address: 0x1c, value: 0 }] }), baseline),
+    /System Off during Node-RED startup/);
+    assert.throws(() => assertNoSolaxStartupOff(solaxSnapshot({ rejectedWriteSequence: 1,
+        rejectedWriteHistory: [{ sequence: 1, fc: 6, address: 0x1c, value: 0 }] }), baseline),
+    /System Off during Node-RED startup/);
+});
+
+test('SolaX resumed control refreshes the bounded lease before it expires', () => {
+    assert.doesNotThrow(() => assertSolaxLeaseRefresh([
+        { at: 10, fc: 16, address: 0x7c, target: 0, release: false },
+        { at: 20, fc: 16, address: 0x7c, target: 0, release: false },
+        { at: 21, fc: 16, address: 0x7c, release: true },
+        { at: 100, fc: 16, address: 0x7c, target: -500, release: false },
+        { at: 110, fc: 16, address: 0x7c, target: -500, release: false }
+    ]));
+    assert.throws(() => assertSolaxLeaseRefresh([
+        { at: 10, fc: 16, address: 0x7c, release: true },
+        { at: 20, fc: 16, address: 0x7c, target: -500, release: false },
+        { at: 50, fc: 16, address: 0x7c, target: -500, release: false }
+    ]), /30-second expiry/);
 });
 
 test('SolaX restart page handlers require confirmation and emit the expected dashboard action', () => {
@@ -178,6 +201,8 @@ test('SolaX restart page handlers require confirmation and emit the expected das
     const template = fs.readFileSync(templatePath, 'utf8');
     const script = template.match(/<script>([\s\S]*?)<\/script>/)?.[1];
     assert.ok(script, 'SolaX page script is present');
+    assert.match(template, /ng-click="solaxRestart\(\)"/);
+    assert.match(template, /ng-click="solaxRestartAcknowledge\(\)"/);
     assert.match(template, /ng-disabled="!s\.restartCanStart"/);
     assert.match(template, /ng-disabled="!s\.restartCanAcknowledge"/);
     const sent = [];
@@ -427,7 +452,7 @@ test('SolaX failure cleanup stops the writer before resetting an interrupted Off
         }
     }), /status\.restart\.status expected "done", received "running"/);
     const off = calls.findIndex(call => call === 'mode:Off');
-    const stop = calls.indexOf('stop');
+    const stop = calls.lastIndexOf('stop');
     const reset = calls.findIndex((call, index) => index > stop && call.startsWith('post:/reset:'));
     const restart = calls.lastIndexOf('clock:');
     assert.ok(off >= 0 && off < stop && stop < reset && reset < restart, calls.join(', '));
@@ -526,7 +551,7 @@ test('an expected_fail scenario cannot hide a truncated SolaX fixture trace', as
         restoreFaketime: false,
         api: {
             post: async () => {}, getWrites: async () => [],
-            getSolax: async () => ++reads === 1 ? solaxSnapshot() : solaxSnapshot({
+            getSolax: async () => ++reads <= 3 ? solaxSnapshot() : solaxSnapshot({
                 writeSequence: 2, writeHistory: [{ sequence: 2 }]
             })
         },
@@ -1156,12 +1181,12 @@ test('a SolaX mutation that outlives cleanup grace settles before Node-RED resta
     await started;
     await assert.rejects(run, /cleanup did not finish/);
     assert.equal(events.includes('clock:restore'), false);
-    assert.equal(events.includes('stop'), false);
+    assert.equal(events.filter(event => event === 'stop').length, 1, events.join(', '));
 
     finishMutation();
     await cleanup;
-    assert.ok(events.indexOf('mutation:finish') < events.indexOf('stop'));
-    assert.ok(events.indexOf('stop') < events.indexOf('clock:restore'));
+    assert.ok(events.indexOf('mutation:finish') < events.lastIndexOf('stop'));
+    assert.ok(events.lastIndexOf('stop') < events.indexOf('clock:restore'));
 });
 
 test('the run stops when the cleanup of a timed-out scenario does not finish', async () => {
