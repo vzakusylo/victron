@@ -77,7 +77,9 @@ Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / 
   is also held; normal control resumes only on a subsequent fresh poll. If System Off is not observed
   before its timeout, a later confirmed On is reported as an unverified restart rather than a successful restart.
   Other failures are reported with the failed step, even if recovery On is confirmed. If both System Off acknowledgements are lost, it still waits for stop telemetry (or the bounded timeout)
-  and the 10-second delay before attempting On. Before sending System Off, the node writes a mode-0600 journal to
+  and the   10-second delay before attempting On. A fresh On/Normal/Idle sample during startup cannot resolve a pending
+  `off-sent` journal before the full 10-second recovery delay; only then can it confirm that no register write is needed.
+  Before sending System Off, the node writes a mode-0600 journal to
   `/data/home/nodered/grid-control-config/solax-restart.json` through an exclusive mode-0600 temporary file, file
   `fsync`, atomic rename, and directory `fsync`. It records the phase, Off-attempt time, last restart time, and inverter host / unit identity.
   A journal for a different configured inverter blocks automatic recovery until the original host and unit are
