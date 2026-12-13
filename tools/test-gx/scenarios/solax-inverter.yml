@@ -219,7 +219,7 @@
           - path: writeHistory.0.fc
             equals: 16
           - path: writeHistory.0.target
-            equals: -500
+            equals: -250
           - path: writeHistory.0.release
             equals: false
     - when: 103s
