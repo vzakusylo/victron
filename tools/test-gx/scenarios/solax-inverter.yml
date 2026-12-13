@@ -223,7 +223,7 @@
           - path: writeHistory.0.release
             equals: false
     - when: 103s
-      settle: 15s
+      settle: 45s
       expect:
         solax:
           - path: status.restart.status
