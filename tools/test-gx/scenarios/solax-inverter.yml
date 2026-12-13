@@ -201,7 +201,7 @@
           - path: status.restartLimited
             equals: true
           - path: status.runMode
-            equals: 20
+            equals: 2
           - path: holdAfterNormalObserved
             equals: true
           - path: writeHistory.0.fc
