@@ -83,12 +83,18 @@ Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / 
   Before sending System Off, the node writes a mode-0600 journal to
   `/data/home/nodered/grid-control-config/solax-restart.json` through an exclusive mode-0600 temporary file, file
   `fsync`, atomic rename, and directory `fsync`. It records the phase, Off-attempt time, last restart time, and inverter host / unit identity.
+  Deployment assumes one Node-RED runtime is the sole writer for this inverter journal. Keep the config directory
+  writable only by that service and trusted system administrators; do not share it with another runtime or an untrusted
+  local account.
   The `off-sent` journal also preserves a failed Off write and Off-confirmation timeout across a cold start, so confirming
   On during recovery cannot erase an unverified or failed result.
   A journal for a different configured inverter blocks automatic recovery until the original host and unit are
   restored. Before System On in the supervised sequence, or after the recovery unlock and immediately before the
   recovery System On write, it durably records `on-attempted`; a later Node-RED start treats that
-  phase as verification-only, so a possibly accepted On command is never replayed. If the attempt marker was renamed
+  phase as verification-only, so a possibly accepted On command is never replayed. Its marker stores the operating-system
+  boot ID and uptime; after a same-boot Node-RED restart, verification resumes with the remaining 180-second budget.
+  If the boot/uptime relationship cannot be established (including older markers), an On observation is reported with
+  unverified timing rather than as a timely success. If the attempt marker was renamed
   but its directory sync fails, the node attempts to durably roll it back to `off-sent` and withholds the System On
   write. This is at-most-once recovery:
   `on-attempted` means System On may have been sent, not that it succeeded. A crash after saving the marker but before
@@ -110,7 +116,8 @@ Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / 
   directory sync fails after cooldown rename, the conservative ten-minute limit remains; after it expires, the page
   re-enables Restart only to retry durable persistence before a new attempt. Failed boot-change checkpoints are
   retried while restart admission remains blocked. The prior uptime-based file format without a
-  boot ID is accepted conservatively for upgrades.
+  boot ID is accepted conservatively for upgrades. A transient cooldown read failure keeps restart admission blocked
+  and is retried with backoff; a repaired checkpoint is validated before admission resumes.
   Recovery is logged and normal control remains paused through the poll that confirms On, then resumes only on a
   subsequent fresh poll; a verification timeout asks the operator to check the inverter and turn it On locally if it is Off.
   If On is confirmed later, the stale local-turn-On instruction is replaced with the historical timeout outcome. When
@@ -153,7 +160,8 @@ Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / 
   **I verified the inverter is On**; do not acknowledge a journal for a different host or unit. Allow at least
   10 minutes before another request.
 - Restart and journal acknowledgement use the same dashboard access controls as the existing SolaX On/Off/Test
-  controls; they do not add a separate authorization mechanism. Restrict dashboard access to trusted operators.
+  controls; confirmation is an accidental-operation guard, not a separate authorization mechanism. Restrict dashboard
+  access to trusted operators.
 - Live check from the PC: `ssh` to the GX (see `docs/gx-access-paths.md`), then
   `grep "SolaX grid=" /var/log/node-red-venus/current | tail` and `grep "SolaX write" … | tail`.
 - After a deploy: confirm the `d#`, the per-minute lines, that `decision=` is sensible, and on the SolaX app graph

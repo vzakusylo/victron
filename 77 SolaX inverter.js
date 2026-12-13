@@ -63,6 +63,26 @@ function retryRestartCooldownCheckpoint() {
         });
     runtime.restartCooldownCheckpoint = checkpoint;
 }
+function retryRestartCooldownRead() {
+    if (!runtime.restartCooldownReadRetryNeeded || ioClock() < (runtime.restartCooldownReadRetryAt ?? 0)) return;
+    const cooldown = readRestartCooldown();
+    if (cooldown.error) {
+        runtime.restartCooldownReadRetryAt = ioClock() + restartCooldownRetryMs;
+        return;
+    }
+    runtime.restartCooldownReadRetryNeeded = false;
+    runtime.restartCooldownReadRetryAt = null;
+    if (Number.isFinite(cooldown.lastRestartAt)) {
+        runtime.lastRestartAt = Math.max(runtime.lastRestartAt ?? -Infinity, cooldown.lastRestartAt);
+        runtime.restartCooldownPersistedRemainingMs = cooldown.remainingMs ?? SOLAX_RESTART_LIMIT_MS;
+        if (runtime.lastRestartAt === cooldown.lastRestartAt) restoreRestartCooldown(cooldown);
+        else if (!Number.isFinite(runtime.restartCooldownUntilMonotonic)) setRestartCooldownDeadline(runtime.lastRestartAt);
+    } else if (!Number.isFinite(runtime.lastRestartAt)) {
+        runtime.restartCooldownPersistedRemainingMs = null;
+        runtime.restartCooldownUntilMonotonic = undefined;
+    }
+    runtime.restartCooldownError = null;
+}
 function telemetryStale() {
     const age = ioClock() - runtime.stateMonotonicAt;
     return !Number.isFinite(age) || age < 0 || age > SOLAX.staleMs;
@@ -129,9 +149,14 @@ function readRestartJournal(host, unit) {
             (journal.outcome.offTimedOut === undefined || typeof journal.outcome.offTimedOut === 'boolean') &&
             (journal.outcome.onTimedOut === undefined || typeof journal.outcome.onTimedOut === 'boolean') &&
             Object.keys(journal.outcome).length > 0;
+        const attemptFieldsMissing = journal.onAttemptedBootId === undefined && journal.onAttemptedUptime === undefined;
+        const validAttempt = journal.phase === 'on-attempted' ? attemptFieldsMissing ||
+            (journal.onAttemptedBootId === null || typeof journal.onAttemptedBootId === 'string' &&
+                journal.onAttemptedBootId.length > 0) && Number.isFinite(journal.onAttemptedUptime) &&
+            journal.onAttemptedUptime >= 0 : attemptFieldsMissing;
         const validJournal = phases.includes(journal.phase) && Number.isFinite(journal.offSentAt) &&
             Number.isFinite(journal.lastRestartAt) && typeof journal.host === 'string' && journal.host.length > 0 &&
-            Number.isInteger(journal.unit) && validResult && validOutcome;
+            Number.isInteger(journal.unit) && validResult && validOutcome && validAttempt;
         const targetMismatch = typeof journal.host === 'string' && journal.host.length > 0 && journal.host !== host ||
             Number.isInteger(journal.unit) && journal.unit !== unit;
         if (validJournal && targetMismatch && ['on-confirmed', 'off-not-sent'].includes(journal.phase)) {
@@ -215,6 +240,8 @@ function initializeRuntimeState(initialRuntime) {
     initialRuntime.restartCooldownPersistedRemainingMs = cooldown.remainingMs ??
         (Number.isFinite(cooldown.lastRestartAt) ? SOLAX_RESTART_LIMIT_MS : null);
     initialRuntime.restartCooldownError = cooldown.error ? 'Restart cooldown storage is unavailable' : null;
+    initialRuntime.restartCooldownReadRetryNeeded = Boolean(cooldown.error);
+    initialRuntime.restartCooldownReadRetryAt = cooldown.error ? ioClock() + restartCooldownRetryMs : null;
     const { host, unit } = initialRuntime.solaxTarget;
     const { journal, error: journalError, targetMismatch, terminalTargetMismatch } = readRestartJournal(host, unit);
     if (terminalTargetMismatch) node.log('SolaX restart: ignoring a resolved journal for a different inverter target');
@@ -245,8 +272,15 @@ function initializeRuntimeState(initialRuntime) {
             node.log(`SolaX restart: ${initialRuntime.restart.message}`);
         } else {
             const outcome = journal.outcome || {};
+            const attemptBootMatches = journal.phase === 'on-attempted' &&
+                typeof initialRuntime.systemBootId === 'string' && initialRuntime.systemBootId.length > 0 &&
+                initialRuntime.systemBootId === journal.onAttemptedBootId &&
+                Number.isFinite(journal.onAttemptedUptime) && solaxOs.uptime() >= journal.onAttemptedUptime;
+            const verifyRemainingMs = attemptBootMatches
+                ? Math.max(0, 180000 - (solaxOs.uptime() - journal.onAttemptedUptime) * 1000) : null;
             initialRuntime.restart = journal.phase === 'on-attempted'
-                ? { ...solaxRestartRecoverVerifyBegin(ioClock()), failure: outcome.failure ?? null,
+                ? { ...solaxRestartRecoverVerifyBegin(ioClock(), verifyRemainingMs,
+                    attemptBootMatches), failure: outcome.failure ?? null,
                     offTimedOut: outcome.offTimedOut === true }
                 : { ...solaxRestartRecoverBegin(ioClock()), failure: outcome.failure ?? null,
                     offTimedOut: outcome.offTimedOut === true };
@@ -448,6 +482,12 @@ async function saveRestartJournal(phase, storageLocked = false, result, allowSto
         const journal = { phase, offSentAt: phase === 'off-sent' && !preserveOffSentAt ? Date.now()
             : runtime.restartJournal?.offSentAt ?? Date.now(), lastRestartAt: runtime.lastRestartAt,
             host: target.host, unit: target.unit };
+        if (phase === 'on-attempted') {
+            journal.onAttemptedBootId = runtime.restartJournal?.phase === 'on-attempted'
+                ? runtime.restartJournal.onAttemptedBootId : runtime.systemBootId ?? null;
+            journal.onAttemptedUptime = runtime.restartJournal?.phase === 'on-attempted'
+                ? runtime.restartJournal.onAttemptedUptime : solaxOs.uptime();
+        }
         const outcome = restartJournalOutcome(phase);
         if (outcome) journal.outcome = outcome;
         if (phase === 'on-confirmed' && result && ['done', 'failed'].includes(result.status) &&
@@ -554,6 +594,7 @@ function reportProblem(error, label) {
 
 function publish() {
     if (runtime.stopped) return;
+    retryRestartCooldownRead();
     retryRestartCooldownCheckpoint();
     const at = Date.now();
     const stale = telemetryStale();
@@ -1239,8 +1280,9 @@ try {
             const partialRunModeAge = Number.isFinite(partialRunModeAt) ? ioClock() - partialRunModeAt : Infinity;
             const partialRunModeIsUsable = Number.isFinite(partialRunModeAt) && partialRunModeAge >= 0 &&
                 partialRunModeAge <= SOLAX.staleMs && Number.isInteger(partialRunMode);
-            const observedRunMode = partialRunModeIsUsable &&
-                (runtime.restart.phase === 'wait-on' || runtime.restart.phase === 'recovery-delay' &&
+            const partialOffConfirmed = runtime.restart.phase === 'wait-off' && [0, 3].includes(partialRunMode);
+            const observedRunMode = partialRunModeIsUsable && (partialOffConfirmed ||
+                runtime.restart.phase === 'wait-on' || runtime.restart.phase === 'recovery-delay' &&
                     partialRunModeAt >= runtime.restart.deadlineAt) ? partialRunMode : null;
             const deferUntilPostDelaySample = runtime.restart.phase === 'recovery-delay' &&
                 ioClock() >= runtime.restart.deadlineAt && Number.isFinite(partialRunModeAt) &&
