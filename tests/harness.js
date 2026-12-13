@@ -32,11 +32,15 @@ function fixedDate(nowMs) {
 
 function loadLifecycle(file, context, { now = Date.now(), modules = {}, setInterval, clearInterval, error }) {
     const start = file.endsWith('.init.js');
-    const run = new Function('node', 'context', 'Date', 'setInterval', 'clearInterval', ...Object.keys(modules),
-        'return (' + (start ? 'async ' : '') + 'function () {\n' + readSource(file) + '\n})();');
+    const args = ['node', 'context', 'Date', 'setInterval', 'clearInterval', ...Object.keys(modules)];
+    if (start) args.push('done');
+    const lifecycle = `${start ? 'async function (done)' : 'function ()'} {\n${readSource(file)}\n}`;
+    const run = new Function(...args, `return (${lifecycle})${start ? '(done)' : '()'};`);
     const noop = () => {};
     const node = { id: file.replace(/\.(init|stop)\.js$/, '.js'), name: file, log: noop, warn: error, error, debug: noop, trace: noop, status: noop, send: noop };
-    return () => run(node, context, fixedDate(now), setInterval, clearInterval, ...Object.values(modules));
+    return start
+        ? done => run(node, context, fixedDate(now), setInterval, clearInterval, ...Object.values(modules), done)
+        : () => run(node, context, fixedDate(now), setInterval, clearInterval, ...Object.values(modules));
 }
 
 function loadNode(file, sourceText, flow = store(), modules = {}) {

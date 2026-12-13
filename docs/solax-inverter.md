@@ -43,6 +43,12 @@ it holds **0 W** to prevent autonomous charging and discharging while remaining 
 not the all-zero release. Off/Test, stale or offline inverter telemetry, or leaving Self Use
 releases an outstanding lease; if a release cannot reach the inverter, the timeout is the fallback.
 
+The SolaX page's supervised restart requires explicit confirmation, releases remote control, pauses
+normal control writes, and then uses only the allow-listed FC06 unlock (`0x00=2014`) and System Off/On
+register (`0x1C=0/1`) writes. It is rate-limited to one restart per 10 minutes and keeps recovery status
+in the durable journal. Confirmation uses the same existing dashboard access/trust boundary as the
+SolaX On/Off/Test controls; it is an accidental-operation guard, not separate operator authorization.
+
 A true low-power wait state is not implemented. Manual/stop mode changes write EEPROM settings
 and block remote control (SX6 run 4); a different wait strategy needs a supervised bench test (SX10).
 

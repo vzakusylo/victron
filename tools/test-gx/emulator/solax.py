@@ -3,25 +3,60 @@ import socketserver
 import struct
 import threading
 import time
+import uuid
 
 
 class Fixture:
     def __init__(self):
         self.lock = threading.Lock()
         self.use_mode = 0
+        self.system_on = True
+        self.on_attempted = False
         self.soc = 77
         self.battery_decivolts = 3787
         self.offline = False
+        self.hold_off_after_on = False
         self.target = 0
         self.until = 0
         self.last = None
         self.count = 0
+        self.write_sequence = 0
+        self.write_epoch = uuid.uuid4().hex
         self.history = []
+        self.write_history = []
+        self.rejected_write_sequence = 0
+        self.rejected_write_epoch = uuid.uuid4().hex
+        self.rejected_write_history = []
+        self.event_sequence = 0
+        self.event_epoch = uuid.uuid4().hex
+        self.event_history = []
+
+    def reset(self):
+        with self.lock:
+            self.use_mode = 0
+            self.system_on = True
+            self.on_attempted = False
+            self.soc = 77
+            self.battery_decivolts = 3787
+            self.offline = False
+            self.hold_off_after_on = False
+            self.target = 0
+            self.until = 0
+            self.last = None
+            self.count = 0
+            self.write_epoch = uuid.uuid4().hex
+            self.history.clear()
+            self.write_history.clear()
+            self.rejected_write_epoch = uuid.uuid4().hex
+            self.rejected_write_history.clear()
+            self.event_sequence = 0
+            self.event_epoch = uuid.uuid4().hex
+            self.event_history.clear()
 
     def configure(self, body):
         bounds = {'soc': 100, 'batteryDecivolts': 65535}
         if not isinstance(body, dict) or any(
-                not (type(value) is bool if key in ('manual', 'offline')
+                not (type(value) is bool if key in ('manual', 'offline', 'holdOffAfterOn')
                      else key in bounds and type(value) is int and 0 <= value <= bounds[key])
                 for key, value in body.items()):
             raise ValueError('invalid synthetic SolaX options')
@@ -30,6 +65,8 @@ class Fixture:
                 self.use_mode = 3 if body['manual'] else 0
             if 'offline' in body:
                 self.offline = body['offline']
+            if 'holdOffAfterOn' in body:
+                self.hold_off_after_on = body['holdOffAfterOn']
             if 'soc' in body:
                 self.soc = body['soc']
             if 'batteryDecivolts' in body:
@@ -38,7 +75,35 @@ class Fixture:
     def snapshot(self):
         with self.lock:
             return dict(count=self.count, last=self.last, history=self.history[-4:],
-                        target=self.target if time.monotonic() < self.until else 0)
+                        target=self.target if time.monotonic() < self.until else 0,
+                        writeSequence=self.write_sequence, writeEpoch=self.write_epoch,
+                        writeHistory=self.write_history[-200:],
+                        rejectedWriteSequence=self.rejected_write_sequence,
+                        rejectedWriteEpoch=self.rejected_write_epoch,
+                        rejectedWriteHistory=self.rejected_write_history[-200:],
+                        eventSequence=self.event_sequence, eventEpoch=self.event_epoch,
+                        eventHistory=self.event_history[-500:],
+                        systemOn=self.system_on, holdOffAfterOn=self.hold_off_after_on,
+                        useMode=self.use_mode, offline=self.offline)
+
+    def record_event(self, item):
+        self.event_sequence += 1
+        self.event_history.append(dict(eventSequence=self.event_sequence, **item))
+        del self.event_history[:-500]
+
+    def record_write(self, item):
+        self.write_sequence += 1
+        at = time.monotonic()
+        self.write_history.append(dict(sequence=self.write_sequence, at=at, **item))
+        del self.write_history[:-200]
+        self.record_event(dict(kind='write', at=at, **item))
+
+    def record_rejected_write(self, fc, address, value):
+        self.rejected_write_sequence += 1
+        item = dict(sequence=self.rejected_write_sequence, fc=fc, address=address, value=value)
+        self.rejected_write_history.append(item)
+        del self.rejected_write_history[:-200]
+        self.record_event(dict(kind='rejected-write', fc=fc, address=address))
 
     def exchange(self, pdu):
         with self.lock:
@@ -50,6 +115,7 @@ class Fixture:
                 watts = struct.unpack('<i', struct.pack('<HH', *words[2:4]))[0]
                 if any(words) and (not -500 <= watts <= 0 or words[:2] != (1, 1)
                         or words[4:] != (0, 0, 30, 0, 0, 0, 0, 0, 30)):
+                    self.record_rejected_write(fc, address, None)
                     return bytes((fc | 128, 3))
                 now = time.monotonic()
                 self.target, self.until = watts, now + (30 if any(words) else 0)
@@ -57,10 +123,23 @@ class Fixture:
                 self.last = watts
                 self.history.append(dict(watts=watts, at=now))
                 del self.history[:-4]
+                self.record_write(dict(fc=16, address=address, target=watts, release=not any(words)))
                 return pdu[:5]
+            if fc == 6 and len(pdu) == 5:
+                value = count
+                if (address, value) not in ((0x00, 2014), (0x1c, 0), (0x1c, 1)):
+                    self.record_rejected_write(fc, address, value)
+                    return bytes((fc | 128, 3))
+                self.record_write(dict(fc=6, address=address, value=value))
+                if address == 0x1c:
+                    self.system_on = value == 1
+                    self.on_attempted = value == 1
+                return pdu
             leased = time.monotonic() < self.until
             if (fc, address, count) == (4, 0, 0x26):
-                values = {0: 2312, 1: 8, 2: 190, 7: 5002, 8: 15, 9: 20 if leased else 2,
+                run_mode = 0 if not self.system_on or self.hold_off_after_on and self.on_attempted else 20 if leased else 2
+                self.record_event(dict(kind='telemetry', fc=fc, address=address, runMode=run_mode))
+                values = {0: 2312, 1: 8, 2: 190, 7: 5002, 8: 15, 9: run_mode,
                           0x14: self.battery_decivolts, 0x15: 0xfff5, 0x16: 0xfe43,
                           0x1c: self.soc, 0x24: 15, 0x25: 15}
             elif (fc, address, count) == (4, 0x100, 14):
@@ -70,6 +149,8 @@ class Fixture:
             elif (fc, address, count) == (3, 0x8b, 7):
                 values = {0: self.use_mode, 5: 30, 6: 30}
             else:
+                if fc in (5, 6, 15, 16, 22, 23):
+                    self.record_rejected_write(fc, address, count)
                 return bytes((fc | 128, 2))
             return bytes((fc, count * 2)) + struct.pack(f'>{count}H', *(values.get(i, 0) for i in range(count)))
 

@@ -9,6 +9,7 @@ const {
     preserveSettings, SETTINGS_FILES, fileBridgeSource, ScenarioCleanupError, assertFunctionHashes
 } = require('../tools/test-gx/scenario-state');
 const { runScenario } = require('../tools/test-gx/run-scenarios');
+const { fixtureFiles } = require('../tools/test-gx/build-fixture');
 
 test('function hashes reject byte changes, missing nodes, hooks and extra functions', () => {
     const original = [
@@ -22,6 +23,34 @@ test('function hashes reject byte changes, missing nodes, hooks and extra functi
         [{ ...original[0], initialize: 'context.set("test", 1);' }, original[1]],
         [...original, { id: 'unremoved-helper', type: 'function', func: 'return msg;' }]
     ]) assert.throws(() => assertFunctionHashes(changed, original), /function hash mismatch/);
+});
+
+test('integrity check rejects SolaX target and synthetic Tuya identity mutations', () => {
+    const source = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'flows.json'), 'utf8'));
+    const fixture = JSON.parse(fixtureFiles().get('nodered/.node-red/flows.json'));
+    assert.doesNotThrow(() => assertFunctionHashes(fixture, source));
+    for (const [name, value] of [['VICTRON_SOLAX_HOST', 'other-host'], ['VICTRON_SOLAX_UNIT', 2]]) {
+        const changed = structuredClone(fixture);
+        const solax = source.find(node => node.type === 'function' && node.id === 'solax-model');
+        const tab = changed.find(node => node.type === 'tab' && node.id === solax.z);
+        tab.env.find(entry => entry.name === name).value = value;
+        assert.throws(() => assertFunctionHashes(changed, source), /synthetic host venus and unit 1/);
+    }
+    const changedIdentity = structuredClone(fixture);
+    const adapter = changedIdentity.find(node => node.id === 'hp-tuya-pump-01');
+    adapter.func = adapter.func.replace('test-only-pump', 'unexpected-device');
+    assert.throws(() => assertFunctionHashes(changedIdentity, source), /function hash mismatch/);
+    for (const [id, mutate] of [
+        ['solax-clock', node => { node.props[0].v = 'unexpected-route'; }],
+        ['solax-page', node => { node.wires = [[]]; }]
+    ]) {
+        const changed = structuredClone(fixture);
+        mutate(changed.find(node => node.id === id));
+        assert.throws(() => assertFunctionHashes(changed, source), new RegExp(`SolaX ${id} wiring`));
+    }
+    const changedBroker = structuredClone(fixture);
+    changedBroker.find(node => node.type === 'mqtt-broker').broker = 'unexpected.example';
+    assert.throws(() => assertFunctionHashes(changedBroker, source), /synthetic mosquitto:1883/);
 });
 
 test('settings snapshots restore file bytes and context before deleting and checking the temporary flow', async () => {
@@ -61,7 +90,7 @@ test('settings snapshots restore file bytes and context before deleting and chec
     }
 });
 
-test('settings snapshots preserve an initially absent heat-pump context without injecting defaults', async () => {
+test('settings snapshots refuse to inject when startup leaves the heat-pump context absent', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'test-gx-state-absent-'));
     const files = Object.fromEntries(SETTINGS_FILES.map(file => [file, { exists: false }]));
     const calls = [];
@@ -79,13 +108,12 @@ test('settings snapshots preserve an initially absent heat-pump context without 
         if (method === 'DELETE') active = false;
     };
     try {
-        const saved = await preserveSettings(request, async () => {}, { backupDirectory: root });
-        assert.deepEqual(JSON.parse(fs.readFileSync(saved.backupPath, 'utf8')), { files });
-        await saved.restore();
-        assert.ok(calls.some(call => call.body?.action === 'restore'));
+        await assert.rejects(preserveSettings(request, async () => {}, { backupDirectory: root }),
+            /Cannot safely preserve an absent heat-pump settings context/);
         assert.equal(calls.some(call => call.route.startsWith('/inject/')), false);
+        assert.equal(calls.some(call => call.route === '/flow'), true);
+        assert.equal(calls.some(call => call.method === 'DELETE'), true);
         assert.equal(active, false);
-        assert.equal(calls.at(-1).route, '/flows');
     } finally {
         fs.rmSync(root, { recursive: true, force: true });
     }

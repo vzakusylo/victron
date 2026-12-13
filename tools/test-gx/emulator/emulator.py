@@ -8,6 +8,7 @@
 #   com.victronenergy.settings       left to localsettings; the flow's writes to it are recorded
 #
 # HTTP API (port 8081):
+#   GET  /identity                    identifies this synthetic Test GX emulator
 #   GET  /state                       inputs, computed values, faults
 #   GET  /writes?since=<ts>           what the flow wrote (D-Bus outputs): [{ts, service, path, value}]
 #   POST /set   {"path": "soc", "value": 35}       input (pv_w, load_w, soc, ...) or forced output (grid_w, batt_v, batt_a)
@@ -433,6 +434,8 @@ class Api(BaseHTTPRequestHandler):
         with lock:
             if not ready:
                 return self._send(503, dict(error='starting'))
+            if url.path == '/identity':
+                return self._send(200, dict(kind='test-gx-solax-emulator', version=1))
             if url.path == '/state':
                 now = time.time()
                 return self._send(200, dict(inputs=state, computed=computed, forced=forced, failed=failed, now=now,
@@ -469,7 +472,11 @@ class Api(BaseHTTPRequestHandler):
                     with lock:
                         if not ready:
                             return self._send(503, dict(error='starting'))
-                    reset_outputs()
+                        failed.clear()
+                        for name in SERVICES:
+                            if name not in services:
+                                build(name)
+                        reset_outputs()
             if self.path == '/mqtt':
                 with lock:
                     if not ready:
@@ -518,6 +525,8 @@ class Api(BaseHTTPRequestHandler):
                     else:
                         raise KeyError('mode must be invalid, offline or ok')
                 elif self.path == '/reset':
+                    from solax import fixture
+                    fixture.reset()
                     state.clear()
                     state.update(DEFAULTS)
                     forced.clear()

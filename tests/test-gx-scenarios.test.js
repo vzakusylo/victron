@@ -5,13 +5,16 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 const { spawnSync } = require('node:child_process');
 const {
     ScenarioAssertionError,
+    ScenarioFixtureError,
     assertWrites,
     assertLog,
     assertView,
     createAdmin,
+    createApi,
     logSnapshot,
     newLogEvents,
     faketimeRate,
@@ -23,13 +26,32 @@ const {
     runScenario: runWithAdmin,
     runScenarios: runAllWithAdmin,
     trivialScenario,
-    validateScenario
+    validateScenario,
+    solaxWriteHistorySince,
+    solaxEventHistorySince,
+    solaxRejectedWritesSince,
+    assertSolaxRestartTrace,
+    assertNoSolaxStartupOff,
+    solaxCursor,
+    assertSolaxLeaseRefresh,
+    assertSolaxFc06AllowList,
+    assertSolaxFc06RestartScope,
+    assertSolaxFixtureIsolation,
+    localHttpPort,
+    solaxHistoryMetrics,
+    solaxRunMode2BeforeHold,
+    waitForSolaxRestart
 } = require('../tools/test-gx/run-scenarios.js');
+const { preserveSettings, assertNoTemporaryFlows } = require('../tools/test-gx/scenario-state');
 const { loadNode } = require('./harness');
 const { GATED_INJECTS, GATE_SUFFIX, TICK_COUNT_KEY } = require('../tools/test-gx/tick-gate');
-const isolatedOptions = options => ({ ...options, admin: { verifyDeployed: async () => {}, ...options?.admin } });
+const isolatedOptions = options => ({ stopNodeRed: async () => {}, testOnlyAllowMockedSolax: true, ...options,
+    admin: { verifyDeployed: async () => {}, ...options?.admin } });
 const runScenario = (scenario, options) => runWithAdmin(scenario, isolatedOptions(options));
 const runScenarios = (scenarios, options) => runAllWithAdmin(scenarios, isolatedOptions(options));
+const solaxSnapshot = (overrides = {}) => ({ count: 0, history: [], writeSequence: 0, writeEpoch: 'test', writeHistory: [],
+    eventSequence: 0, eventEpoch: 'test', eventHistory: [], rejectedWriteSequence: 0, rejectedWriteEpoch: 'test',
+    rejectedWriteHistory: [], systemOn: true, holdOffAfterOn: false, useMode: 0, offline: false, ...overrides });
 
 test('scenario YAML parser handles nested maps, sequences, quoted values and comments', () => {
     const parsed = parseYaml(`
@@ -60,6 +82,9 @@ test('scenario YAML parser rejects duplicate keys, tab indentation and malformed
     assert.throws(() => parseYaml('name: one\nname: two'), /duplicate key/);
     assert.throws(() => parseYaml('name: one\n\tfaketime: now'), /tabs are not supported/);
     assert.throws(() => parseYaml('values: [one, two]'), /inline collections must be JSON/);
+    assert.throws(() => parseYaml('name: safe\n__proto__: {"polluted":true}'), /unsafe mapping key __proto__/);
+    assert.throws(() => parseYaml('name: safe\nchild:\n  constructor: value'), /unsafe mapping key constructor/);
+    assert.equal({}.polluted, undefined);
 });
 
 test('faketime and when durations are validated and converted', () => {
@@ -75,6 +100,403 @@ test('scenario settings reject unsupported fields and rule modes', () => {
     assert.throws(() => validateScenario({ ...scenario, settings: { master: true, modes: {}, unsupported: {} } }), /known rule modes/);
     assert.throws(() => validateScenario({ ...scenario, settings: { master: true, modes: { hp_er03_restart: 'invalid' } } }), /known rule modes/);
     assert.throws(() => validateScenario({ ...scenario, settings: { master: true, modes: {}, heatCurve: { p23: 41, p24: 4 } } }), /valid p23 and p24/);
+});
+
+test('SolaX restart scenario actions require boolean intent and an observed SolaX result', () => {
+    const scenario = { name: 'restart', faketime: '@2026-11-16 12:00:00', steps: [{ when: '1s', solaxRestart: true,
+        expect: { solax: [{ path: 'status.restart.status', equals: 'done' }] } }] };
+    assert.doesNotThrow(() => validateScenario(scenario));
+    assert.throws(() => validateScenario({ ...scenario, steps: [{ ...scenario.steps[0], solaxRestart: 'yes' }] }), /solaxRestart/);
+    assert.throws(() => validateScenario({ ...scenario, steps: [{ when: '1s', solaxRestart: true,
+        expect: { writes: [] } }] }), /solaxRestart/);
+    assert.throws(() => validateScenario({ ...scenario, steps: [{ when: '1s', solaxMode: 'On', expect: { writes: [] } }] }),
+        /SolaX actions require a nonempty expect\.solax/);
+    assert.throws(() => validateScenario({ ...scenario, steps: [{ when: '1s', solaxFixture: { offline: true },
+        expect: { writes: [] } }] }), /SolaX actions require a nonempty expect\.solax/);
+    assert.throws(() => validateScenario({ ...scenario, steps: [{ when: '1s', solaxMode: 'Restart',
+        expect: { solax: [{ path: 'status.online', equals: true }] } }] }), /solaxMode must be Off, Test, or On/);
+});
+
+test('SolaX expectations require exactly one supported comparison', () => {
+    const scenario = expect => ({ name: 'SolaX checks', faketime: '@2026-11-16 12:00:00',
+        steps: [{ when: '0s', expect: { solax: [expect] } }] });
+    assert.doesNotThrow(() => validateScenario(scenario({ path: 'status.targetW', greaterThan: 1 })));
+    assert.doesNotThrow(() => validateScenario(scenario({ path: 'writeHistory.0.fc', equals: 6 })));
+    for (const item of [
+        { path: 'status.targetW', equals: 0, lessThan: 1 },
+        { path: 'status.targetW', lessThan: Infinity },
+        { path: 'status..targetW', equals: 0 },
+        { path: 'status.targetW', greaterThan: 0, unknown: true }
+    ]) assert.throws(() => validateScenario(scenario(item)), /expect\.solax/);
+    const waiting = { name: 'SolaX wait', faketime: '@2026-11-16 12:00:00', steps: [
+        { when: '0s', expect: { solax: [{ path: 'status.restart.status', equals: 'running' }] }, solaxRestart: true },
+        { when: '0s', expect: { solax: [{ path: 'status.restart.status', equals: 'done' }] },
+            waitForSolaxRestart: { status: 'done', timeout: '30s' } }
+    ] };
+    assert.doesNotThrow(() => validateScenario(waiting));
+    assert.throws(() => validateScenario({ ...waiting, steps: [waiting.steps[0], {
+        ...waiting.steps[1], waitForSolaxRestart: { status: 'running', timeout: '30s' }
+    }] }), /waitForSolaxRestart/);
+});
+
+test('SolaX restart trace requires an exact FC06 sequence and Normal telemetry before control resumes', () => {
+    const writes = [
+        { at: 0, fc: 16, address: 0x7c, release: true },
+        { at: 0.001, fc: 6, address: 0, value: 2014 },
+        { at: 0.002, fc: 6, address: 0x1c, value: 0 },
+        { at: 10.002, fc: 6, address: 0, value: 2014 },
+        { at: 10.002, fc: 6, address: 0x1c, value: 1 },
+        { at: 10.003, fc: 16, address: 0x7c, release: false }
+    ];
+    const events = [
+        ...writes.slice(0, 5).map((write, index) => ({ eventSequence: index + 1, kind: 'write', ...write })),
+        { eventSequence: 6, kind: 'telemetry', runMode: 2 },
+        { eventSequence: 7, kind: 'write', ...writes[5] }
+    ];
+    assert.doesNotThrow(() => assertSolaxRestartTrace(events, writes));
+    assert.equal(solaxRunMode2BeforeHold(events), true);
+    assert.throws(() => assertSolaxRestartTrace([...events, { eventSequence: 8, kind: 'write', fc: 6, address: 0x1c, value: 0 }],
+        [...writes, { fc: 6, address: 0x1c, value: 0 }]), /Unexpected SolaX FC06 restart trace/);
+    const tooShort = writes.map((write, index) => index === 4 ? { ...write, at: 10.001 } : write);
+    assert.throws(() => assertSolaxRestartTrace(events, tooShort), /Off for at least 10 seconds/);
+    const notReleasedAtOff = [...events.slice(0, 1), { eventSequence: 2, kind: 'write', fc: 16, release: false }, ...events.slice(1)];
+    assert.throws(() => assertSolaxRestartTrace(notReleasedAtOff, writes), /release control before Off/);
+    const unlockBeforeRelease = [events[1], ...events.slice(2)].map((event, index) => ({
+        ...event, eventSequence: index + 1
+    }));
+    unlockBeforeRelease.splice(1, 0, { ...events[0], eventSequence: 2 });
+    assert.throws(() => assertSolaxRestartTrace(unlockBeforeRelease, writes), /release control before Off/);
+    assert.equal(solaxRunMode2BeforeHold([...events.filter(event => event.kind !== 'telemetry'),
+        { eventSequence: 8, kind: 'telemetry', runMode: 2 }]), false);
+});
+
+test('SolaX startup audit rejects accepted and rejected System Off writes', () => {
+    const baseline = solaxCursor(solaxSnapshot());
+    assert.doesNotThrow(() => assertNoSolaxStartupOff(solaxSnapshot(), baseline));
+    assert.throws(() => assertNoSolaxStartupOff(solaxSnapshot({ writeSequence: 1,
+        writeHistory: [{ sequence: 1, fc: 6, address: 0x1c, value: 0 }] }), baseline),
+    /System Off during Node-RED startup/);
+    assert.throws(() => assertNoSolaxStartupOff(solaxSnapshot({ rejectedWriteSequence: 1,
+        rejectedWriteHistory: [{ sequence: 1, fc: 6, address: 0x1c, value: 0 }] }), baseline),
+    /System Off during Node-RED startup/);
+});
+
+test('SolaX resumed control refreshes the bounded lease before it expires', () => {
+    assert.doesNotThrow(() => assertSolaxLeaseRefresh([
+        { at: 10, fc: 16, address: 0x7c, target: 0, release: false },
+        { at: 20, fc: 16, address: 0x7c, target: 0, release: false },
+        { at: 21, fc: 16, address: 0x7c, release: true },
+        { at: 100, fc: 16, address: 0x7c, target: -500, release: false },
+        { at: 110, fc: 16, address: 0x7c, target: -500, release: false }
+    ]));
+    assert.throws(() => assertSolaxLeaseRefresh([
+        { at: 10, fc: 16, address: 0x7c, release: true },
+        { at: 20, fc: 16, address: 0x7c, target: -500, release: false },
+        { at: 50, fc: 16, address: 0x7c, target: -500, release: false }
+    ]), /30-second expiry/);
+});
+
+test('SolaX restart page handlers require confirmation and emit the expected dashboard action', () => {
+    const templatePath = path.join(__dirname, '..', '78 SolaX inverter page.html');
+    const template = fs.readFileSync(templatePath, 'utf8');
+    const script = template.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+    assert.ok(script, 'SolaX page script is present');
+    assert.match(template, /ng-click="solaxRestart\(\)"/);
+    assert.match(template, /ng-click="solaxRestartAcknowledge\(\)"/);
+    assert.match(template, /ng-disabled="!s\.restartCanStart"/);
+    assert.match(template, /ng-disabled="!s\.restartCanAcknowledge"/);
+    const sent = [];
+    let confirmed = true;
+    const scope = { send: message => sent.push(JSON.parse(JSON.stringify(message))), $watch() {} };
+    vm.runInNewContext(script, { scope, window: { confirm: () => confirmed }, Intl, Date });
+
+    scope.solaxRestart();
+    assert.deepEqual(sent, [{ topic: 'solax-restart-ui', payload: { confirmed: true } }]);
+    confirmed = false;
+    scope.solaxRestart();
+    scope.solaxRestartAcknowledge();
+    assert.equal(sent.length, 1);
+    confirmed = true;
+    scope.solaxRestartAcknowledge();
+    assert.deepEqual(sent.at(-1), { topic: 'solax-restart-ack-ui', payload: { confirmed: true } });
+});
+
+test('SolaX fixture isolation checks the selected internal Compose project and emulator identity', async t => {
+    const previousOverride = process.env.TEST_GX_COMPOSE_OVERRIDE;
+    const previousProject = process.env.TEST_GX_COMPOSE_PROJECT;
+    process.env.TEST_GX_COMPOSE_OVERRIDE = 'docker-compose.fixture.yml';
+    process.env.TEST_GX_COMPOSE_PROJECT = 'fixture-project';
+    t.after(() => {
+        if (previousOverride === undefined) delete process.env.TEST_GX_COMPOSE_OVERRIDE;
+        else process.env.TEST_GX_COMPOSE_OVERRIDE = previousOverride;
+        if (previousProject === undefined) delete process.env.TEST_GX_COMPOSE_PROJECT;
+        else process.env.TEST_GX_COMPOSE_PROJECT = previousProject;
+    });
+    const config = {
+        networks: { default: { internal: true }, 'fixture-ingress': {} },
+        services: {
+            nodered: { networks: { default: {} }, ports: [], environment: {
+                VICTRON_SOLAX_HOST: 'venus', NODE_RED_DBUS_ADDRESS: 'venus:3000'
+            } },
+            venus: { networks: { default: {} }, ports: [] },
+            'fixture-gateway': { networks: { default: {}, 'fixture-ingress': {} } }
+        }
+    };
+    const liveContainers = project => [
+        { Project: project, Service: 'nodered', State: 'running', Networks: `${project}_default`,
+            Publishers: [{ TargetPort: 1880, PublishedPort: 0, URL: '', Protocol: 'tcp' }] },
+        { Project: project, Service: 'venus', State: 'running', Networks: `${project}_default`,
+            Publishers: [{ TargetPort: 502, PublishedPort: 0, URL: '', Protocol: 'tcp' }] },
+        { Project: project, Service: 'fixture-gateway', State: 'running',
+            Networks: `${project}_default,${project}_fixture-ingress`, Publishers: [
+                { TargetPort: 1881, PublishedPort: 1881, URL: '127.0.0.1', Protocol: 'tcp' },
+                { TargetPort: 8081, PublishedPort: 8081, URL: '127.0.0.1', Protocol: 'tcp' }
+            ] }
+    ];
+    const makeOptions = (composeConfig = config, identity = { kind: 'test-gx-solax-emulator', version: 1 }, liveOverride) => {
+        const calls = [];
+        const compose = (args, { project }) => {
+            calls.push([args, project]);
+            if (args[0] === 'config') return JSON.stringify(composeConfig);
+            if (args[0] === 'ps') return JSON.stringify(liveOverride || liveContainers(project));
+            return '';
+        };
+        return { calls, compose, api: { getIdentity: async () => identity } };
+    };
+    const valid = makeOptions();
+    await assertSolaxFixtureIsolation({ ...valid, baseUrl: 'http://127.0.0.1:8081', adminUrl: 'http://127.0.0.1:1881' });
+    assert.equal(valid.calls[0][1], 'fixture-project');
+
+    const exposed = makeOptions({ ...config, services: { ...config.services,
+        nodered: { ...config.services.nodered, networks: { default: {}, external: {} } } } });
+    await assert.rejects(assertSolaxFixtureIsolation({ ...exposed, baseUrl: 'http://127.0.0.1:8081',
+        adminUrl: 'http://127.0.0.1:1881' }), /not the isolated synthetic Test GX fixture/);
+    assert.equal(exposed.calls.length, 1);
+
+    const wrongIdentity = makeOptions(config, { kind: 'other-emulator', version: 1 });
+    await assert.rejects(assertSolaxFixtureIsolation({ ...wrongIdentity, baseUrl: 'http://127.0.0.1:8081',
+        adminUrl: 'http://127.0.0.1:1881' }), /did not identify the synthetic SolaX emulator/);
+
+    const publishedNodeRedPort = liveContainers('fixture-project');
+    publishedNodeRedPort[0].Publishers.push({ TargetPort: 1880, PublishedPort: 1881, URL: '127.0.0.1', Protocol: 'tcp' });
+    const leakedPort = makeOptions(config, undefined, publishedNodeRedPort);
+    await assert.rejects(assertSolaxFixtureIsolation({ ...leakedPort, baseUrl: 'http://127.0.0.1:8081',
+        adminUrl: 'http://127.0.0.1:1881' }), /Only the selected fixture gateway may publish Test GX ports/);
+
+    const wrongProject = makeOptions(config, undefined, [
+        { Project: 'other-project', Service: 'nodered', State: 'running', Networks: 'fixture-project_default' },
+        { Project: 'other-project', Service: 'venus', State: 'running', Networks: 'fixture-project_default' },
+        { Project: 'other-project', Service: 'fixture-gateway', State: 'running',
+            Networks: 'fixture-project_default,fixture-project_fixture-ingress', Publishers: [] }
+    ]);
+    await assert.rejects(assertSolaxFixtureIsolation({ ...wrongProject, project: 'fixture-project',
+        baseUrl: 'http://127.0.0.1:8081', adminUrl: 'http://127.0.0.1:1881' }), /must all be running/);
+});
+
+test('SolaX fixture endpoints require IPv4 loopback and reject redirects', async () => {
+    assert.equal(localHttpPort('http://127.0.0.1:8081', 'Test GX API'), 8081);
+    assert.throws(() => localHttpPort('http://[::1]:8081', 'Test GX API'), /HTTP loopback URL/);
+    const api = createApi('http://127.0.0.1:8081', async (_url, options) => {
+        assert.equal(options.redirect, 'error');
+        throw Error('redirect blocked');
+    });
+    await assert.rejects(api.getIdentity(), /redirect blocked/);
+    const admin = createAdmin('http://127.0.0.1:1881', async (_url, options) => {
+        assert.equal(options.redirect, 'error');
+        throw Error('redirect blocked');
+    });
+    await assert.rejects(admin.ready(), /redirect blocked/);
+});
+
+test('direct SolaX scenario callers cannot bypass fixture isolation with partial clients', async () => {
+    const scenario = { name: 'direct partial SolaX clients', faketime: '@2026-11-16 12:00:00',
+        steps: [{ when: '0s', settle: '0s', solaxRestart: true,
+            expect: { solax: [{ path: 'status.restart.status', equals: 'done' }] } }] };
+    let mutations = 0;
+    await assert.rejects(runWithAdmin(scenario, {
+        waitReady: false,
+        setFaketime: async () => { mutations++; },
+        api: { getIdentity: async () => ({ kind: 'test-gx-solax-emulator', version: 1 }), post: async () => { mutations++; } },
+        admin: { verifyDeployed: async () => {}, solaxRestart: async () => { mutations++; } },
+        compose: () => JSON.stringify({})
+    }), /isolated synthetic Test GX fixture|fixture Compose override/);
+    assert.equal(mutations, 0);
+});
+
+test('SolaX history metrics tolerate a single sample and report the last interval', () => {
+    assert.deepEqual(solaxHistoryMetrics([{ at: 10, watts: 500 }]), { previousW: undefined, intervalS: undefined });
+    assert.deepEqual(solaxHistoryMetrics([{ at: 10, watts: 500 }, { at: 13, watts: 600 }]),
+        { previousW: 500, intervalS: 3 });
+});
+
+test('SolaX FC06 write auditing applies the allow-list to every scenario', () => {
+    assert.doesNotThrow(() => assertSolaxFc06AllowList([
+        { fc: 16, address: 0x7c },
+        { fc: 6, address: 0, value: 2014 },
+        { fc: 6, address: 0x1c, value: 0 },
+        { fc: 6, address: 0x1c, value: 1 }
+    ]));
+    assert.throws(() => assertSolaxFc06AllowList([{ fc: 6, address: 0x1c, value: 2 }]),
+        /Unexpected SolaX FC06 writes/);
+    assert.doesNotThrow(() => assertSolaxFc06RestartScope([], undefined));
+    assert.throws(() => assertSolaxFc06RestartScope([{ sequence: 1, fc: 6, address: 0, value: 2014 }], undefined),
+        /outside the requested restart window/);
+    assert.doesNotThrow(() => assertSolaxFc06RestartScope([
+        { sequence: 11, fc: 6, address: 0, value: 2014 }
+    ], 10));
+    assert.throws(() => assertSolaxFc06RestartScope([
+        { sequence: 10, fc: 6, address: 0, value: 2014 }
+    ], 10), /outside the requested restart window/);
+});
+
+test('SolaX rejected-write cursor detects policy violations and history truncation', () => {
+    const baseline = { rejectedWriteSequence: 5, rejectedWriteEpoch: 'before' };
+    const snapshot = { rejectedWriteSequence: 6, rejectedWriteEpoch: 'before',
+        rejectedWriteHistory: [{ sequence: 6, fc: 6, address: 0x1c, value: 2 }] };
+    assert.deepEqual(solaxRejectedWritesSince(snapshot, baseline, true), snapshot.rejectedWriteHistory);
+    assert.throws(() => solaxRejectedWritesSince({ ...snapshot, rejectedWriteHistory: [] }, baseline, true), /incomplete or was trimmed/);
+});
+
+test('SolaX restart completion wait polls until the terminal state', async () => {
+    const statuses = ['running', 'running', 'done'];
+    let waits = 0;
+    await waitForSolaxRestart({ readContext: async () => ({ restart: { status: statuses.shift() } }) },
+        1000, async () => { waits++; });
+    assert.equal(waits, 2);
+    let holds = 0;
+    await waitForSolaxRestart({ readContext: async () => ({ restart: { status: 'done' } }) }, 1000,
+        async () => { waits++; }, async () => ++holds > 1);
+    assert.equal(holds, 2);
+    await assert.rejects(waitForSolaxRestart({ readContext: async () => ({ restart: { status: 'failed' } }) },
+        1000, async () => {}), /reported failure/);
+    await assert.rejects(waitForSolaxRestart({ readContext: async () => ({ restart: { status: 'done' } }) },
+        10, async () => {}, async () => { await new Promise(resolve => setTimeout(resolve, 20)); return true; }),
+    /did not complete within 10 ms/);
+});
+
+test('temporary Rooms action flows use the shared cleanup label', async () => {
+    const nodes = [{ id: 'rooms-action', type: 'tab', label: 'Temporary Test GX scenario Rooms action' }];
+    await assert.rejects(assertNoTemporaryFlows(async (method, route) => {
+        assert.equal(method, 'GET');
+        assert.equal(route, '/flows');
+        return nodes;
+    }), /Temporary Test GX flows remain deployed/);
+});
+
+test('a cleanup SolaX target integrity failure leaves Node-RED stopped', async () => {
+    const calls = [];
+    let verifies = 0;
+    let injections = 0;
+    let cleanupModes = 0;
+    const scenario = { name: 'bad recreated SolaX target', faketime: '@2026-11-16 12:00:00',
+        steps: [{ when: '0s', settle: '0s', solaxRestart: true,
+            expect: { solax: [{ path: 'status.restart.status', equals: 'done' }] } }] };
+    await assert.rejects(runScenario(scenario, {
+        waitReady: false,
+        setFaketime: async value => calls.push(`clock:${value}`),
+        stopNodeRed: async () => calls.push('stop'),
+        api: { post: async (route, body) => calls.push(`post:${route}:${JSON.stringify(body)}`),
+            getSolax: async () => solaxSnapshot(), getWrites: async () => [] },
+        admin: {
+            verifyDeployed: async () => {
+                if (++verifies === 2) throw Error('deployed SolaX target mismatch');
+            },
+            solaxMode: async () => { cleanupModes++; },
+            solaxRestart: async () => { injections++; }
+        }
+    }), /deployed SolaX target mismatch/);
+    assert.equal(injections, 0);
+    assert.equal(cleanupModes, 0);
+    assert.ok(calls.indexOf('stop') < calls.findIndex(call => call.startsWith('post:/reset:')));
+    assert.ok(calls.lastIndexOf('clock:') < calls.findIndex(call => call.startsWith('post:/reset:')));
+    assert.equal(calls.filter(call => call.startsWith('clock:')).length, 1);
+});
+
+test('SolaX failure cleanup stops the writer before resetting an interrupted Off fixture', async () => {
+    const calls = [];
+    let fixture = solaxSnapshot();
+    const scenario = { name: 'fail immediately after System Off', faketime: '@2026-11-16 12:00:00',
+        steps: [{ when: '0s', settle: '0s', solaxRestart: true,
+            expect: { solax: [{ path: 'status.restart.status', equals: 'done' }] } }] };
+    await assert.rejects(runScenario(scenario, {
+        waitReady: false,
+        setFaketime: async value => calls.push(`clock:${value}`),
+        stopNodeRed: async () => calls.push('stop'),
+        api: {
+            post: async (route, body) => {
+                calls.push(`post:${route}:${JSON.stringify(body)}`);
+                if (route === '/reset') fixture = solaxSnapshot();
+            },
+            getSolax: async () => fixture,
+            getWrites: async () => []
+        },
+        admin: {
+            solaxMode: async mode => calls.push(`mode:${mode}`),
+            solaxRestart: async () => {
+                fixture = solaxSnapshot({
+                    count: 1, systemOn: false, holdOffAfterOn: true,
+                    writeSequence: 3, writeHistory: [
+                        { sequence: 1, fc: 16, address: 0x7c, release: true },
+                        { sequence: 2, fc: 6, address: 0, value: 2014 },
+                        { sequence: 3, fc: 6, address: 0x1c, value: 0 }
+                    ],
+                    eventSequence: 3, eventHistory: [
+                        { eventSequence: 1, kind: 'write', fc: 16, address: 0x7c, release: true },
+                        { eventSequence: 2, kind: 'write', fc: 6, address: 0, value: 2014 },
+                        { eventSequence: 3, kind: 'write', fc: 6, address: 0x1c, value: 0 }
+                    ]
+                });
+
+            },
+            readContext: async () => ({ restart: { status: 'running' } })
+        }
+    }), /status\.restart\.status expected "done", received "running"/);
+    const off = calls.findIndex(call => call === 'mode:Off');
+    const stop = calls.lastIndexOf('stop');
+    const reset = calls.findIndex((call, index) => index > stop && call.startsWith('post:/reset:'));
+    const restart = calls.lastIndexOf('clock:');
+    assert.ok(off >= 0 && off < stop && stop < reset && reset < restart, calls.join(', '));
+    assert.equal(fixture.systemOn, true);
+    assert.equal(fixture.holdOffAfterOn, false);
+    assert.equal(fixture.rejectedWriteHistory.length, 0);
+});
+
+test('failed controller reset verification prevents outer clock cleanup from restarting Node-RED', async () => {
+    const calls = [];
+    const simple = name => ({ name, faketime: '@2026-11-16 12:00:00',
+        steps: [{ when: '0s', settle: '0s', expect: { writes: [] } }] });
+    const unsafe = { ...simple('unsafe controller reset'), controller: { protection: {} },
+        observe: [{ service: 'settings', path: '/Settings/CGwacs/AcPowerSetPoint' }] };
+    const results = await runScenarios([simple('first'), unsafe, simple('must not run')], {
+        waitReady: false,
+        setFaketime: async value => calls.push(`clock:${value || 'restore'}`),
+        stopNodeRed: async () => calls.push('stop'),
+        api: {
+            post: async (route, body) => calls.push(`post:${route}:${JSON.stringify(body)}`),
+            getState: async () => ({ outputs: [] }),
+            getWrites: async () => []
+        },
+        admin: { verifyDeployed: async () => {} }
+    });
+
+    assert.deepEqual(results.map(result => result.name), ['first', 'unsafe controller reset']);
+    assert.equal(results[1].status, 'fail');
+    assert.deepEqual(calls.filter(call => call.startsWith('clock:')), ['clock:@2026-11-16 12:00:00']);
+    assert.ok(calls.includes('stop'));
+});
+
+test('scenario admin sends a SolaX restart request through the injected clock', async () => {
+    let sent;
+    const admin = createAdmin('http://127.0.0.1:1881', async (url, options) => {
+        sent = { url, options };
+        return new Response('');
+    });
+    await admin.solaxRestart();
+    assert.equal(sent.url.pathname, '/inject/solax-clock');
+    assert.deepEqual(JSON.parse(sent.options.body), { __user_inject_props__: [
+        { p: 'topic', v: 'solax-restart-ui', vt: 'str' },
+        { p: 'payload', v: '{"confirmed":true}', vt: 'json' }
+    ] });
 });
 
 test('DHW scenario controls accept only boolean dashboard actions and finite cooldown seeds', () => {
@@ -102,6 +524,64 @@ test('write assertions compare write count, order and requested fields', () => {
     assert.throws(() => assertWrites([], [{ dps: '133' }], 'curve', 1), ScenarioAssertionError);
     assert.throws(() => assertWrites(actual, [{ dps: '134' }], 'curve', 1), /dps expected/);
     assert.throws(() => assertWrites([...actual, ...actual], [{ dps: '133' }], 'curve', 1), /expected 1 writes, received 2/);
+});
+
+test('SolaX history cursors reject resets, backwards sequences and truncated required records', () => {
+    const baseline = { writeSequence: 10, writeEpoch: 'before' };
+    assert.deepEqual(solaxWriteHistorySince({ writeSequence: 12, writeEpoch: 'before', writeHistory: [
+        { sequence: 11 }, { sequence: 12 }
+    ] }, baseline, true), [{ sequence: 11 }, { sequence: 12 }]);
+    assert.throws(() => solaxWriteHistorySince({ writeSequence: 12, writeEpoch: 'after', writeHistory: [] }, baseline, true),
+        error => error instanceof ScenarioFixtureError && /history was reset/.test(error.message));
+    assert.throws(() => solaxWriteHistorySince({ writeSequence: 9, writeEpoch: 'before', writeHistory: [] }, baseline, false),
+        /moved backwards/);
+    assert.throws(() => solaxWriteHistorySince({ writeSequence: 12, writeEpoch: 'before', writeHistory: [
+        { sequence: 12 }
+    ] }, baseline, true), error => error instanceof ScenarioFixtureError && /incomplete or was trimmed/.test(error.message));
+});
+
+test('an expected_fail scenario cannot hide a truncated SolaX fixture trace', async () => {
+    let reads = 0;
+    const scenario = { name: 'fixture trace integrity', faketime: '@2026-11-16 12:00:00',
+        expected_fail: 'BUG-SolaX-example', steps: [{ when: '0s', settle: '0s',
+            expect: { solax: [{ path: 'status.online', equals: true }] } }] };
+    const results = await runScenarios([scenario], {
+        waitReady: false,
+        setFaketime: async () => {},
+        restoreFaketime: false,
+        api: {
+            post: async () => {}, getWrites: async () => [],
+            getSolax: async () => ++reads <= 3 ? solaxSnapshot() : solaxSnapshot({
+                writeSequence: 2, writeHistory: [{ sequence: 2 }]
+            })
+        },
+        admin: { verifyDeployed: async () => {}, solaxMode: async () => {} }
+    });
+    assert.equal(results[0].status, 'fail');
+    assert.match(results[0].message, /SolaX write history is incomplete or was trimmed/);
+});
+
+test('scenario settings preservation refuses an absent context after bootstrap and removes its helper flow', async () => {
+    const calls = [];
+    let active = false;
+    const request = async (method, route) => {
+        calls.push({ method, route });
+        if (method === 'GET' && route === '/flows') return active
+            ? [{ type: 'tab', label: 'Temporary Test GX scenario state backup', id: 'temporary' }] : [];
+        if (method === 'POST' && route === '/flow') { active = true; return { id: 'temporary' }; }
+        if (method === 'GET' && route === '/flow/temporary') {
+            return { nodes: [{ id: 'restore', name: 'Restore scenario heat pump settings' }] };
+        }
+        if (method === 'GET' && route === '/context/node/hpa-fn-01/settings') {
+            return { format: 'undefined', msg: '(undefined)' };
+        }
+        if (method === 'DELETE' && route === '/flow/temporary') { active = false; return {}; }
+        throw Error(`Unexpected request ${method} ${route}`);
+    };
+    await assert.rejects(preserveSettings(request, async () => {}), /absent heat-pump settings context/);
+    assert.equal(calls.some(call => call.method === 'POST' && call.route === '/flow'), true);
+    assert.equal(calls.some(call => call.method === 'DELETE' && call.route === '/flow/temporary'), true);
+    assert.equal(active, false);
 });
 
 test('log and view assertions count new log events and read dotted view paths', () => {
@@ -357,7 +837,7 @@ test('SolaX assertions read the winning rule from the model decision', async () 
         } }]
     };
     const options = winner => ({
-        api: { post: async () => {}, getWrites: async () => [], getSolax: async () => ({ count: 0, history: [] }) },
+        api: { post: async () => {}, getWrites: async () => [], getSolax: async () => solaxSnapshot() },
         waitReady: false, setFaketime: async () => {}, wait: async () => {},
         admin: { solaxMode: async () => {}, readContext: async (scope, id, key) =>
             scope === 'node' && id === 'solax-model' && key === 'solaxRuntime' ? { decision: { winner } } : undefined }
@@ -630,9 +1110,10 @@ test('a hung scenario times out on its own and the run continues', async () => {
     const results = await runScenarios([hung, { ...hung, name: 'next' }], {
         api,
         waitReady: false,
-        setFaketime: async () => { if (first) { first = false; await new Promise(() => {}); } },
+        setFaketime: async () => { if (first) { first = false; await new Promise(resolve => setTimeout(resolve, 75)); } },
         restoreFaketime: false,
-        scenarioTimeoutMs: 50
+        scenarioTimeoutMs: 50,
+        cleanupGraceMs: 1000
     });
     assert.deepEqual(results.map(r => r.status), ['fail', 'pass']);
     assert.match(results[0].message, /timed out after \d+ s/);
@@ -645,9 +1126,14 @@ test('a timed-out scenario is cleaned up before the next one starts', async () =
     let current;
     let verifies = 0;
     const api = {
-        post: async () => {
-            events.push(`start ${current}`);
-            if (current === 'hung') await new Promise(() => {});
+        post: async (route, body, signal, uncancellableMutation) => {
+            if (current === 'hung') {
+                assert.equal(signal, undefined);
+                assert.equal(uncancellableMutation, true);
+                events.push('mutation start');
+                await new Promise(resolve => setTimeout(resolve, 250));
+                events.push('mutation finish');
+            }
             return { ok: true };
         },
         getState: async () => ({}),
@@ -669,7 +1155,49 @@ test('a timed-out scenario is cleaned up before the next one starts', async () =
     });
     assert.deepEqual(results.map(r => r.status), ['fail', 'pass']);
     assert.match(results[0].message, /timed out/);
-    assert.deepEqual(events, ['start hung', 'cleanup hung', 'start next', 'cleanup next']);
+    assert.deepEqual(events, ['mutation start', 'mutation finish', 'cleanup hung', 'cleanup next']);
+});
+
+test('a SolaX mutation that outlives cleanup grace settles before Node-RED restarts', async () => {
+    const events = [];
+    let finishMutation;
+    let mutationStarted;
+    const started = new Promise(resolve => { mutationStarted = resolve; });
+    let finishCleanup;
+    const cleanup = new Promise(resolve => { finishCleanup = resolve; });
+    const scenario = { name: 'slow SolaX mutation', faketime: '@2026-11-16 12:00:00',
+        steps: [{ when: '0s', settle: '0s', solaxMode: 'On',
+            expect: { solax: [{ path: 'status.online', equals: true }] } }] };
+    const run = runScenarios([scenario], {
+        waitReady: false,
+        scenarioTimeoutMs: 20,
+        cleanupGraceMs: 10,
+        setFaketime: async value => {
+            events.push(value ? 'clock:set' : 'clock:restore');
+            if (!value) finishCleanup();
+        },
+        stopNodeRed: async () => events.push('stop'),
+        api: { post: async () => {}, getSolax: async () => solaxSnapshot(), getWrites: async () => [] },
+        admin: {
+            verifyDeployed: async () => {},
+            solaxMode: async mode => {
+                if (mode !== 'On') { events.push('mode:Off'); return; }
+                events.push('mutation:start');
+                mutationStarted();
+                await new Promise(resolve => { finishMutation = resolve; });
+                events.push('mutation:finish');
+            }
+        }
+    });
+    await started;
+    await assert.rejects(run, /cleanup did not finish/);
+    assert.equal(events.includes('clock:restore'), false);
+    assert.equal(events.filter(event => event === 'stop').length, 1, events.join(', '));
+
+    finishMutation();
+    await cleanup;
+    assert.ok(events.indexOf('mutation:finish') < events.lastIndexOf('stop'));
+    assert.ok(events.lastIndexOf('stop') < events.indexOf('clock:restore'));
 });
 
 test('the run stops when the cleanup of a timed-out scenario does not finish', async () => {
@@ -682,7 +1210,7 @@ test('the run stops when the cleanup of a timed-out scenario does not finish', a
         getState: async () => ({}),
         getWrites: async () => []
     };
-    const admin = { verifyDeployed: async () => { if (++verifies > 1) await new Promise(() => {}); } };
+    const admin = { verifyDeployed: async () => { if (++verifies === 4) await new Promise(() => {}); } };
     const results = [];
     await assert.rejects(runScenarios([hung, { ...hung, name: 'next' }], {
         api, admin,
@@ -707,7 +1235,8 @@ test('a run stopped on the cleanup grace timeout still writes JUnit with the ear
         getWrites: async () => []
     };
     let verifies = 0;
-    const admin = { verifyDeployed: async () => { if (++verifies > 2) await new Promise(() => {}); } };
+    const admin = { verifyDeployed: async () => { if (++verifies === 4) await new Promise(() => {}); } };
+    const clocks = [];
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tgx-junit-'));
     const junit = path.join(dir, 'out.xml');
     const log = console.log;
@@ -715,8 +1244,11 @@ test('a run stopped on the cleanup grace timeout still writes JUnit with the ear
     try {
         await assert.rejects(main(['--junit', junit], {
             scenarios: [{ ...base, name: 'first' }, { ...base, name: 'hung' }, { ...base, name: 'never' }],
-            api, admin, waitReady: false, restoreFaketime: false,
-            setFaketime: async value => { if (value) current = current === undefined ? 'first' : 'hung'; },
+            api, admin, waitReady: false,
+            setFaketime: async value => {
+                clocks.push(value || 'restore');
+                if (value) current = current === undefined ? 'first' : 'hung';
+            },
             scenarioTimeoutMs: 30, cleanupGraceMs: 50
         }), /cleanup did not finish/);
     } finally {
@@ -728,6 +1260,7 @@ test('a run stopped on the cleanup grace timeout still writes JUnit with the ear
         assert.match(xml, /name="first"/);
         assert.match(xml, /name="hung"[\s\S]*<failure/);
         assert.doesNotMatch(xml, /name="never"/);
+        assert.equal(clocks.includes('restore'), false);
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });
     }
