@@ -88,7 +88,8 @@ Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / 
   phase as verification-only, so a possibly accepted On command is never replayed. This is at-most-once recovery:
   `on-attempted` means System On may have been sent, not that it succeeded. A crash after saving the marker but before
   the register write can leave the inverter Off; the next start verifies but never replays it, so inspect locally and
-  turn it On if needed. A pending `off-sent` journal waits up to 10 seconds from Node-RED start on a monotonic clock;
+  turn it On if needed. The marker also retains a failed write or verification timeout, so a later On observation
+  cannot erase the earlier failure. A pending `off-sent` journal waits up to 10 seconds from Node-RED start on a monotonic clock;
   fresh telemetry already confirming On/Normal/Idle resolves it without register writes, otherwise the node unlocks
   and attempts System On once (never System Off).
   All in-process restart deadlines, active lease deadlines, and run-mode freshness checks use monotonic time. Stale
@@ -100,8 +101,8 @@ Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / 
   expired cooldown stays expired. The node checkpoints the new boot ID / uptime baseline before accepting it; further
   Node-RED restarts on that boot do not restart the full interval. If a
   directory sync fails after cooldown rename, the conservative ten-minute limit remains; after it expires, the page
-  re-enables Restart only to retry durable
-  persistence before a new attempt. The prior uptime-based file format without a
+  re-enables Restart only to retry durable persistence before a new attempt. Failed boot-change checkpoints are
+  retried while restart admission remains blocked. The prior uptime-based file format without a
   boot ID is accepted conservatively for upgrades.
   Recovery is logged and normal control remains paused through the poll that confirms On, then resumes only on a
   subsequent fresh poll; a verification timeout asks the operator to check the inverter and turn it On locally if it is Off.
@@ -112,7 +113,9 @@ Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / 
   normal control remains paused until the operator inspects the inverter and explicitly confirms On on the page.
   A journal for a different configured target cannot be acknowledged; restore its original host and unit first.
   Resolved journals are retained as durable terminal markers (`on-confirmed` or `off-not-sent`) rather than unlinked,
-  so a failed directory sync cannot make a replacement forget that recovery was resolved. Once Off may have been sent,
+  so a failed directory sync cannot make a replacement forget that recovery was resolved. Acknowledgement checks
+  telemetry both before and after persisting the terminal marker; if it expires during the write, control stays paused
+  across restart until a fresh On sample arrives. Once Off may have been sent,
   the journal is resolved only after recovery or explicit operator confirmation; if the Off write was definitely
   withheld, an `off-not-sent` marker prevents unnecessary startup recovery. A separate mode-0600 cooldown file
   preserves the 10-minute limit. The request is
