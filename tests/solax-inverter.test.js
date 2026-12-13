@@ -238,7 +238,7 @@ const request = solaxRequest;
 const emptyStats = () => ({ count: 0, timeouts: 0, reconnects: 0 });
 const historyDisk = () => ({ mkdir: async () => {}, appendFile: async () => {}, readdir: async () => [] });
 const missingSyncFile = () => { throw Object.assign(Error('Missing file'), { code: 'ENOENT' }); };
-const loadSolax = (disk = historyDisk(), settings = {}, timing = solaxPerf, network = require('net')) => {
+const loadSolax = (disk = historyDisk(), settings = {}, timing = solaxPerf, network = require('net'), uptime = () => 100) => {
     let monotonic = 0;
     const files = new Map();
     const handles = new Map();
@@ -283,7 +283,7 @@ const loadSolax = (disk = historyDisk(), settings = {}, timing = solaxPerf, netw
     const clock = timing === solaxPerf ? { performance: { now: () => monotonic } } : timing;
     const model = loadNode('77 SolaX inverter.js',
         `return (async () => { ${readSource('77 SolaX inverter.js')}\n })();`, undefined,
-        { fs: { ...fs, ...settings }, crypto: require('node:crypto'), solaxPerf: clock, net: network });
+        { fs: { ...fs, ...settings }, crypto: require('node:crypto'), solaxPerf: clock, solaxOs: { uptime }, net: network });
     if (timing === solaxPerf) {
         const run = model.run;
         model.run = (msg, opts) => {
@@ -334,6 +334,38 @@ function memoryConfigFs(initial = {}) {
                 if (!files.delete(path)) throw Object.assign(Error('Missing file'), { code: 'ENOENT' });
                 events.push(`unlink:${path}`);
             }
+        }
+    };
+}
+
+function delayCooldownFsync(config) {
+    let release;
+    let delayed = false;
+    let waiting = false;
+    const settings = {
+        ...config.settings,
+        fsyncSync(handle) {
+            const path = config.handles.get(handle);
+            if (!delayed && path?.includes('solax-restart-cooldown.json.tmp.')) {
+                delayed = true;
+                waiting = true;
+                return new Promise(resolve => {
+                    release = () => {
+                        config.settings.fsyncSync(handle);
+                        waiting = false;
+                        resolve();
+                    };
+                });
+            }
+            return config.settings.fsyncSync(handle);
+        }
+    };
+    return {
+        settings,
+        get waiting() { return waiting; },
+        release() {
+            assert.equal(typeof release, 'function', 'cooldown fsync should be pending');
+            release();
         }
     };
 }
@@ -918,6 +950,46 @@ test('node refuses to restart while telemetry reports Off or Fault', async () =>
     }
 });
 
+test('restart admission reserves the poll lock until the cooldown is durable', async () => {
+    const config = memoryConfigFs();
+    const delayed = delayCooldownFsync(config);
+    const model = loadSolax(historyDisk(), delayed.settings);
+    const writes = [];
+    const runtime = { mode: 'On', state: { ...state, online: true, at: now, runMode: 2,
+        remoteMode: 0, targetW: 0 }, floorBlocked: false, nextMonotonic: 0, failures: 0,
+        solaxTarget: { host: 'fixture', unit: 1 }, client: { takeStats: emptyStats, async exchange(pdu) {
+            if (pdu[0] === 16) writes.push('release');
+            else if (pdu[0] === 6) {
+                const address = pdu.readUInt16BE(1), value = pdu.readUInt16BE(3);
+                writes.push(address === 0 ? 'unlock' : value === 0 ? 'off' : 'on');
+            }
+            else if (pdu[0] === 4 && pdu.readUInt16BE(1) === 0) {
+                return Object.assign(Array(38).fill(0), { 9: 2, 20: 3787, 28: 77 });
+            } else if (pdu[0] === 4 && pdu.readUInt16BE(1) === 0x100) return Array(14).fill(0);
+            else if (pdu[0] === 3) return Array(7).fill(0);
+            else assert.fail(`Unexpected SolaX request ${pdu[0]}/${pdu.readUInt16BE(1)}`);
+        } } };
+    model.context.set('solaxRuntime', runtime);
+
+    const request = model.run({ topic: 'solax-restart-ui', payload: { confirmed: true } }, { now });
+    for (let i = 0; i < 20 && !delayed.waiting; i++) {
+        await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.equal(runtime.busy, true);
+    assert.deepEqual(writes, []);
+
+    const duplicate = model.run({ topic: 'solax-restart-ui', payload: { confirmed: true } }, { now: now + 1 });
+    await duplicate.result;
+    assert.equal(duplicate.sent.at(-1).payload.restartRequestError, 'Wait for the current SolaX poll to finish.');
+    const poll = model.run({ topic: 'solax-tick' }, { now: now + 2 });
+    await poll.result;
+    assert.deepEqual(writes, []);
+
+    delayed.release();
+    await request.result;
+    assert.deepEqual(writes.slice(0, 3), ['release', 'unlock', 'off']);
+});
+
 test('restart journal acknowledgement waits for an in-flight poll before clearing the interlock', async () => {
     const journalPath = '/data/home/nodered/grid-control-config/solax-restart.json';
     const config = memoryConfigFs({ [journalPath]: '{not json' });
@@ -952,6 +1024,37 @@ test('restart journal acknowledgement waits for an in-flight poll before clearin
     assert.equal(runtime.restartControlPaused, true);
     assert.equal(runtime.restartJournalBlocked, true);
     assert.equal(config.files.has(journalPath), true);
+});
+
+test('journal acknowledgement holds the poll lock until cooldown sync precedes journal removal', async () => {
+    const journalPath = '/data/home/nodered/grid-control-config/solax-restart.json';
+    const config = memoryConfigFs({ [journalPath]: '{not json' });
+    const delayed = delayCooldownFsync(config);
+    const model = loadSolax(historyDisk(), delayed.settings, solaxPerf, noNetwork);
+    const runtime = { mode: 'Off', state: { ...state, online: true, at: now, runMode: 2 },
+        restart: { status: 'failed', phase: 'journal-error', step: 'read restart recovery journal', message: 'blocked' },
+        restartControlPaused: true, restartControlPauseSequence: 0, restartJournalBlocked: true,
+        restartRecoveryPending: true, client: { takeStats: emptyStats, exchange: assert.fail } };
+    model.context.set('solaxRuntime', runtime);
+
+    const acknowledged = model.run({ topic: 'solax-restart-ack-ui', payload: { confirmed: true } }, { now });
+    for (let i = 0; i < 20 && !delayed.waiting; i++) {
+        await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.equal(runtime.busy, true);
+    assert.equal(config.files.has(journalPath), true);
+    const poll = model.run({ topic: 'solax-tick' }, { now: now + 1 });
+    await poll.result;
+    assert.equal(config.files.has(journalPath), true);
+
+    delayed.release();
+    await acknowledged.result;
+    assert.equal(runtime.busy, false);
+    assert.equal(config.files.has(journalPath), false);
+    const cooldownPath = '/data/home/nodered/grid-control-config/solax-restart-cooldown.json';
+    const cooldownSync = config.events.findIndex(event => event.startsWith(`fsync:${cooldownPath}.tmp.`));
+    const journalRemoval = config.events.indexOf(`unlink:${journalPath}`);
+    assert.ok(cooldownSync >= 0 && journalRemoval > cooldownSync);
 });
 
 test('node performs one journaled System On recovery at startup and preserves its cooldown', async () => {
@@ -1541,8 +1644,9 @@ test('restart completion preserves its cooldown across a wall-clock jump and col
     const config = memoryConfigFs({ [journalPath]: JSON.stringify(journal),
         [cooldownPath]: JSON.stringify({ lastRestartAt: now }) });
     let monotonic = 0;
+    let uptime = 100;
     const timing = { performance: { now: () => monotonic } };
-    const model = loadSolax(historyDisk(), config.settings, timing, noNetwork);
+    const model = loadSolax(historyDisk(), config.settings, timing, noNetwork, () => uptime);
     await model.run({ topic: 'solax-tick' }, { now, env: { VICTRON_SOLAX_HOST: 'fixture' } }).result;
     const runtime = model.context.get('solaxRuntime');
     runtime.client = { takeStats: emptyStats, async exchange(pdu) {
@@ -1555,20 +1659,47 @@ test('restart completion preserves its cooldown across a wall-clock jump and col
 
     const wallAfterJump = now + 3600000;
     monotonic = 60000;
+    uptime = 160;
     runtime.nextMonotonic = 0;
     const completed = model.run({ topic: 'solax-tick' }, { now: wallAfterJump });
     await completed.result;
     const persisted = JSON.parse(config.files.get(cooldownPath));
     assert.equal(persisted.lastRestartAt, wallAfterJump - SOLAX_RESTART_LIMIT_MS + 540000);
+    assert.equal(persisted.lastRestartUptime, uptime);
+    assert.equal(persisted.remainingMs, 540000);
     assert.equal(runtime.restart.status, 'done');
     assert.equal(config.files.has(journalPath), false);
 
     monotonic = 0;
-    const restarted = loadSolax(historyDisk(), config.settings, timing, noNetwork);
+    uptime = 161;
+    const restarted = loadSolax(historyDisk(), config.settings, timing, noNetwork, () => uptime);
     await restarted.run({ topic: 'solax-tick' }, { now: wallAfterJump + 1000 }).result;
     const restored = restarted.context.get('solaxRuntime');
     assert.equal(restored.restartCooldownUntilMonotonic, 539000);
     assert.equal(solaxRestartCanStart(false, restored.lastRestartAt, wallAfterJump + 1000), false);
+});
+
+test('cold restart preserves cooldown elapsed time when the wall clock jumps after journal cleanup', async () => {
+    const cooldownPath = '/data/home/nodered/grid-control-config/solax-restart-cooldown.json';
+    const config = memoryConfigFs({ [cooldownPath]: JSON.stringify({ lastRestartAt: now,
+        lastRestartUptime: 100, remainingMs: 540000 }) });
+    let monotonic = 0;
+    const timing = { performance: { now: () => monotonic } };
+    const wallAfterJump = now + 3600000;
+    const restarted = loadSolax(historyDisk(), config.settings, timing, noNetwork, () => 101);
+    await restarted.run({ topic: 'solax-tick' }, { now: wallAfterJump }).result;
+    const runtime = restarted.context.get('solaxRuntime');
+    assert.equal(runtime.restartCooldownUntilMonotonic, 539000);
+    runtime.state = { ...state, online: true, at: wallAfterJump, runMode: 2, remoteMode: 0, targetW: 0 };
+    runtime.client = { takeStats: emptyStats, exchange: assert.fail };
+    const blocked = restarted.run({ topic: 'solax-restart-ui', payload: { confirmed: true } }, { now: wallAfterJump });
+    await blocked.result;
+    assert.equal(blocked.sent.at(-1).payload.restartRequestError,
+        'Restart is limited to once every 10 minutes.');
+
+    const rebooted = loadSolax(historyDisk(), config.settings, timing, noNetwork, () => 1);
+    await rebooted.run({ topic: 'solax-tick' }, { now: wallAfterJump }).result;
+    assert.equal(rebooted.context.get('solaxRuntime').restartCooldownUntilMonotonic, 600000);
 });
 
 test('a second restart in one runtime persists its own System Off timestamp', async () => {
