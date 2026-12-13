@@ -5,8 +5,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { randomBytes, createHash } = require('node:crypto');
-const { transformTuya, DEVICES } = require('./transform-tuya');
+const { transformTuya, configureSyntheticSolax, DEVICES } = require('./transform-tuya');
 const { gateTickInjects } = require('./tick-gate');
+const fixtureDevices = require('./fixture-tuya.json');
 
 const SETTINGS_FILES = [
     '/data/home/nodered/grid-control-config/heat-pump-automations.json',
@@ -26,10 +27,27 @@ function functionHash(node) {
 function assertFunctionHashes(actual, source = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'flows.json'), 'utf8'))) {
     const registry = {};
     for (const node of source.filter(node => node.type === 'tuya-smart-device')) {
-        const adapter = actual.find(item => item.id === node.id);
-        const identity = adapter?.func?.match(/deviceId: ("(?:\\.|[^"\\])*"), deviceName:/);
-        if (!Object.hasOwn(DEVICES, node.id) || !identity) throw new Error(`Missing Test GX Tuya adapter: ${node.id}`);
-        registry[node.id] = { deviceId: JSON.parse(identity[1]) };
+        const device = fixtureDevices[node.id];
+        if (!Object.hasOwn(DEVICES, node.id) || typeof device?.deviceId !== 'string' || !device.deviceId) {
+            throw new Error(`Missing synthetic Test GX Tuya identity: ${node.id}`);
+        }
+        registry[node.id] = { deviceId: device.deviceId };
+    }
+    const syntheticSource = source.some(node => node.type === 'function' && node.id === 'solax-model')
+        ? configureSyntheticSolax(structuredClone(source)) : source;
+    const solax = syntheticSource.find(node => node.type === 'function' && node.id === 'solax-model');
+    if (solax) {
+        const expectedTab = syntheticSource.find(node => node.type === 'tab' && node.id === solax.z);
+        const deployedTab = actual.find(node => node.type === 'tab' && node.id === solax.z);
+        const matches = (name) => {
+            const expected = expectedTab?.env?.filter(entry => entry.name === name) || [];
+            const deployed = deployedTab?.env?.filter(entry => entry.name === name) || [];
+            return expected.length === 1 && deployed.length === 1 &&
+                deployed[0].type === expected[0].type && deployed[0].value === expected[0].value;
+        };
+        if (!expectedTab || !matches('VICTRON_SOLAX_HOST') || !matches('VICTRON_SOLAX_UNIT')) {
+            throw new Error('Deployed SolaX tab must use the synthetic host venus and unit 1');
+        }
     }
     const prepared = source.map(node => node.type === 'mqtt-broker'
         ? { ...node, broker: 'mosquitto', port: '1883', usetls: false, tls: '' } : node);

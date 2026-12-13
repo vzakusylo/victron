@@ -49,6 +49,7 @@ class SolaxOptionsTest(unittest.TestCase):
         self.assertEqual(registers[9], 2)
         self.assertEqual([item['value'] for item in fixture.snapshot()['writeHistory'] if item['fc'] == 6],
                          [2014, 0, 2014, 1])
+        self.assertEqual(fixture.snapshot()['rejectedWriteHistory'], [])
 
     def test_on_write_can_be_held_off_until_the_fixture_is_released(self):
         unlock = struct.pack('>BHH', 6, 0x00, 2014)
@@ -78,6 +79,22 @@ class SolaxOptionsTest(unittest.TestCase):
                 reply = fixture.exchange(struct.pack('>BHH', 6, address, value))
                 self.assertEqual(reply, bytes((0x86, 3)))
         self.assertEqual(fixture.snapshot()['writeHistory'], [])
+        self.assertEqual(fixture.snapshot()['rejectedWriteSequence'], 4)
+        self.assertEqual([(item['address'], item['value']) for item in fixture.snapshot()['rejectedWriteHistory']],
+                         [(0, 0), (0, 2015), (0x1c, 2), (0x1d, 0)])
+
+    def test_rejected_fc16_and_other_modbus_write_functions_are_audited_without_actuation(self):
+        before = fixture.snapshot()
+        invalid_fc16 = struct.pack('>BHHB13H', 16, 0x7c, 13, 26, 2, *([0] * 12))
+        invalid_fc06 = struct.pack('>BHH', 6, 0x1c, 2)
+        invalid_fc05 = struct.pack('>BHH', 5, 0x1c, 0xff00)
+        for request in (invalid_fc16, invalid_fc06, invalid_fc05):
+            fixture.exchange(request)
+        after = fixture.snapshot()
+        self.assertEqual(after['writeSequence'], before['writeSequence'])
+        self.assertTrue(after['systemOn'])
+        self.assertEqual(after['rejectedWriteSequence'], before['rejectedWriteSequence'] + 3)
+        self.assertEqual([item['fc'] for item in after['rejectedWriteHistory'][-3:]], [16, 6, 5])
 
     def test_write_history_is_bounded_and_sequence_cursor_survives_trimming(self):
         unlock = struct.pack('>BHH', 6, 0x00, 2014)

@@ -30,10 +30,12 @@ function restartCooldownRemaining() {
     if (!Number.isFinite(runtime.restartCooldownUntilMonotonic)) setRestartCooldownDeadline(runtime.lastRestartAt);
     return Math.max(0, runtime.restartCooldownUntilMonotonic - ioClock());
 }
-function telemetryFresh() {
+function telemetryStale() {
     const age = ioClock() - runtime.stateMonotonicAt;
-    return runtime.state.online && Number.isFinite(runtime.stateMonotonicAt) && age >= 0 &&
-        age <= SOLAX.staleMs;
+    return !Number.isFinite(age) || age < 0 || age > SOLAX.staleMs;
+}
+function telemetryFresh() {
+    return runtime.state.online && !telemetryStale();
 }
 function restartTelemetryFresh() {
     return telemetryFresh() && [2, 20, 9].includes(runtime.state.runMode);
@@ -278,7 +280,7 @@ function persistRestartCooldownBaseline() {
     }
 }
 
-async function clearRestartJournal() {
+async function clearRestartJournal(beforeUnlink = () => true) {
     if (Number.isFinite(runtime.lastRestartAt)) {
         persistRestartCooldownBaseline();
         try { await saveRestartCooldown(runtime.lastRestartAt, restartCooldownRemaining()); }
@@ -287,6 +289,7 @@ async function clearRestartJournal() {
             return false;
         }
     }
+    if (!beforeUnlink()) return false;
     try {
         await fs.promises.unlink(restartFile);
     }
@@ -322,7 +325,7 @@ function reportProblem(error, label) {
 function publish() {
     if (runtime.stopped) return;
     const at = Date.now();
-    const stale = !runtime.state.at || at - runtime.state.at > SOLAX.staleMs;
+    const stale = telemetryStale();
     const configured = Boolean(runtime.client);
     let status = runtime.publishedStatus;
     const cooldownRemaining = restartCooldownRemaining();
@@ -441,10 +444,14 @@ if (msg.topic === 'solax-restart-ack-ui') {
                     runtime.restartCooldownUntilMonotonic = Math.max(previousCooldownUntil,
                         runtime.restartCooldownUntilMonotonic);
                 }
-                if (!await clearRestartJournal()) runtime.restartRequestError = 'Could not clear the restart journal.';
-                else if (!restartTelemetryFresh()) {
-                    runtime.restartRequestError = 'Fresh telemetry confirming the inverter is On expired before the restart journal was cleared.';
-                } else {
+                let telemetryExpiredBeforeClear = false;
+                if (!await clearRestartJournal(() => {
+                    telemetryExpiredBeforeClear = !restartTelemetryFresh();
+                    return !telemetryExpiredBeforeClear;
+                })) runtime.restartRequestError = telemetryExpiredBeforeClear
+                    ? 'Fresh telemetry confirming the inverter is On expired before the restart journal was cleared.'
+                    : 'Could not clear the restart journal.';
+                else {
                     runtime.restartRequestError = null;
                     runtime.restartJournalBlocked = false;
                     runtime.restartJournalTargetMismatch = false;
@@ -710,6 +717,7 @@ async function driveRestartCommands() {
                         throw error;
                     }
                 }
+                if (!skipCommand && runtime.stopped) break;
                 if (!skipCommand && !restartTelemetryFresh()) {
                     if (current.attempts > 0) {
                         runtime.restart = { ...solaxRestartTransition(current,
@@ -743,6 +751,7 @@ async function driveRestartCommands() {
                     }
                     runtime.restartRecoveryPending = true;
                 }
+                if (runtime.stopped) break;
                 if (current.command === 'release') await write(null);
                 else if (current.command === 'unlock' || current.command === 'recovery-unlock') {
                     await exchange(6, 0x00, 1, 2014);

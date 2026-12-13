@@ -287,6 +287,25 @@ function validateScenario(scenario, source = 'scenario') {
             step.solaxRestart && !step.expect.solax?.length)) {
             throw new Error(`${source} step ${index + 1} solaxRestart must be boolean and requires expect.solax`);
         }
+        if (step.waitForSolaxRestart !== undefined && (!scenario.steps.some(candidate => candidate.solaxRestart === true) ||
+            !step.waitForSolaxRestart || typeof step.waitForSolaxRestart !== 'object' ||
+            Array.isArray(step.waitForSolaxRestart) ||
+            Object.keys(step.waitForSolaxRestart).some(key => !['status', 'timeout'].includes(key)) ||
+            step.waitForSolaxRestart.status !== 'done' || typeof step.waitForSolaxRestart.timeout !== 'string' ||
+            !parseDuration(step.waitForSolaxRestart.timeout, `${source} step ${index + 1} restart timeout`) ||
+            parseDuration(step.waitForSolaxRestart.timeout, `${source} step ${index + 1} restart timeout`) > 180000)) {
+            throw new Error(`${source} step ${index + 1} waitForSolaxRestart must request done with a timeout of at most 3m`);
+        }
+        if (step.expect.solax !== undefined && (!Array.isArray(step.expect.solax) ||
+            step.expect.solax.some(item => !item || typeof item !== 'object' || Array.isArray(item) ||
+                Object.keys(item).some(key => !['path', 'equals', 'contains', 'lessThan', 'greaterThan'].includes(key)) ||
+                typeof item.path !== 'string' || !item.path ||
+                !item.path.split('.').every(part => /^(?:[A-Za-z_$][\w$]*|\d+)$/.test(part)) ||
+                ['equals', 'contains', 'lessThan', 'greaterThan'].filter(key => Object.hasOwn(item, key)).length !== 1 ||
+                Object.hasOwn(item, 'contains') && typeof item.contains !== 'string' ||
+                ['lessThan', 'greaterThan'].some(key => Object.hasOwn(item, key) && !Number.isFinite(item[key]))))) {
+            throw new Error(`${source} step ${index + 1} expect.solax must contain a valid path and exactly one supported comparison`);
+        }
         if (step.expect.outputs !== undefined && (!Array.isArray(step.expect.outputs) ||
             step.expect.outputs.some(item => !item || typeof item !== 'object' || Array.isArray(item) ||
                 Object.keys(item).some(key => !['service', 'path', 'value', 'lessThan', 'greaterThan'].includes(key)) ||
@@ -539,10 +558,67 @@ function solaxEventHistorySince(snapshot, baseline, requireComplete) {
     return events;
 }
 
+function solaxRejectedWritesSince(snapshot, baseline, requireComplete) {
+    if (snapshot.rejectedWriteEpoch !== baseline.rejectedWriteEpoch) {
+        throw new ScenarioAssertionError('SolaX rejected-write history was reset during the scenario');
+    }
+    if (!Number.isSafeInteger(snapshot.rejectedWriteSequence) ||
+        snapshot.rejectedWriteSequence < baseline.rejectedWriteSequence) {
+        throw new ScenarioAssertionError('SolaX rejected-write sequence moved backwards during the scenario');
+    }
+    const writes = (snapshot.rejectedWriteHistory || []).filter(write => write.sequence > baseline.rejectedWriteSequence);
+    if (requireComplete) {
+        const expectedCount = snapshot.rejectedWriteSequence - baseline.rejectedWriteSequence;
+        if (writes.length !== expectedCount || writes.some((write, index) =>
+            write.sequence !== baseline.rejectedWriteSequence + index + 1)) {
+            throw new ScenarioAssertionError('SolaX rejected-write history is incomplete or was trimmed before assertion');
+        }
+    }
+    return writes;
+}
+
+function assertSolaxRestartTrace(events, writes) {
+    const fc06 = writes.filter(write => write.fc === 6).map(({ address, value }) => [address, value]);
+    if (!isEqual(fc06, [[0, 2014], [0x1c, 0], [0, 2014], [0x1c, 1]])) {
+        throw new ScenarioAssertionError(`Unexpected SolaX FC06 restart trace: ${JSON.stringify(fc06)}`);
+    }
+    const off = events.findIndex(event => event.kind === 'write' && event.fc === 6 && event.address === 0x1c && event.value === 0);
+    const on = events.findIndex((event, index) => index > off && event.kind === 'write' &&
+        event.fc === 6 && event.address === 0x1c && event.value === 1);
+    const release = events.findIndex((event, index) => index < off && event.kind === 'write' && event.fc === 16 && event.release);
+    if (off < 0 || on < 0 || release < 0 || events.slice(off + 1, on).some(event => event.kind === 'write' && event.fc === 16)) {
+        throw new ScenarioAssertionError('SolaX restart did not release control before Off and keep it paused until On');
+    }
+}
+
 function solaxHoldAfterNormalRead(events) {
-    const firstHold = events.find(event => event.kind === 'write' && event.fc === 16 && event.release === false);
-    return Boolean(firstHold && events.some(event => event.kind === 'telemetry' && [2, 20, 9].includes(event.runMode) &&
-        event.eventSequence < firstHold.eventSequence));
+    const on = events.findIndex(event => event.kind === 'write' && event.fc === 6 &&
+        event.address === 0x1c && event.value === 1);
+    const hold = events.findIndex((event, index) => index > on && event.kind === 'write' &&
+        event.fc === 16 && !event.release);
+    return Boolean(on >= 0 && hold > on && events.some((event, index) => index > on && index < hold &&
+        event.kind === 'telemetry' && [2, 20, 9].includes(event.runMode)));
+}
+
+function solaxRunMode2BeforeHold(events) {
+    const on = events.findIndex(event => event.kind === 'write' && event.fc === 6 &&
+        event.address === 0x1c && event.value === 1);
+    const hold = events.findIndex((event, index) => index > on && event.kind === 'write' &&
+        event.fc === 16 && !event.release);
+    return Boolean(on >= 0 && hold > on && events.some((event, index) => index > on && index < hold &&
+        event.kind === 'telemetry' && event.runMode === 2));
+}
+
+async function waitForSolaxRestart(admin, timeoutMs, wait) {
+    const deadline = Date.now() + timeoutMs;
+    while (true) {
+        const status = (await admin.readContext('flow', AUTOMATIONS_FLOW, 'solaxStatus'))?.restart?.status;
+        if (status === 'done') return;
+        if (status === 'failed') throw new ScenarioAssertionError('SolaX restart reported failure before recovery completed');
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) throw new ScenarioAssertionError(`SolaX restart did not complete within ${timeoutMs} ms`);
+        await wait(Math.min(250, remaining));
+    }
 }
 
 function isEqual(a, b) {
@@ -916,6 +992,7 @@ async function runScenario(scenario, options = {}) {
             await waitReady(api, options.readyTimeoutMs, signal);
             await waitReady({ getState: admin.ready }, options.readyTimeoutMs, signal);
         }
+        if (solax) await admin.verifyDeployed();
         if (scenario.settings || scenario.controller || anenjiUi) {
             saved = await admin.preserveSettings();
             if (scenario.settings) heating = await admin.loadSettings(scenario.settings, scenario.steps.some(step => step.heating));
@@ -930,6 +1007,31 @@ async function runScenario(scenario, options = {}) {
 
         const solaxStart = solax ? await api.getSolax() : null;
         const solaxBaseline = solaxStart?.count ?? 0;
+        const solaxRestart = scenario.steps.some(step => step.solaxRestart === true);
+        const solaxTraceEvents = [];
+        const solaxTraceWrites = [];
+        let solaxTraceCursor = solaxStart && {
+            eventSequence: solaxStart.eventSequence, eventEpoch: solaxStart.eventEpoch,
+            writeSequence: solaxStart.writeSequence, writeEpoch: solaxStart.writeEpoch,
+            rejectedWriteSequence: solaxStart.rejectedWriteSequence,
+            rejectedWriteEpoch: solaxStart.rejectedWriteEpoch
+        };
+        const captureSolaxTrace = snapshot => {
+            const events = solaxEventHistorySince(snapshot, solaxTraceCursor, true);
+            const writes = solaxWriteHistorySince(snapshot, solaxTraceCursor, true);
+            const rejected = solaxRejectedWritesSince(snapshot, solaxTraceCursor, true);
+            if (rejected.length) {
+                throw new ScenarioAssertionError(`SolaX emulator rejected write attempts: ${JSON.stringify(rejected)}`);
+            }
+            solaxTraceEvents.push(...events);
+            solaxTraceWrites.push(...writes);
+            solaxTraceCursor = {
+                eventSequence: snapshot.eventSequence, eventEpoch: snapshot.eventEpoch,
+                writeSequence: snapshot.writeSequence, writeEpoch: snapshot.writeEpoch,
+                rejectedWriteSequence: snapshot.rejectedWriteSequence,
+                rejectedWriteEpoch: snapshot.rejectedWriteEpoch
+            };
+        };
         const start = Date.now();
         let inputs = { ...scenario.initial?.inputs };
         let cursor = scenario.controller ? (await api.getWrites()).length : 0;
@@ -957,7 +1059,8 @@ async function runScenario(scenario, options = {}) {
                 await controller.apply({ protection: scenario.controller.protection || {} });
                 controllerSettingsApplied = true;
             }
-            const solaxBefore = step.expect.solax ? await api.getSolax() : null;
+            const solaxBefore = solax ? await api.getSolax() : null;
+            if (solaxBefore) captureSolaxTrace(solaxBefore);
             if (step.gridExercise) await controller.gridExercise(step.gridExercise);
             await applyActions(api, step);
             inputs = { ...inputs, ...step.inputs };
@@ -982,7 +1085,12 @@ async function runScenario(scenario, options = {}) {
             else if (step.stua !== undefined) await admin.injectRoomAction('model', step.stua, 'stua-model');
             const settle = parseDuration(step.settle === undefined ? '12s' : step.settle, 'settle');
             if (settle) await wait(settle / rate);
+            if (step.waitForSolaxRestart) {
+                await waitForSolaxRestart(admin, parseDuration(step.waitForSolaxRestart.timeout, 'SolaX restart timeout'), wait);
+            }
             if (scenario.controller && options.waitReady !== false) await admin.verifyControllerInputs(inputs);
+            const solaxSnapshot = solax ? await api.getSolax() : null;
+            if (solaxSnapshot) captureSolaxTrace(solaxSnapshot);
             const writes = await api.getWrites();
             if (step.expect.anenjiWrites) {
                 assertWrites(writes.slice(cursor).filter(write => write.service === 'solar_assistant'),
@@ -1027,21 +1135,20 @@ async function runScenario(scenario, options = {}) {
                     step.expect.anenji, scenario.name, index + 1);
             }
             if (step.expect.solax) {
-                const fixture = await api.getSolax();
+                const fixture = solaxSnapshot;
                 const [previous, latest] = fixture.history.slice(-2);
                 const runtime = await admin.readContext('node', 'solax-model', 'solaxRuntime');
-                const eventHistoryRequested = step.expect.solax.some(item => item.path === 'ioHistory' ||
-                    item.path.startsWith('ioHistory.') || item.path === 'holdAfterNormalObserved');
-                const events = eventHistoryRequested ? solaxEventHistorySince(fixture, {
-                    eventSequence: solaxBefore.eventSequence, eventEpoch: solaxBefore.eventEpoch
-                }, true) : [];
                 assertView({
                     status: await admin.readContext('flow', AUTOMATIONS_FLOW, 'solaxStatus'),
                     writes: fixture.count - solaxBaseline, stepWrites: fixture.count - solaxBefore.count,
                     writeHistory: solaxWriteHistorySince(fixture, {
                         writeSequence: solaxBefore.writeSequence, writeEpoch: solaxBefore.writeEpoch
                     }, step.expect.solax.some(item => item.path === 'writeHistory' || item.path.startsWith('writeHistory.'))),
-                    ioHistory: events, holdAfterNormalObserved: solaxHoldAfterNormalRead(events),
+                    ioHistory: solaxTraceEvents,
+                    holdAfterNormalObserved: solaxHoldAfterNormalRead(solaxTraceEvents),
+                    runMode2BeforeHold: solaxRunMode2BeforeHold(solaxTraceEvents),
+                    restartWriteHistory: solaxTraceWrites,
+                    fc06Writes: solaxTraceWrites.filter(write => write.fc === 6),
                     last: fixture.last, target: fixture.target,
                     previousW: previous?.watts, intervalS: latest && latest.at - previous.at,
                     decision: runtime?.decision
@@ -1070,6 +1177,10 @@ async function runScenario(scenario, options = {}) {
                 assertView(Object.fromEntries(keys.map((key, i) => [key, values[i]])), step.expect.grid, scenario.name, index + 1);
             }
         }
+        if (solax) {
+            captureSolaxTrace(await api.getSolax());
+            if (solaxRestart) assertSolaxRestartTrace(solaxTraceEvents, solaxTraceWrites);
+        }
     } catch (error) {
         if (error instanceof ScenarioAssertionError) error.step = activeStep;
         failure = error;
@@ -1084,11 +1195,28 @@ async function runScenario(scenario, options = {}) {
         }
         if (solax) {
             try { await rawAdmin.solaxMode('Off'); } catch (error) { errors.push(error); }
-            try { await rawApi.post('/solax', { manual: false, offline: false }); } catch (error) { errors.push(error); }
         }
         for (const state of [heating, controller, saved]) {
             if (state) {
                 try { await state.restore(); } catch (error) { errors.push(error); }
+            }
+        }
+        if (solax) {
+            try {
+                if (!stopped) {
+                    await (options.stopNodeRed || stopNodeRed)();
+                    stopped = true;
+                }
+            } catch (error) { errors.push(error); }
+            if (stopped) {
+                try {
+                    await rawApi.post('/reset', {});
+                    const fixture = await rawApi.getSolax();
+                    if (!fixture.systemOn || fixture.holdOffAfterOn || fixture.useMode !== 0 || fixture.offline ||
+                        fixture.rejectedWriteHistory?.length) {
+                        throw new Error('SolaX emulator did not reset to a clean, powered-on state');
+                    }
+                } catch (error) { errors.push(error); }
             }
         }
         if (stopped) {
@@ -1313,6 +1441,11 @@ module.exports = {
     assertLog,
     assertView,
     solaxWriteHistorySince,
+    solaxEventHistorySince,
+    solaxRejectedWritesSince,
+    assertSolaxRestartTrace,
+    solaxRunMode2BeforeHold,
+    waitForSolaxRestart,
     newLogEvents,
     logSnapshot,
     createAdmin,

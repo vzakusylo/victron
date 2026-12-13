@@ -24,6 +24,24 @@ test('function hashes reject byte changes, missing nodes, hooks and extra functi
     ]) assert.throws(() => assertFunctionHashes(changed, original), /function hash mismatch/);
 });
 
+test('integrity check rejects SolaX target and synthetic Tuya identity mutations', () => {
+    const source = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'flows.json'), 'utf8'));
+    const fixturePath = path.join(__dirname, '..', 'tools', 'test-gx', 'fixture-synthetic', 'nodered', '.node-red', 'flows.json');
+    const fixture = JSON.parse(fs.readFileSync(fixturePath, 'utf8'));
+    assert.doesNotThrow(() => assertFunctionHashes(fixture, source));
+    for (const [name, value] of [['VICTRON_SOLAX_HOST', 'other-host'], ['VICTRON_SOLAX_UNIT', 2]]) {
+        const changed = structuredClone(fixture);
+        const solax = source.find(node => node.type === 'function' && node.id === 'solax-model');
+        const tab = changed.find(node => node.type === 'tab' && node.id === solax.z);
+        tab.env.find(entry => entry.name === name).value = value;
+        assert.throws(() => assertFunctionHashes(changed, source), /synthetic host venus and unit 1/);
+    }
+    const changedIdentity = structuredClone(fixture);
+    const adapter = changedIdentity.find(node => node.id === 'hp-tuya-pump-01');
+    adapter.func = adapter.func.replace('test-only-pump', 'unexpected-device');
+    assert.throws(() => assertFunctionHashes(changedIdentity, source), /function hash mismatch/);
+});
+
 test('settings snapshots restore file bytes and context before deleting and checking the temporary flow', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'test-gx-state-test-'));
     const settings = { master: false, modes: {} };

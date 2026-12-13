@@ -24,6 +24,9 @@ class Fixture:
         self.write_epoch = uuid.uuid4().hex
         self.history = []
         self.write_history = []
+        self.rejected_write_sequence = 0
+        self.rejected_write_epoch = uuid.uuid4().hex
+        self.rejected_write_history = []
         self.event_sequence = 0
         self.event_epoch = uuid.uuid4().hex
         self.event_history = []
@@ -44,6 +47,8 @@ class Fixture:
             self.write_epoch = uuid.uuid4().hex
             self.history.clear()
             self.write_history.clear()
+            self.rejected_write_epoch = uuid.uuid4().hex
+            self.rejected_write_history.clear()
             self.event_sequence = 0
             self.event_epoch = uuid.uuid4().hex
             self.event_history.clear()
@@ -73,9 +78,13 @@ class Fixture:
                         target=self.target if time.monotonic() < self.until else 0,
                         writeSequence=self.write_sequence, writeEpoch=self.write_epoch,
                         writeHistory=self.write_history[-200:],
+                        rejectedWriteSequence=self.rejected_write_sequence,
+                        rejectedWriteEpoch=self.rejected_write_epoch,
+                        rejectedWriteHistory=self.rejected_write_history[-200:],
                         eventSequence=self.event_sequence, eventEpoch=self.event_epoch,
                         eventHistory=self.event_history[-500:],
-                        systemOn=self.system_on)
+                        systemOn=self.system_on, holdOffAfterOn=self.hold_off_after_on,
+                        useMode=self.use_mode, offline=self.offline)
 
     def record_event(self, item):
         self.event_sequence += 1
@@ -88,6 +97,13 @@ class Fixture:
         del self.write_history[:-200]
         self.record_event(dict(kind='write', **item))
 
+    def record_rejected_write(self, fc, address, value):
+        self.rejected_write_sequence += 1
+        item = dict(sequence=self.rejected_write_sequence, fc=fc, address=address, value=value)
+        self.rejected_write_history.append(item)
+        del self.rejected_write_history[:-200]
+        self.record_event(dict(kind='rejected-write', fc=fc, address=address))
+
     def exchange(self, pdu):
         with self.lock:
             if self.offline:
@@ -98,6 +114,7 @@ class Fixture:
                 watts = struct.unpack('<i', struct.pack('<HH', *words[2:4]))[0]
                 if any(words) and (not -500 <= watts <= 0 or words[:2] != (1, 1)
                         or words[4:] != (0, 0, 30, 0, 0, 0, 0, 0, 30)):
+                    self.record_rejected_write(fc, address, None)
                     return bytes((fc | 128, 3))
                 now = time.monotonic()
                 self.target, self.until = watts, now + (30 if any(words) else 0)
@@ -110,6 +127,7 @@ class Fixture:
             if fc == 6 and len(pdu) == 5:
                 value = count
                 if (address, value) not in ((0x00, 2014), (0x1c, 0), (0x1c, 1)):
+                    self.record_rejected_write(fc, address, value)
                     return bytes((fc | 128, 3))
                 self.record_write(dict(fc=6, address=address, value=value))
                 if address == 0x1c:
@@ -130,6 +148,8 @@ class Fixture:
             elif (fc, address, count) == (3, 0x8b, 7):
                 values = {0: self.use_mode, 5: 30, 6: 30}
             else:
+                if fc in (5, 6, 15, 16, 22, 23):
+                    self.record_rejected_write(fc, address, count)
                 return bytes((fc | 128, 2))
             return bytes((fc, count * 2)) + struct.pack(f'>{count}H', *(values.get(i, 0) for i in range(count)))
 

@@ -190,8 +190,9 @@
           - path: writeHistory.length
             equals: 5
     - when: 92s
-      settle: 25s
+      settle: 0s
       solaxFixture: {"holdOffAfterOn":false}
+      waitForSolaxRestart: {"status":"done","timeout":"30s"}
       expect:
         solax:
           - path: status.restart.status
@@ -200,10 +201,28 @@
             equals: Restart complete
           - path: status.restartLimited
             equals: true
-          - path: status.runMode
-            equals: 2
+          - path: runMode2BeforeHold
+            equals: true
           - path: holdAfterNormalObserved
             equals: true
+          - path: fc06Writes.length
+            equals: 4
+          - path: fc06Writes.0.address
+            equals: 0
+          - path: fc06Writes.0.value
+            equals: 2014
+          - path: fc06Writes.1.address
+            equals: 28
+          - path: fc06Writes.1.value
+            equals: 0
+          - path: fc06Writes.2.address
+            equals: 0
+          - path: fc06Writes.2.value
+            equals: 2014
+          - path: fc06Writes.3.address
+            equals: 28
+          - path: fc06Writes.3.value
+            equals: 1
           - path: writeHistory.0.fc
             equals: 16
           - path: writeHistory.0.target
