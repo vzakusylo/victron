@@ -155,31 +155,31 @@
             equals: true
           - path: status.runMode
             equals: 0
-          - path: stepWrites
+          - path: restartStepWritesCount
             equals: 1
-          - path: writeHistory.0.fc
+          - path: restartStepWriteHistory.0.fc
             equals: 16
-          - path: writeHistory.0.release
+          - path: restartStepWriteHistory.0.release
             equals: true
-          - path: writeHistory.1.fc
+          - path: restartStepWriteHistory.1.fc
             equals: 6
-          - path: writeHistory.1.address
+          - path: restartStepWriteHistory.1.address
             equals: 0
-          - path: writeHistory.1.value
+          - path: restartStepWriteHistory.1.value
             equals: 2014
-          - path: writeHistory.2.address
+          - path: restartStepWriteHistory.2.address
             equals: 28
-          - path: writeHistory.2.value
+          - path: restartStepWriteHistory.2.value
             equals: 0
-          - path: writeHistory.3.address
+          - path: restartStepWriteHistory.3.address
             equals: 0
-          - path: writeHistory.3.value
+          - path: restartStepWriteHistory.3.value
             equals: 2014
-          - path: writeHistory.4.address
+          - path: restartStepWriteHistory.4.address
             equals: 28
-          - path: writeHistory.4.value
+          - path: restartStepWriteHistory.4.value
             equals: 1
-          - path: writeHistory.length
+          - path: restartStepWriteHistory.length
             equals: 5
     - when: 92s
       settle: 0s

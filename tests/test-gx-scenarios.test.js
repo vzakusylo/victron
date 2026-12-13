@@ -30,6 +30,9 @@ const {
     solaxRejectedWritesSince,
     assertSolaxRestartTrace,
     assertSolaxFc06AllowList,
+    assertSolaxFc06RestartScope,
+    assertSolaxFixtureIsolation,
+    solaxHistoryMetrics,
     solaxRunMode2BeforeHold,
     waitForSolaxRestart
 } = require('../tools/test-gx/run-scenarios.js');
@@ -148,8 +151,62 @@ test('SolaX restart trace requires an exact FC06 sequence and Normal telemetry b
     assert.equal(solaxRunMode2BeforeHold(events), true);
     assert.throws(() => assertSolaxRestartTrace([...events, { eventSequence: 8, kind: 'write', fc: 6, address: 0x1c, value: 0 }],
         [...writes, { fc: 6, address: 0x1c, value: 0 }]), /Unexpected SolaX FC06 restart trace/);
+    const notReleasedAtOff = [...events.slice(0, 1), { eventSequence: 2, kind: 'write', fc: 16, release: false }, ...events.slice(1)];
+    assert.throws(() => assertSolaxRestartTrace(notReleasedAtOff, writes), /release control before Off/);
     assert.equal(solaxRunMode2BeforeHold([...events.filter(event => event.kind !== 'telemetry'),
         { eventSequence: 8, kind: 'telemetry', runMode: 2 }]), false);
+});
+
+test('SolaX fixture isolation checks the selected internal Compose project and emulator identity', async t => {
+    const previousOverride = process.env.TEST_GX_COMPOSE_OVERRIDE;
+    const previousProject = process.env.TEST_GX_COMPOSE_PROJECT;
+    process.env.TEST_GX_COMPOSE_OVERRIDE = 'docker-compose.fixture.yml';
+    process.env.TEST_GX_COMPOSE_PROJECT = 'fixture-project';
+    t.after(() => {
+        if (previousOverride === undefined) delete process.env.TEST_GX_COMPOSE_OVERRIDE;
+        else process.env.TEST_GX_COMPOSE_OVERRIDE = previousOverride;
+        if (previousProject === undefined) delete process.env.TEST_GX_COMPOSE_PROJECT;
+        else process.env.TEST_GX_COMPOSE_PROJECT = previousProject;
+    });
+    const config = {
+        networks: { default: { internal: true }, 'fixture-ingress': {} },
+        services: {
+            nodered: { networks: { default: {} }, ports: [], environment: {
+                VICTRON_SOLAX_HOST: 'venus', NODE_RED_DBUS_ADDRESS: 'venus:3000'
+            } },
+            venus: { networks: { default: {} }, ports: [] },
+            'fixture-gateway': { networks: { default: {}, 'fixture-ingress': {} } }
+        }
+    };
+    const makeOptions = (composeConfig = config, identity = { kind: 'test-gx-solax-emulator', version: 1 }) => {
+        const calls = [];
+        const compose = (args, { project }) => {
+            calls.push([args, project]);
+            if (args[0] === 'config') return JSON.stringify(composeConfig);
+            if (args[0] === 'ps') return 'nodered\nvenus\nfixture-gateway\n';
+            return args[2] === '1881' ? '127.0.0.1:1881' : '127.0.0.1:8081';
+        };
+        return { calls, compose, api: { getIdentity: async () => identity } };
+    };
+    const valid = makeOptions();
+    await assertSolaxFixtureIsolation({ ...valid, baseUrl: 'http://127.0.0.1:8081', adminUrl: 'http://127.0.0.1:1881' });
+    assert.equal(valid.calls[0][1], 'fixture-project');
+
+    const exposed = makeOptions({ ...config, services: { ...config.services,
+        nodered: { ...config.services.nodered, networks: { default: {}, external: {} } } } });
+    await assert.rejects(assertSolaxFixtureIsolation({ ...exposed, baseUrl: 'http://127.0.0.1:8081',
+        adminUrl: 'http://127.0.0.1:1881' }), /not the isolated synthetic Test GX fixture/);
+    assert.equal(exposed.calls.length, 1);
+
+    const wrongIdentity = makeOptions(config, { kind: 'other-emulator', version: 1 });
+    await assert.rejects(assertSolaxFixtureIsolation({ ...wrongIdentity, baseUrl: 'http://127.0.0.1:8081',
+        adminUrl: 'http://127.0.0.1:1881' }), /did not identify the synthetic SolaX emulator/);
+});
+
+test('SolaX history metrics tolerate a single sample and report the last interval', () => {
+    assert.deepEqual(solaxHistoryMetrics([{ at: 10, watts: 500 }]), { previousW: undefined, intervalS: undefined });
+    assert.deepEqual(solaxHistoryMetrics([{ at: 10, watts: 500 }, { at: 13, watts: 600 }]),
+        { previousW: 500, intervalS: 3 });
 });
 
 test('SolaX FC06 write auditing applies the allow-list to every scenario', () => {
@@ -161,6 +218,15 @@ test('SolaX FC06 write auditing applies the allow-list to every scenario', () =>
     ]));
     assert.throws(() => assertSolaxFc06AllowList([{ fc: 6, address: 0x1c, value: 2 }]),
         /Unexpected SolaX FC06 writes/);
+    assert.doesNotThrow(() => assertSolaxFc06RestartScope([], undefined));
+    assert.throws(() => assertSolaxFc06RestartScope([{ sequence: 1, fc: 6, address: 0, value: 2014 }], undefined),
+        /outside the requested restart window/);
+    assert.doesNotThrow(() => assertSolaxFc06RestartScope([
+        { sequence: 11, fc: 6, address: 0, value: 2014 }
+    ], 10));
+    assert.throws(() => assertSolaxFc06RestartScope([
+        { sequence: 10, fc: 6, address: 0, value: 2014 }
+    ], 10), /outside the requested restart window/);
 });
 
 test('SolaX rejected-write cursor detects policy violations and history truncation', () => {
@@ -197,7 +263,7 @@ test('temporary Rooms action flows use the shared cleanup label', async () => {
     }), /Temporary Test GX flows remain deployed/);
 });
 
-test('a post-restart SolaX target integrity failure blocks restart injection', async () => {
+test('a cleanup SolaX target integrity failure leaves Node-RED stopped', async () => {
     const calls = [];
     let verifies = 0;
     let injections = 0;
@@ -222,7 +288,8 @@ test('a post-restart SolaX target integrity failure blocks restart injection', a
     assert.equal(injections, 0);
     assert.equal(cleanupModes, 0);
     assert.ok(calls.indexOf('stop') < calls.findIndex(call => call.startsWith('post:/reset:')));
-    assert.ok(calls.findIndex(call => call.startsWith('post:/reset:')) < calls.lastIndexOf('clock:'));
+    assert.ok(calls.lastIndexOf('clock:') < calls.findIndex(call => call.startsWith('post:/reset:')));
+    assert.equal(calls.filter(call => call.startsWith('clock:')).length, 1);
 });
 
 test('SolaX failure cleanup stops the writer before resetting an interrupted Off fixture', async () => {

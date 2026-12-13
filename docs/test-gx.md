@@ -31,11 +31,12 @@ shared stack without clearance.
 `build-fixture.js` reads repository sources only. Existing function bodies,
 initializers, finalizers and copied tool bytes are unchanged. Only broker
 configuration, the TEST-GX tab suffix, the synthetic SolaX target
-(`VICTRON_SOLAX_HOST=venus`, unit `1`) and the existing four-device MQTT
-transformation differ. The broker's other fields, including its inactive TLS
-reference, remain unchanged. The SolaX environment is scoped to the synthetic
-flow tab so Node-RED connects to the emulator. `fixture-tuya.json` supplies synthetic identities,
-keys and config names; the proxy messages retain repository device labels so
+(`VICTRON_SOLAX_HOST=venus`, unit `1`), the six-device MQTT transformation and
+temporary Test GX tick gates differ. The broker's other fields, including its
+inactive TLS reference, remain unchanged. The SolaX environment is scoped to
+the synthetic flow tab so Node-RED connects to the emulator. `fixture-tuya.json`
+supplies synthetic identities, keys and config names; proxy messages retain
+repository device labels so
 the scenario runner can verify their function hashes. `fixture-versions.json`
 preserves the approved GX version metadata; the
 generated `nodered/package.json` pins the test install and documents explicit
@@ -737,9 +738,13 @@ node .\tools\test-gx\build-fixture.js
 node .\tools\test-gx\fixture\check.js
 ```
 
-The check permits only the four Tuya transformations, their MQTT nodes, the
-broker endpoint and the `TEST-GX` tab marker; all other nodes and original
-function bodies must match. It also accepts `--image-file <flows.json>` or
+The check permits only the six Tuya transformations, their MQTT nodes, the
+broker endpoint, synthetic SolaX target, tick gates and the `TEST-GX` tab
+marker; all other nodes and original function bodies must match. Before a
+SolaX scenario can issue commands, the runner also requires loopback API/admin
+URLs and the selected fixture Compose project, verifies its internal network,
+running Venus/Node-RED services and gateway port mappings, and checks the API's
+synthetic-emulator identity. It also accepts `--image-file <flows.json>` or
 `--admin <url>` to check an extracted image or a running Node-RED flow.
 
 For direct Compose use, first prepare the Venus image and test SSH key as
