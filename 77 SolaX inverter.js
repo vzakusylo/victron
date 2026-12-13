@@ -34,6 +34,10 @@ function restartTelemetryFresh() {
     return runtime.state.online && Number.isFinite(runtime.stateMonotonicAt) && age >= 0 &&
         age <= SOLAX.staleMs && [2, 20, 9].includes(runtime.state.runMode);
 }
+function hasLease() {
+    const monotonicDeadline = runtime.leaseUntilMonotonic;
+    return Number.isFinite(monotonicDeadline) ? ioClock() < monotonicDeadline : Date.now() < runtime.leaseUntil;
+}
 function reportSlowConfig(action, started) {
     const ms = ioClock() - started;
     if (ms > 50) node.warn(`SolaX settings ${action} took ${ms.toFixed(1)} ms`);
@@ -307,7 +311,9 @@ function publish() {
     const stale = !runtime.state.at || at - runtime.state.at > SOLAX.staleMs;
     const configured = Boolean(runtime.client);
     let status = runtime.publishedStatus;
-    const restartLimited = Boolean(runtime.restartCooldownError) || restartCooldownRemaining() > 0;
+    const cooldownRemaining = restartCooldownRemaining();
+    const restartLimited = cooldownRemaining > 0 ||
+        Boolean(runtime.restartCooldownError && !Number.isFinite(runtime.lastRestartAt));
     const restart = runtime.restart ? { status: runtime.restart.status, step: runtime.restart.step,
         message: ['running', 'failed'].includes(runtime.restart.status)
             ? runtime.restart.message || runtime.restartRequestError || runtime.restartCooldownError || null
@@ -390,14 +396,12 @@ if (msg.topic === 'solax-history') {
 
 if (msg.topic === 'solax-restart-ack-ui') {
     runtime.restartRequestError = null;
-    const stateFresh = Number.isFinite(runtime.state.at) && now >= runtime.state.at &&
-        now - runtime.state.at <= SOLAX.staleMs;
     if (msg.payload?.confirmed !== true) runtime.restartRequestError = 'Confirm that you verified the inverter is On.';
     else if (runtime.busy) runtime.restartRequestError = 'Wait for the current SolaX poll to finish.';
     else if (!runtime.restartJournalBlocked) runtime.restartRequestError = 'There is no blocked restart journal to acknowledge.';
     else if (runtime.restartJournalTargetMismatch) {
         runtime.restartRequestError = 'Restore the original SolaX host and unit before acknowledging this journal.';
-    } else if (!runtime.state.online || !stateFresh || ![2, 20, 9].includes(runtime.state.runMode)) {
+    } else if (!restartTelemetryFresh()) {
         runtime.restartRequestError = 'Fresh telemetry confirming the inverter is On is required.';
     } else {
         const target = runtime.solaxTarget || { host: env.get('VICTRON_SOLAX_HOST'),
@@ -445,15 +449,14 @@ if (msg.topic === 'solax-restart-ack-ui') {
 if (msg.topic === 'solax-restart-ui') {
     runtime.restartRequestError = null;
     const inProgress = runtime.restart?.status === 'running';
-    const stateFresh = Number.isFinite(runtime.state.at) && now >= runtime.state.at &&
-        now - runtime.state.at <= SOLAX.staleMs;
-    const pushing = runtime.leaseUntil > now && runtime.lastCommand?.watts < 0 ||
-        runtime.state.remoteMode === 1 && runtime.state.targetW < 0 && stateFresh;
+    const pushing = hasLease() && runtime.lastCommand?.watts < 0 ||
+        runtime.state.remoteMode === 1 && runtime.state.targetW < 0 && restartTelemetryFresh();
     if (msg.payload?.confirmed !== true) runtime.restartRequestError = 'Confirm the inverter restart first.';
     else if (runtime.restartRecoveryPending) runtime.restartRequestError = 'Wait for inverter recovery after Node-RED restart.';
     else if (!runtime.client) runtime.restartRequestError = 'SolaX is not configured.';
     else if (runtime.busy) runtime.restartRequestError = 'Wait for the current SolaX poll to finish.';
-    else if (runtime.restartCooldownError) runtime.restartRequestError = runtime.restartCooldownError;
+    else if (runtime.restartCooldownError && (!Number.isFinite(runtime.lastRestartAt) || restartCooldownRemaining() > 0))
+        runtime.restartRequestError = runtime.restartCooldownError;
     else if (inProgress || restartCooldownRemaining() > 0) {
         runtime.restartRequestError = inProgress ? 'A restart is already running.' : 'Restart is limited to once every 10 minutes.';
     } else if (pushing) runtime.restartRequestError = 'Stop active SolaX push control before restarting.';
@@ -477,6 +480,7 @@ if (msg.topic === 'solax-restart-ui') {
                 }
                 throw error;
             }
+            runtime.restartCooldownError = null;
             runtime.lastRestartAt = candidateLastRestartAt;
             runtime.restartCooldownUntilMonotonic = restartStartedMonotonic + SOLAX_RESTART_LIMIT_MS;
             if (runtime.stopped) runtime.restartRequestError = 'SolaX stopped before the restart began.';
@@ -537,7 +541,6 @@ const exchange = (fc, address, count, watts) => {
     if (runtime.stopped) throw Error('SolaX node stopped');
     return runtime.client.exchange(solaxRequest(fc, address, count, watts));
 };
-const hasLease = () => Date.now() < runtime.leaseUntil;
 let releaseAttempted = false;
 async function write(watts) {
     if (runtime.stopped) return;
@@ -546,9 +549,15 @@ async function write(watts) {
     try { await exchange(16, SOLAX_WRITE_ADDRESS, SOLAX_WRITE_COUNT, watts); }
     finally {
         // A lost acknowledgement may still leave a lease. Bound release retries from the end of the attempt.
-        if (watts !== null) runtime.leaseUntil = Date.now() + SOLAX.leaseS * 1000;
+        if (watts !== null) {
+            runtime.leaseUntil = Date.now() + SOLAX.leaseS * 1000;
+            runtime.leaseUntilMonotonic = ioClock() + SOLAX.leaseS * 1000;
+        }
     }
-    if (watts === null) runtime.leaseUntil = 0;
+    if (watts === null) {
+        runtime.leaseUntil = 0;
+        runtime.leaseUntilMonotonic = 0;
+    }
     runtime.lastCommand = { watts, at: Date.now() };
 }
 function pauseRestartControl() {
@@ -665,14 +674,21 @@ async function driveRestartCommands() {
                     }
                 }
                 if (!skipCommand && !restartTelemetryFresh()) {
-                    runtime.restart = { ...current, status: 'failed', command: null,
-                        step: 'verify fresh telemetry before System Off',
-                        failure: { step: 'verify fresh telemetry before System Off', error: 'telemetry expired' },
-                        message: 'Run-mode telemetry expired; System Off was not sent' };
-                    pauseRestartControl();
-                    if (!await clearRecoveryJournal()) {
-                        runtime.restart = { ...runtime.restart,
-                            message: 'Run-mode telemetry expired; System Off was not sent, and restart journal cleanup failed' };
+                    if (current.attempts > 0) {
+                        runtime.restart = { ...solaxRestartTransition(current,
+                            { type: 'write', phase: current.phase, ok: false,
+                                error: 'telemetry expired before System Off retry' }, ioClock()),
+                        step: 'System Off retry withheld; wait for inverter to stop' };
+                    } else {
+                        runtime.restart = { ...current, status: 'failed', command: null,
+                            step: 'verify fresh telemetry before System Off',
+                            failure: { step: 'verify fresh telemetry before System Off', error: 'telemetry expired' },
+                            message: 'Run-mode telemetry expired; System Off was not sent' };
+                        pauseRestartControl();
+                        if (!await clearRecoveryJournal()) {
+                            runtime.restart = { ...runtime.restart,
+                                message: 'Run-mode telemetry expired; System Off was not sent, and restart journal cleanup failed' };
+                        }
                     }
                     skipCommand = true;
                 }
@@ -745,13 +761,14 @@ try {
     runtime.nextMonotonic = runtime.nextMonotonic && ioClock() - runtime.nextMonotonic < SOLAX.cadenceMs
         ? runtime.nextMonotonic + SOLAX.cadenceMs : ioClock() + SOLAX.cadenceMs;
     const input = await exchange(4, 0, 0x26);
+    const inputMonotonicAt = ioClock();
     const remote = await exchange(4, 0x100, 14);
     const holding = await exchange(3, 0x8b, 7);
     runtime.state = { ...solaxDecode(input, remote, holding), online: true, at: Date.now() };
-    runtime.stateMonotonicAt = ioClock();
+    runtime.stateMonotonicAt = inputMonotonicAt;
     runtime.telemetrySequence++;
     const last = runtime.lastCommand;
-    const previousW = last && Date.now() - last.at < SOLAX.leaseS * 1000 &&
+    const previousW = last && hasLease() &&
         runtime.state.remoteMode === 1 && runtime.state.targetW === last.watts ? last.watts : 0;
     const inputState = { mode: runtime.mode, now: Date.now(), grid: flow.get('solaxGrid'),
         state: runtime.state, floorBlocked: runtime.floorBlocked, previousW };
