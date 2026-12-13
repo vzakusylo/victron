@@ -56,7 +56,9 @@ Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / 
   lease on Off / Test, stale or offline inverter telemetry, or use mode other than Self Use. Duration and timeout
   are set to 30 s; verify that timeout on hardware before unattended use.
 - **Restart (SX12):** the page's Restart inverter button is a separately confirmed System Off → On request; it is
-  accepted only with fresh online telemetry and when On control is not actively pushing. The node first releases the
+  accepted only with fresh online telemetry and when On control is not actively pushing. Telemetry age uses a
+  monotonic clock and is checked again immediately before System Off; if it expires, Off is withheld and the unsent
+  journal is cleared. The node first releases the
   13-word remote command, then pauses all normal control writes while the sequence runs. It writes FC06 holding
   `0x00=2014` to unlock, then `0x1C=0` for System Off. It waits up to 30 s for run mode 0 (Waiting/Off) or 3
   (treated as Off by the restart sequence per owner requirement; the G4 map's Fault classification is unverified),
@@ -80,7 +82,8 @@ Read-back of use mode is holding `0x8B`; of the current limits holding `0x90` / 
   All in-process restart deadlines use monotonic time. The mode-0600 cooldown file records the remaining time,
   operating-system boot ID, and monotonic uptime so Node-RED restarts and wall-clock corrections cannot shorten the
   10-minute cooldown. A host reboot conservatively starts a fresh 10-minute cooldown; this fallback persists across
-  further Node-RED restarts until a new cooldown checkpoint is saved.
+  further Node-RED restarts until a new cooldown checkpoint is saved. The prior uptime-based file format without a
+  boot ID is accepted conservatively for upgrades.
   Recovery is logged and normal control remains paused until fresh
   On telemetry arrives; a verification timeout asks the operator to check the inverter and turn it On locally if it is Off.
   If On is confirmed later, the stale local-turn-On instruction is replaced with the historical timeout outcome. When
