@@ -1,0 +1,204 @@
+name: Voksen follows the outdoor average and holds through defrost recovery
+faketime: '@2026-12-03 12:01:00 x60'
+settings: {"master":true,"modes":{"dhw":"off","heat":"off","df_exchange_off":"live","df_exchange_on":"live"}}
+initial:
+  inputs:
+    tuya.pump.dps.1: true
+    tuya.pump.dps.2: mute
+    tuya.pump.dps.101: 31
+    tuya.pump.dps.102: 36
+    tuya.pump.dps.103: -12
+    tuya.pump.dps.108: 47
+    tuya.pump.dps.115: 50
+    tuya.pump.dps.116: 596
+    tuya.pump.dps.125: 36
+    tuya.pump.dps.132: "1"
+    tuya.pump.dps.133: 38
+    tuya.pump.dps.134: 4
+    tuya.bypass.dps.1: false
+steps:
+  # A cold start can hold the outdoor average for up to 60 minutes.
+  - when: 65m
+    settle: 2m
+    expect:
+      writes:
+        - device: voksen
+          operation: SET
+          dps: '3'
+          value: true
+          applied: true
+      view:
+        - path: outAvg
+          equals: -12
+        - path: outHeld
+          equals: false
+      rooms:
+        - path: heater.states.0
+          equals: false
+        - path: heater.states.1
+          equals: false
+        - path: heater.states.2
+          equals: true
+  - when: 67m
+    inputs:
+      tuya.pump.dps.103: -4
+    expect:
+      writes: []
+  - when: 80m
+    settle: 2m
+    expect:
+      writes:
+        - device: voksen
+          operation: SET
+          dps: '3'
+          value: false
+          applied: true
+        - device: voksen
+          operation: SET
+          dps: '2'
+          value: true
+          applied: true
+      rooms:
+        - path: heater.states.0
+          equals: false
+        - path: heater.states.1
+          equals: true
+        - path: heater.states.2
+          equals: false
+  - when: 82m
+    inputs:
+      tuya.pump.dps.103: 10
+    expect:
+      writes: []
+  - when: 95m
+    settle: 2m
+    expect:
+      writes:
+        - device: voksen
+          operation: SET
+          dps: '2'
+          value: false
+          applied: true
+        - device: voksen
+          operation: SET
+          dps: '1'
+          value: true
+          applied: true
+      rooms:
+        - path: heater.states.0
+          equals: true
+        - path: heater.states.1
+          equals: false
+        - path: heater.states.2
+          equals: false
+  - when: 97m
+    inputs:
+      tuya.pump.dps.103: 0
+    expect:
+      writes: []
+  - when: 110m
+    settle: 2m
+    expect:
+      writes:
+        - device: voksen
+          operation: SET
+          dps: '1'
+          value: false
+          applied: true
+        - device: voksen
+          operation: SET
+          dps: '2'
+          value: true
+          applied: true
+      rooms:
+        - path: heater.states.0
+          equals: false
+        - path: heater.states.1
+          equals: true
+        - path: heater.states.2
+          equals: false
+  - when: 112m
+    inputs:
+      tuya.pump.dps.103: -12
+    expect:
+      writes: []
+  - when: 125m
+    settle: 2m
+    expect:
+      writes:
+        - device: voksen
+          operation: SET
+          dps: '2'
+          value: false
+          applied: true
+        - device: voksen
+          operation: SET
+          dps: '3'
+          value: true
+          applied: true
+      rooms:
+        - path: heater.states.0
+          equals: false
+        - path: heater.states.1
+          equals: false
+        - path: heater.states.2
+          equals: true
+  - when: 127m
+    inputs:
+      tuya.pump.dps.102: 24
+      tuya.pump.dps.103: 40
+      tuya.pump.dps.115: 60
+      tuya.pump.dps.116: 0
+    settle: 2m
+    expect:
+      writes: []
+      view:
+        - path: outAvg
+          equals: -12
+        - path: outHeld
+          equals: true
+  - when: 130m
+    inputs:
+      tuya.pump.dps.102: 31
+      tuya.pump.dps.116: 596
+    settle: 2m
+    expect:
+      writes: []
+      view:
+        - path: outAvg
+          equals: -12
+        - path: outHeld
+          equals: true
+      rooms:
+        - path: heater.states.0
+          equals: false
+        - path: heater.states.1
+          equals: false
+        - path: heater.states.2
+          equals: true
+  - when: 144m
+    inputs:
+      tuya.pump.dps.102: 36
+    settle: 5m
+    expect:
+      writes:
+        - device: voksen
+          operation: SET
+          dps: '3'
+          value: false
+          applied: true
+        - device: voksen
+          operation: SET
+          dps: '1'
+          value: true
+          applied: true
+      view:
+        - path: outHeld
+          equals: false
+      rooms:
+        - path: heater.states.0
+          equals: true
+        - path: heater.states.1
+          equals: false
+        - path: heater.states.2
+          equals: false

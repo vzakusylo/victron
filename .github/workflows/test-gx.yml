@@ -247,7 +247,7 @@ jobs:
                 'charging-guards.yml;heating-curve-monitor.yml;grid-edges-autumn.yml',
                 'dhw-defrost.yml;heating-warmup.yml;force-charge-tier-spike.yml',
                 'charging-forecast.yml;charging-force.yml;heat-pump-er03-guards.yml',
-                'charging-force-limiter.yml;bms-watchdog.yml,defrost-outdoor.yml,grid-heartbeat.yml,grid-isolation.yml,rooms.yml,trivial.yml']
+                'charging-force-limiter.yml;bms-watchdog.yml,defrost-outdoor.yml,grid-heartbeat.yml,grid-isolation.yml,rooms.yml,voksen-rule.yml,trivial.yml']
     permissions:
       contents: read
     steps:

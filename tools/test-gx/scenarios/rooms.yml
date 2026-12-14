@@ -1,8 +1,8 @@
 name: Rooms shows a room sensor and controls the fake bedroom heater
-faketime: '@2026-12-03 12:01:00'
+faketime: '@2026-12-03 12:01:00 x60'
 steps:
-  - when: 35s
-    settle: 1s
+  - when: 635s
+    settle: 1m
     expect:
       outputs:
         - service: com.victronenergy.temperature.virtual_virtual_air_temperature
@@ -21,9 +21,10 @@ steps:
           equals: 21.4
         - path: heater.states.2
           equals: false
-  - when: 38s
+  - when: 638s
     rooms: {"switch": 3, "on": true}
-    settle: 3s
+    # Queue the manual action during the cold-start hold, then let recovery clear.
+    settle: 55m
     expect:
       writes:
         - device: voksen
@@ -35,4 +36,4 @@ steps:
         - path: heater.states.2
           equals: true
         - path: heater.result
-          equals: Switch 3 on confirmed.
+          equals: Manual switch change confirmed; automatic rule paused for 2 hours.

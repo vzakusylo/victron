@@ -1,6 +1,7 @@
 'use strict';
 
-const GATED_INJECTS = ['hp-poll-inject-01', 'hp-log-inject-01', 'hpa-tick-01', 'cres-inject-01', 'hpal-tick-01', 'bmswd-inject-01'];
+const GATED_INJECTS = ['hp-poll-inject-01', 'hp-log-inject-01', 'hpa-tick-01', 'cres-inject-01', 'hpal-tick-01', 'bmswd-inject-01',
+    'dv-tick-01', 'rooms-clock'];
 const FAST_REPEAT_S = 0.1;
 const GATE_SUFFIX = '-tick-gate';
 const DEPLOY_GATE = 'hpa-tick-01' + GATE_SUFFIX;
