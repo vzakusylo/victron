@@ -119,9 +119,9 @@ The **Heat Pump** page is described in the [README](../README.md#heat-pump-page-
 
 ![Agent (MCP) page — server status, endpoint, token (hidden in this screenshot), ready-to-paste Claude Code / .mcp.json / curl commands](images/dashboard-mcp.png)
 
-![Agent (MCP) page — read-only tool list and the latest agent calls (initialize, tools/list, tools/call)](images/dashboard-mcp-calls.png)
+![Agent (MCP) page — tool list and the latest agent calls (initialize, tools/list, tools/call)](images/dashboard-mcp-calls.png)
 
-Enables the built-in MCP server (`POST /mcp`) and shows everything needed to connect an agent: endpoint, token (show / copy / regenerate / disable), copy-ready `claude mcp add …`, `.mcp.json` and curl commands, the nine read-only tools and a log of the latest agent calls (the screenshot shows Claude Code 2.1.317 connecting). Use `https://venus.local:1881/mcp` from the home network — the GX certificate is issued to `venus.local`; the VRM remote link answers 403 "No session" to anything but a logged-in browser. In the screenshots the token is replaced by `‹token hidden›`. See [Agent access (MCP)](agent-mcp.md).
+Enables the built-in MCP server (`POST /mcp`) and shows the endpoint, token, connection commands, tools and recent calls. The token grants access to the feature flag write tool as well as read tools. Use `https://venus.local:1881/mcp` from the home network — the GX certificate is issued to `venus.local`; the VRM remote link requires a logged-in browser. See [Agent access (MCP)](agent-mcp.md).
 
 ### Driver — battery driver, BMS and MultiPlus health
 
@@ -216,6 +216,24 @@ Runtime editor for controller constants, including the capacity-tariff season (w
 
 - **Energy by day** (was the separate *Energy Detail* tab, d#165): hourly grid / AC / solar Wh chart and table for one day, with *Previous day / Today / Next day*.
 - **Adjusted solar forecast:** forecast.solar x the per-hour shade factors, capped by the June tables *and* by the best actual solar Wh of that hour in the last 14 days x 1.25 (read from `energy-YYYY-MM.csv`). With fewer than 7 logged days only the June tables apply. Without the real-output cap the November forecast was ~4 kWh / 1 kW "sunny" while the panels gave 0-0.13 kWh a day.
+
+## Feature flags
+
+The **Feature flags** page lists each rollout's default-off state, age, checks, and last change.
+Monitoring starts when the flag is first deployed. Review about 24 hours of live data before enabling.
+Use **Enable** or **Disable** with a reason. Only the owner dashboard can enable before 24 hours, using
+the **Override early** checkbox. The override is audited and the page warns when a flag was enabled early.
+The audit journal is `grid-control-logs/feature-flags.jsonl`. Changes are staged before atomically replacing
+the journal. Both replacement and removal of the commit marker are synced before acknowledgment. Only Windows
+tolerates unsupported directory sync errors. Startup ignores a leftover `.pending` file
+but fails closed on a `.committing` marker: reconcile the journal before removing that marker.
+Only startup can create a missing journal. Before a toggle, Node-RED verifies that replaying the journal
+matches the current state. A mismatch or other write or restore failure turns all runtime flags off and
+blocks toggles until a successful restore.
+
+**Known limitation:** If the filesystem becomes read-only or breaks mid-write, a rejected change may survive
+a restart. Check the **Feature flags** page after any storage error and verify the actual flag state before
+relying on it. The page shows the last journal write error observed since Node-RED started.
 
 ## Protection dashboard
 

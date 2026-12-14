@@ -6,7 +6,7 @@ description: Read the live status of the Victron Cerbo GX system (battery, grid 
 # Victron system status (via the Node-RED MCP server)
 
 The Cerbo GX runs an MCP server inside Node-RED (`32 MCP server.js`). This skill calls it with
-`mcp-call.mjs` (next to this file) and summarises the result. All tools are read-only.
+`mcp-call.mjs` (next to this file) and summarises the result. This skill uses only the read tools.
 
 ## 1. Ask for the token first
 

@@ -68,6 +68,8 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 | 15 | PERF-GRID-HOUR-SAMPLES | Later: measure `planGridHour` sample filtering before optimizing. |
 | 16 | PERF-GRID-TRACKING-WINDOW | Later: measure `advanceGridTracking` window copying before optimizing. |
 | 17 | PERF-BLOCK-TIMING | Implemented locally on `perf-block-timing` (`d#320 · i#168`): bounded node 01 block counters in the existing perf log; live measurement pending. |
+| 18 | PERF-OUTPUT-STAGE | Implemented locally on `perf-output-stage` (`d#321 · i#169`, no PR) behind `perf-output-stage-reuse` (OFF). All 12 outputs match in the frozen-clock replay. Prior ungated local #308 median `gridOutputStage` sync ms/call over seven 5,000-call runs: 0.01755 → 0.01389 at 250 ms spacing; 0.02321 → 0.02619 at 2 s spacing. Do not enable until matched live measurements pass. |
+| 19 | FEATURE-FLAGS | Implemented locally on `perf-output-stage` (`d#321 · i#169`, same future PR): fail-closed runtime state, atomic async journal replacement, exact MCP arguments with shared-token attribution, and a 24 h enable gate with an auditable owner-only override. OFF and ON-to-OFF replays match the reproducible #308 master golden messages and hardware writes. Journal write failures are logged and surfaced on the dashboard; recheck flag state after a storage failure. Owner PR number pending. |
 
 #### Priority 1 questions
 

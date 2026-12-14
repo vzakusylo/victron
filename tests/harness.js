@@ -47,6 +47,7 @@ function loadNode(file, sourceText, flow = store(), modules = {}) {
     const source = sourceText === undefined ? readSource(file) : sourceText;
     const fn = new Function('msg', 'node', 'context', 'flow', 'global', 'env', 'Date', 'Buffer', 'setTimeout', 'clearTimeout', 'gridClock', 'globalThis', ...Object.keys(modules), source);
     const context = store();
+    const globalContext = store();
     const vmGlobal = {};
     const events = new EventEmitter();
 
@@ -64,12 +65,12 @@ function loadNode(file, sourceText, flow = store(), modules = {}) {
             log: (t) => { call.logs.push(String(t)); }
         };
         const timer = (cb, ms) => { call.timers.push({ cb, ms }); return call.timers.length; };
-        call.result = fn(msg, node, opts?.context ?? context, flow, store(), store(opts?.env), fixedDate(now), Buffer, timer, () => {},
+        call.result = fn(msg, node, opts?.context ?? context, flow, opts?.global ?? globalContext, store(opts?.env), fixedDate(now), Buffer, timer, () => {},
             { hrtime: { bigint: () => BigInt(now) * 1000000n }, uptime: () => now / 1000 }, vmGlobal, ...Object.values(modules));
         return call;
     }
 
-    return { run, context, flow, close: () => events.emit('close') };
+    return { run, context, flow, global: globalContext, close: () => events.emit('close') };
 }
 
 function loadGrid({ captureTrace = false } = {}) {

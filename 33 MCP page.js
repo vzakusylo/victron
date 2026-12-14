@@ -40,6 +40,8 @@ const CONTROL_FILE = '/data/home/nodered/grid-control-config/utcp-control.txt';
 const MCP_PATH = 'mcp';
 // Keep in sync with the TOOLS list in "32 MCP server.js".
 const TOOL_SUMMARY = [
+    { name: 'list_feature_flags', text: 'registered rollout flags and checks' },
+    { name: 'set_feature_flag', text: 'write: toggle a registered flag with a reason' },
     { name: 'get_system_overview', text: 'window, battery V / Ah, grid / AC / PV power, setpoint, charge current, protections' },
     { name: 'get_capacity_tariff', text: 'season, tier, kWh today, left today, peak hour, month tier' },
     { name: 'get_energy_today', text: 'hourly grid / AC / solar Wh for today' },
