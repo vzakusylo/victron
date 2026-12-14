@@ -17,6 +17,26 @@ elapsed sample. The daily JSONL keeps all tracked node rows (up to 100), capped 
 4 MB per day.
 Set `PERF_NODES_ENABLED=false` to turn off handler measurement and new snapshots.
 
+The JSONL `gridBlocks` object adds up to six fixed node 01 counters, each with
+`calls` and `syncMs` (rounded to 0.001 ms). Keys appear after the first completed
+measurement in the current attribution epoch:
+
+| Key | Measured work |
+|---|---|
+| `gridOutputStage` | Output staging, including dashboard formatting |
+| `gridLiveAppend` | Building and appending a new second row, excluding duplicate ticks |
+| `gridLiveHighResolution` | Encoding the chart at publication |
+| `gridLiveHourClose` | Recorder rollover and synchronous persistence kickoff, not asynchronous continuations |
+| `advanceGridTracking` | Tracking window and divergence calculation |
+| `planGridHour` | Hourly planner calculation |
+
+These are cumulative, non-overlapping synchronous timings, not CPU time. Subtract
+consecutive snapshots with the same `pid` and `since` (an absent key means zero
+within that epoch). Divide each block's `syncMs` delta by the Battery + Grid
+Controller node's `syncMs` delta for its share, or by its own `calls` delta for
+mean ms per call. Older snapshots lack the field. The ten-minute append cadence,
+daily byte cap and 14-date retention are unchanged.
+
 The Health sampler logs a stall when its one-second timer is **over one second late**.
 Each event has a UTC ISO detection timestamp, the extra delay in `delayMs`, and
 candidate names in `nodes` (`node` is the first name or `unknown`). Candidates are

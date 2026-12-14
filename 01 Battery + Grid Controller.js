@@ -1,4 +1,4 @@
-// #libs [{"var":"dbus","module":"dbus-native-victron","version":"0.4.13"},{"var":"gridClock","module":"process"},{"var":"gridLiveFs","module":"fs"},{"var":"gridLiveZlib","module":"zlib"}]
+// #libs [{"var":"dbus","module":"dbus-native-victron","version":"0.4.13"},{"var":"gridClock","module":"process"},{"var":"gridLiveFs","module":"fs"},{"var":"gridLiveZlib","module":"zlib"},{"var":"gridPerfHooks","module":"perf_hooks"}]
 // ==========================
 // BATTERY + GRID CONTROLLER
 // ==========================
@@ -67,6 +67,7 @@
 // #include lib/grid/live-record.js
 // #include lib/grid/live-storage.js
 // #include lib/grid/live-seconds.js
+// #include lib/grid/perf-blocks.js
 // #include lib/grid/line-voltage.js
 // #include lib/grid/telemetry-cache.js
 // #include lib/grid/hour-budget.js
@@ -118,7 +119,10 @@ try {
 catch (error) {
     node.warn(`Grid live chart sampling failed: ${error}`);
 }
+let trackingSyncMs = 0;
+const outputStart = gridBlockStart();
 const { commands, urgentCommands, alarm, logMessage, dashboard } = gridOutputStage(decision, hourKey, waiting, now, nowTs);
+gridBlockEnd('gridOutputStage', outputStart, trackingSyncMs);
 try {
     if (budgetTick) gridLiveSecondsTick(now, nowTs);
     const live = context.get("gridLiveModel");
