@@ -130,4 +130,13 @@ test('Health persists bounded, redacted perf snapshots at most once per ten minu
     tick(600000);
     assert.equal(scans, 2);
     assert.equal(fs.statSync(today).size, 3_999_999);
+
+    // The wrapper started before expiry, but Health's wall clock reached the next epoch.
+    proc.perfNodes = { version: 2, since: now, gridBlocks: row.gridBlocks,
+        nodes: { 'Battery + Grid Controller': { calls: 8, totalMs: 30, syncMs: 30 } } };
+    tick(86400000);
+    const next = JSON.parse(fs.readFileSync(file('perf-2026-12-06.jsonl'), 'utf8'));
+    assert.equal(next.since, now + 86400000);
+    assert.deepEqual(next.nodes, []);
+    assert.equal(Object.hasOwn(next, 'gridBlocks'), false);
 });
