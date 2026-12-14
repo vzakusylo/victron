@@ -1,5 +1,5 @@
 {
-  "i": 165,
+  "i": 166,
   "changes": [
     {
       "i": 1,
@@ -990,6 +990,12 @@
       "date": "2026-12-12",
       "pr": null,
       "what": "Supervised SolaX restart"
+    },
+    {
+      "i": 166,
+      "date": "2026-12-14",
+      "pr": 306,
+      "what": "Bump actions/setup-node to 7.2.0"
     }
   ]
 }
