@@ -67,6 +67,7 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 | 14 | F3-VOKSEN-RULE | Implement the owner-approved temperature rule for heater `4-433` (Voksen sover); see the rule and test plan below. |
 | 15 | PERF-GRID-HOUR-SAMPLES | Later: measure `planGridHour` sample filtering before optimizing. |
 | 16 | PERF-GRID-TRACKING-WINDOW | Later: measure `advanceGridTracking` window copying before optimizing. |
+| 17 | PERF-BLOCK-TIMING | Implemented locally on `perf-block-timing` (`d#320 · i#168`): bounded node 01 block counters in the existing perf log; live measurement pending. |
 
 #### Priority 1 questions
 
@@ -390,7 +391,7 @@ Paths below are relative to `/data/home/nodered` unless absolute. Local Docker/T
 | `post-deploy-health.json` | Post-deploy monitor | Replaced bounded deploy/sample history |
 | `.node-red/context/<scope>/*.json` | Node-RED localfilesystem, when configured | Rewrites scope files; synthetic Test GX uses memory (0 disk bytes by configuration). Live keys and custom store locations not verified. Automation log `events` is capped at 2,000 recent entries by default (`AUTOMATION_LOG_CACHE_EVENTS=0` disables the cap); source day files are unchanged. |
 | `grid-control-backups/*.tar.gz`, `.offload-parts/`, `.month-offload/` | 26/28 and offload helpers | One compressed payload per create/upload, plus offload staging. Full archive pruning remains blocked: uploading parts is not proof of successful remote reassembly. Month confirmation applies to log files only. |
-| `grid-control-logs/perf/perf-YYYY-MM-DD.jsonl` | 66 Health | At most 144 appends per UTC day in continuous operation; 2,000,000 bytes per day, 14 dates |
+| `grid-control-logs/perf/perf-YYYY-MM-DD.jsonl` | 66 Health | At most 144 appends per UTC day in continuous operation; existing 4,000,000-byte daily cap, 14 dates |
 
 ### Needs owner decision (skipped by the Herdr loop, follow up later)
 

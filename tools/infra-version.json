@@ -1,5 +1,5 @@
 {
-  "i": 167,
+  "i": 168,
   "changes": [
     {
       "i": 1,
@@ -1002,6 +1002,12 @@
       "date": "2026-12-14",
       "pr": null,
       "what": "F3-VOKSEN-RULE tests and Test GX scenario"
+    },
+    {
+      "i": 168,
+      "date": "2026-12-14",
+      "pr": null,
+      "what": "Per-block node 01 perf timing"
     }
   ]
 }

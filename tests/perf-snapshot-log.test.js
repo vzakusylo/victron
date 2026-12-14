@@ -3,7 +3,40 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { loadLifecycle, loadNode } = require('./harness');
+const { loadLifecycle, loadNode, readSource } = require('./harness');
+const { wrapNode } = require('../tools/perf/wrap-node');
+
+function replayGrid(now) {
+    const file = '01 Battery + Grid Controller.js';
+    const source = wrapNode(readSource(file), 'Battery + Grid Controller');
+    let ms = 0;
+    const proc = { hrtime: { bigint: () => BigInt(ms) * 1000000n } };
+    const enabled = loadNode(file, source, undefined, {
+        __perfProcess: proc, gridPerfHooks: { performance: { now: () => ++ms } }
+    });
+    const disabled = loadNode(file, source);
+    for (const [topic, payload, offset] of [
+        ['battery-voltage', 54, 0],
+        ['battery-consumed-ah', -42, 0],
+        ['ac-load-power', 6400, 0],
+        ['grid-power', 5500, 0],
+        ['grid-control-tick', null, 0],
+        ['grid-live-second', null, 1000],
+        ['grid-live-second', null, 1000],
+        ['grid-control-tick', null, 2000],
+        ['grid-control-tick', null, 30000],
+        ['grid-control-tick', null, 60000],
+        ['grid-live-second', null, 3600000],
+        ['grid-control-tick', null, 3600000]
+    ]) {
+        const env = { TEST_GX_HOUR_BUDGET: '1' };
+        assert.deepEqual(enabled.run({ topic, payload }, { now: now + offset, env }),
+            disabled.run({ topic, payload }, { now: now + offset, env: { ...env, PERF_NODES_ENABLED: 'false' } }), topic);
+    }
+    assert.deepEqual(enabled.context.data, disabled.context.data);
+    assert.deepEqual(enabled.flow.data, disabled.flow.data);
+    return proc.perfNodes.gridBlocks;
+}
 
 test('the stall sampler ignores short delays, attributes a known long Function and bounds saved events', async () => {
     let elapsed = 0n, tick;
@@ -56,7 +89,7 @@ test('Health persists bounded, redacted perf snapshots at most once per ten minu
         memoryUsage: () => ({ rss: 500, heapUsed: 300, secret: 'private-host' }),
         resourceUsage: () => ({ maxRSS: 600 }),
         perfStalls: { count: 2, recent: [{ at: now, delayMs: 1200, node: 'Grid bookkeeping' }] },
-        perfNodes: { version: 2, since: now, nodes: Object.fromEntries(Array.from({ length: 18 }, (_, i) =>
+        perfNodes: { version: 2, since: now, gridBlocks: replayGrid(now), nodes: Object.fromEntries(Array.from({ length: 18 }, (_, i) =>
             ['Node ' + i, { calls: 1, totalMs: i + 0.2, syncMs: 17 - i + 0.125 }])) }
     };
     const flow = { keys: () => Array.from({ length: 12 }, (_, i) => 'private-key-' + i), get: () => 'x'.repeat(151) };
@@ -70,6 +103,14 @@ test('Health persists bounded, redacted perf snapshots at most once per ten minu
     assert.doesNotMatch(text, /private/);
     const row = JSON.parse(text);
     assert.equal(row.pid, 123);
+    assert.deepEqual(row.gridBlocks, {
+        gridOutputStage: { calls: 8, syncMs: 16 },
+        gridLiveAppend: { calls: 2, syncMs: 2 },
+        gridLiveHighResolution: { calls: 2, syncMs: 2 },
+        gridLiveHourClose: { calls: 1, syncMs: 1 },
+        advanceGridTracking: { calls: 8, syncMs: 8 },
+        planGridHour: { calls: 2, syncMs: 2 }
+    });
     assert.deepEqual(row.nodes.map(node => node.totalMs), Array.from({ length: 18 }, (_, i) => i));
     assert.deepEqual(row.nodes.map(node => node.syncMs), Array.from({ length: 18 }, (_, i) => 17 - i + 0.125));
     assert.deepEqual(row.contextSizes, Array(10).fill({ scope: 'flow', approxChars: 200 }));
