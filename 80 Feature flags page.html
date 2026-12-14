@@ -1,0 +1,28 @@
+<div ng-init="send({topic:'feature-flags-refresh'})">
+    <h2>Feature flags</h2>
+    <p>Enable only after checking about 24 hours of live data.</p>
+    <md-button ng-click="send({topic:'feature-flags-refresh'})">Refresh</md-button>
+    <p ng-if="msg.payload.error" role="alert">{{msg.payload.error}}</p>
+    <p ng-if="msg.payload.journalHealth === 'unhealthy'" role="alert">Flag journal unhealthy. Repair it and redeploy before changing flags.</p>
+    <p ng-if="msg.payload.lastWriteError != null" role="alert">
+        Last write error ({{msg.payload.lastWriteError.at | date:'medium'}}), {{msg.payload.lastWriteError.id}}:
+        {{msg.payload.lastWriteError.message}}
+    </p>
+    <section ng-repeat="flag in msg.payload.flags track by flag.id">
+        <h3>{{flag.title}} — {{flag.state.enabled ? 'Enabled' : 'Disabled'}}</h3>
+        <p>{{flag.description}}</p>
+        <p>{{flag.id}} · Created {{flag.createdAt | date:'medium'}} ({{flag.ageHours | number:1}} h ago)</p>
+        <p ng-if="flag.monitoring === true">Monitoring: {{flag.hours | number:1}}h of 24h</p>
+        <p ng-if="flag.enabledEarly === true" role="alert">Warning: enabled before 24 hours of monitoring.</p>
+        <p>Checks: {{flag.checks}}</p>
+        <p ng-if="flag.state.changedAt !== null">Last change: {{flag.state.changedBy}}, {{flag.state.changedAt | date:'medium'}} — {{flag.state.reason}}</p>
+        <p ng-if="!flag.state.changedAt">No changes yet.</p>
+        <form ng-submit="reason && reason.trim() && send({topic:'feature-flags-toggle', overrideEarly:overrideEarly, payload:{id:flag.id, enabled:!flag.state.enabled, reason:reason}}); reason=''; overrideEarly=false">
+            <label>Reason <input ng-model="reason" required maxlength="500"></label>
+            <label ng-show="flag.monitoring && !flag.state.enabled">
+                <input type="checkbox" ng-model="overrideEarly"> Override early (owner)
+            </label>
+            <md-button type="submit" ng-disabled="msg.payload.journalHealth !== 'healthy' || !reason || !reason.trim() || (flag.monitoring && !flag.state.enabled && !overrideEarly)">{{flag.state.enabled ? 'Disable' : 'Enable'}}</md-button>
+        </form>
+    </section>
+</div>

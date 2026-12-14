@@ -138,6 +138,14 @@ or "Queued after #N (overlap: …)". The rule applies to docs PRs too: a PR whos
 12. Destructive or outward-facing actions (deleting branches / data, posting, deploying, admin merges) need the owner's
     explicit yes in chat for that action.
 
+## Feature flags
+
+Ship new features and behavior changes behind a registered flag, default off. State the flag ID and checks in the PR.
+Enable only after those checks pass on about 24 hours of live data, via the Feature flags page or `set_feature_flag`,
+with a reason. The owner or Claude may toggle flags without further approval; other GX writes still require the owner.
+Only the owner dashboard can override the 24-hour gate, via its explicit checkbox and a reason; MCP cannot.
+Remove the flag and old path in a later cleanup PR once stable.
+
 ## 4. Self-improvement rule
 
 When something in the process costs time or goes wrong (a blocked agent, a wrong model id, a stuck deploy, a manual

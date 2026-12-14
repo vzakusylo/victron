@@ -56,6 +56,7 @@
 // #include lib/grid/control.js
 // #include lib/grid/feedback.js
 // #include lib/grid/dashboard.js
+// #include lib/feature-flags.js
 
 // #include lib/victron-bus.js
 // #include lib/grid/readback.js

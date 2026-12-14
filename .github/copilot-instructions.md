@@ -69,3 +69,10 @@ New tasks are started as Herdr workers (one worktree under `~\.herdr\worktrees\v
 requests in one line. If stuck, unsure, or waiting for a decision, print `NEED-CLAUDE: <question>` on one line
 and wait, unless the brief explicitly allows continuing unrelated work.
 
+## Feature flags
+
+Ship new features and behavior changes behind a registered flag, default off. State the flag ID and checks in the PR.
+Enable only after those checks pass on about 24 hours of live data, via the Feature flags page or `set_feature_flag`,
+with a reason. The owner or Claude may toggle flags without further approval; other GX writes still require the owner.
+Only the owner dashboard can override the 24-hour gate, via its explicit checkbox and a reason; MCP cannot.
+Remove the flag and old path in a later cleanup PR once stable.

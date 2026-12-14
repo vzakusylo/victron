@@ -232,14 +232,14 @@ test('feedback gives a changed target a fresh retry budget and reports the read 
     assert.equal(failed.state.due, 28002);
 });
 
-function controller(systemBus, ready = true) {
+function controller(systemBus, ready = true, source) {
     let elapsed = 0;
     // Keep writer pacing independent of the tick's wall clock, including hour changes.
     const gridClock = { hrtime: { bigint: () => BigInt(elapsed) * 1000000n }, uptime: () => elapsed / 1000 };
-    const node = loadNode(file, undefined, undefined, { dbus: { systemBus }, gridClock });
+    const node = loadNode(file, source, undefined, { dbus: { systemBus }, gridClock });
     const run = (topic, wall, payload, ms = elapsed) => {
         elapsed = ms;
-        return node.run({ topic, payload }, { now: date + wall });
+        return node.run({ topic, payload }, { now: date + wall, env: { PERF_NODES_ENABLED: 'false' } });
     };
     if (ready) {
         run('battery-voltage', -100, 54);
@@ -473,4 +473,72 @@ test('dashboard reasons prefer waiting text, then ordered limits, then the sched
     assert.equal(snapshot.decision, 'NIGHT');
     assert.deepEqual(snapshot.targets, [0, 1000, 10]);
     assert.equal(gridDashboardSnapshot(decision).reason, 'Tariff and charge schedule');
+});
+
+async function replayDashboardFormatting(source, transition = false) {
+    const writes = [];
+    const hardware = new Map();
+    const pacedAt = new Map();
+    const bus = readingBus(({ path }, cb) => cb(null, ['d', [hardware.get(path) ?? 0]]));
+    const control = controller(bus, true, source);
+    const messages = [];
+    // Slots 0/1 reach the same writers as 10/11, through independent dropping 10 s gates.
+    const routes = [[0, settings, dvccPath], [1, settings, essPath], [2, 'com.victronenergy.vebus/276', veBusPath],
+        [10, settings, dvccPath], [11, settings, essPath]];
+    function deliver(call, at) {
+        if (!call.result) return;
+        assert.equal(call.result.length, 12);
+        messages.push(call.result);
+        for (const [slot, service, path] of routes) {
+            const command = call.result[slot];
+            if (!command) continue;
+            if (slot < 2) {
+                if (at - (pacedAt.get(slot) ?? -Infinity) < 10000) continue;
+                pacedAt.set(slot, at);
+            }
+            hardware.set(path, command.payload);
+            writes.push({ at, service, path, value: command.payload });
+        }
+    }
+    for (const [at, wall, voltage] of [
+        [0, 0, 58], [1000, 1000], [2000, 2000], [4000, 4000], [8000, 3600000], [10000, 3602000, 53],
+        [12000, 3604000], [14000, 3606000], [20000, 3612000]
+    ]) {
+        if (transition && (at === 0 || at === 8000)) {
+            control.global.set('featureFlags', { 'perf-output-stage-reuse': { enabled: at === 0 } });
+        }
+        if (voltage !== undefined) deliver(control.run('battery-voltage', wall, voltage, at), at);
+        deliver(control.tick(at, wall), at);
+        if (at === 2000) {
+            const flags = control.context.get('gridDashboard').format?.flags;
+            if (transition) assert.ok(flags?.includes('HV'));
+            else assert.equal(flags, undefined);
+        }
+        if (at === 8000) assert.equal(control.context.get('gridDashboard').format, undefined);
+        await flush();
+    }
+    return { messages, writes };
+}
+
+test('flag OFF and ON-to-OFF replays match master messages and bus writes', async () => {
+    // origin/master at 60dca29f; regenerate the include-expanded node 01 golden with:
+    // node tests/grid-output-coverage.test.js --regenerate-output-golden
+    if (process.argv.includes('--regenerate-output-golden')) {
+        const { execFileSync } = require('node:child_process');
+        const { writeFileSync } = require('node:fs');
+        const path = require('node:path');
+        const flows = JSON.parse(execFileSync('git', ['show', '60dca29f7a43bd4809674570c6c01afd47634543:flows.json'],
+            { cwd: path.join(__dirname, '..'), encoding: 'utf8', maxBuffer: 8 << 20 }));
+        const source = flows.find(node => node.type === 'function' && node.name === 'Battery + Grid Controller').func;
+        const { messages, writes } = await replayDashboardFormatting(source);
+        const rows = items => '[\n' + items.map(item => '    ' + JSON.stringify(item)).join(',\n') + '\n  ]';
+        writeFileSync(path.join(__dirname, 'fixtures', 'grid-output-master-60dca29f.json'),
+            '{\n  "messages": ' + rows(messages) + ',\n  "writes": ' + rows(writes) + '\n}\n');
+    }
+    const golden = require('./fixtures/grid-output-master-60dca29f.json');
+    assert.ok(golden.writes.length > 0);
+    for (const transition of [false, true]) {
+        const replay = await replayDashboardFormatting(undefined, transition);
+        assert.equal(JSON.stringify(replay), JSON.stringify(golden), transition ? 'ON-to-OFF' : 'OFF');
+    }
 });

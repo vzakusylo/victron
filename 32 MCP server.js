@@ -1,3 +1,6 @@
+// #libs [{"var":"flagFs","module":"fs"},{"var":"flagProcess","module":"process"}]
+// #include lib/feature-flags.js
+// #include lib/feature-flag-storage.js
 // ==========================
 // LOGIC SUMMARY / CHANGE NOTES
 // ==========================
@@ -9,7 +12,7 @@
 // - Transport: MCP "Streamable HTTP" with plain JSON responses: `POST <node-red>/mcp` carries one
 //   JSON-RPC 2.0 request (or a batch); `GET`/`DELETE /mcp` -> 405 (no server-initiated stream).
 // - Methods: initialize, notifications/* (202), ping, tools/list, tools/call.
-// - All tools are READ-ONLY. They return the latest data from flow context; the driver / device tools
+// - Only set_feature_flag writes. The other tools read context; the driver / device tools
 //   also trigger a background refresh of those pages (call again a few seconds later for fresh data).
 // Security:
 // - every request needs the token from /data/home/nodered/grid-control-config/mcp-token.txt
@@ -43,7 +46,7 @@ const INSTRUCTIONS = [
     'Battery: 14S NMC pack with a JBD BMS read by the dbus-serialbattery driver; inverter/charger: MultiPlus-II 48/5000.',
     'The controller holds the ESS grid setpoint at a season plan (summer tier 1 <= 2 kW, winter tier 2 <= 5 kW; night hours billed at 70 %),',
     'charges the battery in night/morning windows and protects against high voltage and grid export.',
-    'All tools are read-only. Start with get_system_overview; use get_battery_driver_status when something looks wrong with the battery/BMS.'
+    'Only set_feature_flag writes. Enable after the published checks pass on about 24 hours of live data and always give a reason.'
 ].join(' ');
 
 const NO_ARGS = { type: 'object', properties: {}, additionalProperties: false };
@@ -69,6 +72,32 @@ function pick(source, keys) {
 }
 
 const TOOLS = [
+    {
+        name: 'list_feature_flags',
+        title: 'Feature flags',
+        description: 'List registered flags, rollout checks, monitoring age and last change.',
+        inputSchema: NO_ARGS,
+        run() {
+            return featureFlagReport(Date.now());
+        }
+    },
+    {
+        name: 'set_feature_flag',
+        title: 'Set feature flag',
+        description: 'Enable or disable a registered flag with an audit reason. Enable only after the rollout checks pass.',
+        writes: true,
+        inputSchema: {
+            type: 'object',
+            properties: { id: { type: 'string' }, enabled: { type: 'boolean' }, reason: { type: 'string', minLength: 1, maxLength: 500 } },
+            required: ['id', 'enabled', 'reason'],
+            additionalProperties: false
+        },
+        async run(args) {
+            const now = Date.now();
+            const state = await setFeatureFlag(args, 'mcp-token', now);
+            return featureFlagList(state, now).find(flag => flag.id === args.id);
+        }
+    },
     {
         name: 'get_system_overview',
         title: 'System overview',
@@ -311,7 +340,7 @@ function handle(request) {
                     title: tool.title,
                     description: tool.description,
                     inputSchema: tool.inputSchema,
-                    annotations: { readOnlyHint: true, openWorldHint: false }
+                    annotations: { readOnlyHint: !tool.writes, openWorldHint: false }
                 }))
             });
         case 'tools/call': {
@@ -326,14 +355,19 @@ function handle(request) {
                     ? { topic: 'device-status-command', payload: { action: 'refresh' } }
                     : { topic: 'driver-command', payload: { action: 'refresh' } };
             }
-            try {
-                const data = tool.run(args);
+            const success = data => {
                 logCall({ ip: clientIp, method: 'tools/call', tool: tool.name, ok: true });
                 return rpcResult(request.id, { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }], isError: false });
-            }
-            catch (error) {
+            };
+            const failure = error => {
                 logCall({ ip: clientIp, method: 'tools/call', tool: tool.name, ok: false, detail: error.message });
                 return rpcResult(request.id, { content: [{ type: 'text', text: 'Tool failed: ' + error.message }], isError: true });
+            };
+            try {
+                const data = tool.run(args);
+                return tool.writes ? data.then(success).catch(failure) : success(data);
+            } catch (error) {
+                return failure(error);
             }
         }
         default:
@@ -342,17 +376,28 @@ function handle(request) {
     }
 }
 
-let responseBody;
-if (Array.isArray(body)) {
-    const responses = body.map(handle).filter(Boolean);
-    responseBody = responses.length ? responses : undefined;
-}
-else {
-    responseBody = handle(body) || undefined;
+function response(responseBody) {
+    return [
+        responseBody ? respond(200, responseBody) : respond(202),
+        refreshOutputs[2],
+        refreshOutputs[3]
+    ];
 }
 
-return [
-    responseBody === undefined ? respond(202) : respond(200, responseBody),
-    refreshOutputs[2],
-    refreshOutputs[3]
-];
+if (!Array.isArray(body)) {
+    const result = handle(body);
+    return result?.then ? result.then(response) : response(result);
+}
+const responses = [];
+function collect(result) { if (result) responses.push(result); }
+function finishBatch() { return response(responses.length ? responses : null); }
+let pending;
+for (const request of body) {
+    if (pending) pending = pending.then(() => handle(request)).then(collect);
+    else {
+        const result = handle(request);
+        if (result?.then) pending = result.then(collect);
+        else collect(result);
+    }
+}
+return pending ? pending.then(finishBatch) : finishBatch();
