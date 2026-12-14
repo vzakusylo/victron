@@ -11,6 +11,7 @@ const {
     ScenarioAssertionError,
     ScenarioFixtureError,
     assertWrites,
+    scenarioWrites,
     assertLog,
     assertView,
     createAdmin,
@@ -52,6 +53,17 @@ const runScenarios = (scenarios, options) => runAllWithAdmin(scenarios, isolated
 const solaxSnapshot = (overrides = {}) => ({ count: 0, history: [], writeSequence: 0, writeEpoch: 'test', writeHistory: [],
     eventSequence: 0, eventEpoch: 'test', eventHistory: [], rejectedWriteSequence: 0, rejectedWriteEpoch: 'test',
     rejectedWriteHistory: [], systemOn: true, holdOffAfterOn: false, useMode: 0, offline: false, ...overrides });
+
+test('Tuya write assertions isolate Voksen only outside scenarios that cover it', () => {
+    const pump = { device: 'pump', operation: 'SET' };
+    const voksen = { device: 'voksen', operation: 'SET' };
+    const writes = [voksen, pump, { device: 'pump', operation: 'GET' }];
+    assert.deepEqual(scenarioWrites(writes, { steps: [{ expect: { writes: [] } }] }), [pump]);
+    for (const file of ['rooms.yml', 'voksen-rule.yml']) {
+        const scenario = loadScenarios().find(item => item.file === file);
+        assert.deepEqual(scenarioWrites(writes, scenario), [voksen, pump]);
+    }
+});
 
 test('scenario YAML parser handles nested maps, sequences, quoted values and comments', () => {
     const parsed = parseYaml(`
@@ -688,7 +700,7 @@ test('quiet-period scenarios use the same demand and settings on both sides of t
     assert.equal(quiet.steps[1].when, '380s');
     assert.equal(quiet.steps[1].settle, '400s');
     assert.deepEqual(quiet.steps[1].expect.writes, []);
-    assert.deepEqual(quiet.steps[1].expect.ticks, GATED_INJECTS);
+    assert.deepEqual(quiet.steps[1].expect.ticks, GATED_INJECTS.filter(id => id !== 'dv-tick-01' && id !== 'rooms-clock'));
     assert.deepEqual(
         { ...quiet.initial.inputs, ...quiet.steps[1].inputs },
         { ...after.initial.inputs, ...after.steps.at(-1).inputs }

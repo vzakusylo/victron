@@ -55,3 +55,20 @@ test('ten-second gate keeps phase at x60, drops missed samples and handles a bac
     assert.equal(context.get(TICK_COUNT_KEY), 16);
     assert.equal(context.get(DEPLOY_KEY), 99_000);
 });
+
+test('Rooms receives a Devices refresh and heater ticks within accelerated scenario windows', () => {
+    const gated = gateTickInjects(flows);
+    for (const [id, interval] of [['dv-tick-01', 120_000], ['rooms-clock', 15_000]]) {
+        const inject = gated.find(node => node.id === id);
+        const gate = gated.find(node => node.id === id + GATE_SUFFIX);
+        assert.ok(Number(inject.onceDelay) < 635 / 60);
+        assert.ok(Number(inject.repeat) < interval / 60_000);
+        const run = new Function('msg', 'context', 'Date', gate.func);
+        const context = new Map();
+        const msg = {};
+        const tick = now => run(msg, context, { now: () => now });
+        assert.equal(tick(0), msg);
+        assert.equal(tick(interval - 1), null);
+        assert.equal(tick(interval), msg);
+    }
+});

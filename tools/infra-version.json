@@ -1,5 +1,5 @@
 {
-  "i": 166,
+  "i": 167,
   "changes": [
     {
       "i": 1,
@@ -996,6 +996,12 @@
       "date": "2026-12-14",
       "pr": 306,
       "what": "Bump actions/setup-node to 7.2.0"
+    },
+    {
+      "i": 167,
+      "date": "2026-12-14",
+      "pr": null,
+      "what": "F3-VOKSEN-RULE tests and Test GX scenario"
     }
   ]
 }

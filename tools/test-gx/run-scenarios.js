@@ -423,6 +423,16 @@ function validateScenario(scenario, source = 'scenario') {
     return scenario;
 }
 
+function scenarioWrites(writes, scenario) {
+    if (scenario.observe) {
+        return writes.filter(write => scenario.observe.some(selector =>
+            write.service === selector.service && write.path === selector.path));
+    }
+    const coversVoksen = scenario.steps.some(step => step.rooms || step.expect.rooms ||
+        step.expect.writes?.some(write => write?.device === 'voksen'));
+    return writes.filter(write => write.operation === 'SET' && (coversVoksen || write.device !== 'voksen'));
+}
+
 function assertWrites(actual, expected, scenarioName, stepIndex) {
     if (!Array.isArray(actual)) throw new ScenarioAssertionError(`${scenarioName} step ${stepIndex}: /writes did not return an array`);
     if (actual.length !== expected.length) {
@@ -1369,9 +1379,7 @@ async function runScenario(scenario, options = {}) {
                 assertWrites(writes.slice(cursor).filter(write => write.service === 'solar_assistant'),
                     step.expect.anenjiWrites, scenario.name, index + 1);
             }
-            const current = writes.slice(cursor).filter(write => scenario.observe
-                ? scenario.observe.some(selector => write.service === selector.service && write.path === selector.path)
-                : write.operation === 'SET');
+            const current = scenarioWrites(writes.slice(cursor), scenario);
             cursor = writes.length;
             // Fixture failures must not be masked by a scenario's expected production failure.
             await Promise.all(ticks.map(async (id, i) => {
@@ -1778,6 +1786,7 @@ module.exports = {
     ScenarioAssertionError,
     ScenarioFixtureError,
     assertWrites,
+    scenarioWrites,
     assertChangedWrites,
     assertOutputs,
     assertLog,
