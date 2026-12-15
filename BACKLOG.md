@@ -53,7 +53,8 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 | ID | State |
 |---|---|
 | DEPLOY-VERIFY-24H | Implemented on `deploy-verify-24h` (`d#326 · i#174`, not merged): [Omarchy verification](docs/gx-omarchy-verification.md). The verifier retains aggregate health failures and warnings, validates post-apply evidence, and never enables flags. Live rollout is still pending. |
-| FLAG-LIVE-LEDGER | Implemented with DEPLOY-VERIFY-24H: deployment/flag state, evidence paths, thresholds and acceptance results. Actual enable and rollback decisions remain owner/Claude actions. |
+| FLAG-LIVE-LEDGER | Implemented with DEPLOY-VERIFY-24H: deployment/flag state, evidence paths, thresholds and acceptance results. The verifier recommends; the Omarchy monitor acts under the documented rollout rules. |
+| DOC-OMARCHY-FLAG-AGENT | Done in this PR (`d#328`): documented the [Omarchy monitor's flag authority and guardrails](docs/gx-omarchy-verification.md#monitor-decisions). |
 | VERIFY-24H-HARDENING | Follow-up: cover further evidence edge cases and install a fixed GX-side read-only collector with a command-restricted Omarchy SSH key. The current transport runs the Omarchy collector source via `node -`. |
 | OMARCHY-HISTORY-PILOT | In progress on `omarchy-payback-history`: local golden, artifact fallback and fixture parity covered. Keep `omarchy-payback-history` OFF pending command-restricted GX helpers/keys (`VERIFY-24H-HARDENING`), a successful artifact open as the Node-RED service user, and 24 h live parity, GX CPU and control cadence evidence. |
 | OMARCHY-PAYBACK-HARDENING | Pending: surface failed or indefinitely pending config writes when the saved write ID never appears on disk. Install the command-restricted GX helper and key (see `VERIFY-24H-HARDENING`). Keep `omarchy-payback-history` OFF until the Node-RED service-user artifact check and 24 h rollout checks pass. |
