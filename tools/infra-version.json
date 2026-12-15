@@ -1,5 +1,5 @@
 {
-  "i": 176,
+  "i": 177,
   "changes": [
     {
       "i": 1,
@@ -1056,6 +1056,12 @@
       "date": "2026-12-15",
       "pr": null,
       "what": "Add SolaX closed-loop Test GX coverage"
+    },
+    {
+      "i": 177,
+      "date": "2026-12-15",
+      "pr": null,
+      "what": "Mutation-check remaining T1 grid decisions"
     }
   ]
 }

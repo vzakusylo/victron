@@ -99,14 +99,33 @@ These are return values of `decideGrid`, not physical writes. `test-gx-charging`
 | `dashboard` | Waiting reason overrides flags; otherwise show flags or schedule. Targets appear only with a decision. Missing arrivals are null; missing loop health uses zero/null defaults. Publish current counter and wall timestamp. | Added: `grid-output-coverage`, waiting, reason precedence and combined alarm |
 | `dashboard` | Publish an initial or changed snapshot at least 2 s apart on the monotonic clock. Suppress unchanged or too-early snapshots. Wall time is reported but excluded from change detection. | Existing: `grid-dashboard`, changes and pacing. Added: `grid-output-coverage`, unchanged fault and waiting timestamp |
 
-### Confirmed gaps (not fixed in T1)
+### Remaining decision coverage from the #188 inventory
+
+These seven gaps now have direct tests in `grid-pure-coverage`. Each test failed
+with the indicated in-memory mutation and passed with the unmodified source.
+
+| Decision or output | Mutation rejected |
+|---|---|
+| Floor a positive sub-volt reading at 1 V for forecast conversion | Remove the voltage floor |
+| Sanitize persisted export guard fields before adjustment | Allow a negative persisted boost |
+| Derive charging watts from measured voltage and final DVCC current | Use scheduled current before export guard |
+| Accept both endpoints of the HV and force limiter voltage ranges | Make both range comparisons strict |
+| Prefer enable when manual-discharge aliases conflict | Let explicit `active: false` defeat a start alias |
+| Count elapsed hours across Oslo DST changes | Use wall-clock duration |
+| Preserve negative and fractional offsets in repeated-hour keys | Force the sign positive or zero the offset minutes (checked separately) |
+
+The earlier coverage notes above describe the #188 baseline. Stale input safety
+remains blocked under `G2-SAFE` and is already represented by Test GX expected
+failures; this slice does not define a freshness policy.
+
+### Findings from #188 (resolved separately)
 
 | Decision or contract | Current behavior | Follow-up |
 |---|---|---|
-| Count feedback notices for the current Oslo day | The context counter accumulates across midnight although events are written to separate daily files. The current UI does not label the count daily. | `G3-DAILY` |
-| Distinguish accepted commands from sustained failure to track the physical target | Read-back verifies the three command paths; it does not detect sustained divergence between physical import and the requested ESS target, as described in the G3 plan. | `G3-TRACKING` |
-| Preview an accepted Feb 29 season boundary | From November 2027, a Feb 29 winter start displays March 1, 2028; the actual switch is February 29, 2028. The next-date calculation normalizes February 29 in the wrong year before rolling forward. | `T1-GRID-LEAP` |
-| Show fixed HV support only when its cap is applied | With no CT, ESS follows the HV taper rather than the fixed support cap, but a `GS:<watts>(HV)` flag can still appear. | `T1-GRID-FLAGS` |
-| Show force charging only when its mode wins | Manual discharge can win with zero DVCC and still show an `FC` flag alongside `MD`. Control targets are correct; the status is misleading. | `T1-GRID-FLAGS` |
+| Count feedback notices for the current Oslo day | The context counter accumulated across midnight although events were written to separate daily files. | `G3-DAILY` (#195) |
+| Distinguish accepted commands from sustained failure to track the physical target | Read-back verified commands but did not detect sustained divergence from the requested ESS target. | `G3-TRACKING` (#223) |
+| Preview an accepted Feb 29 season boundary | The next-date calculation normalized February 29 in the wrong year before rolling forward. | `T1-GRID-LEAP` (#200) |
+| Show fixed HV support only when its cap is applied | With no CT, ESS followed the HV taper but a `GS:<watts>(HV)` flag could still appear. | `T1-GRID-FLAGS` (#196) |
+| Show force charging only when its mode wins | Manual discharge could win with zero DVCC and still show an `FC` flag alongside `MD`. | `T1-GRID-FLAGS` (#196) |
 
 Each added test was checked against at least one narrowly targeted mutation of loaded source in memory. No mutation or production change is included in this branch.
