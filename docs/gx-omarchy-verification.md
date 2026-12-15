@@ -34,6 +34,8 @@ Setpoint verification requires a verified write sent after the apply and no more
 
 ### Known limits
 
+- The SSH collector currently runs Node source rather than a fixed GX-side helper with a command-restricted key (`VERIFY-24H-HARDENING`). Keep the Omarchy Payback history flag OFF until its collector and publisher are command-restricted; see [Payback rollout](dev-process.md#omarchy-payback-history-pilot).
+
 - Fake SSH, GitHub, and mail tests do not establish live GX, Omarchy timer, or SMTP behavior.
 - Polls do not continuously observe writes or short-lived faults between samples. Setpoint timing depends on the GX wall-clock/monotonic pairing and agreement with the deploy timestamp.
 - GitHub polling discovers successful workflow runs, not every failed apply. The verifier reports a matching failure in an artifact or GX health record it reads; it cannot report one it never receives. A historical baseline without all three stamps remains inconclusive.

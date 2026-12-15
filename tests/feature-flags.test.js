@@ -7,11 +7,13 @@ const { registry, preloadFlagsOn, assertAllFlagsOff } = require('./flag-contract
 const { unknownFlagCalls } = require('../tools/flags-check');
 
 const id = 'perf-output-stage-reuse';
+const flagIndex = Object.keys(registry).indexOf(id);
 const now = Date.parse('2026-12-15T00:00:00Z');
 const day = 86400000;
 const deployment = { id, deployedAt: now, enabled: false };
 const change = { ...deployment, enabled: true, changedAt: now + day, changedBy: 'owner', reason: 'Checks passed' };
 const line = entry => JSON.stringify(entry) + '\n';
+const deployments = Object.keys(registry).map(id => line({ ...deployment, id })).join('');
 const ioError = code => Object.assign(new Error(code), { code });
 
 test('every registry entry has default-OFF metadata and structured checks', () => {
@@ -213,7 +215,7 @@ test('only the owner can override early enables; MCP writes have exact arguments
     const f = fixture(line({ id: 'removed-flag', enabled: true }));
     assert.deepEqual(await f.boot(), []);
     assert.deepEqual((await f.read()).flags.map(flag => [flag.id, flag.state.enabled]),
-        [[id, false], ['dhw-blocked-state', false], ['dhw-restore-status', false]]);
+        Object.keys(registry).map(id => [id, false]));
     const initial = f.journal();
     assert.deepEqual((await f.call('tools/list', {}, now)).payload.result.tools
         .filter(tool => !tool.annotations.readOnlyHint).map(tool => tool.name), ['set_feature_flag']);
@@ -229,15 +231,15 @@ test('only the owner can override early enables; MCP writes have exact arguments
     assert.equal(f.journal(), initial);
 
     const owner = await f.owner(enable, true);
-    assert.equal(owner.flags[0].enabledEarly, true);
-    assert.deepEqual(owner.flags[0].state, { enabled: true, changedAt: now, changedBy: 'owner', reason: 'Rollout' });
+    assert.equal(owner.flags[flagIndex].enabledEarly, true);
+    assert.deepEqual(owner.flags[flagIndex].state, { enabled: true, changedAt: now, changedBy: 'owner', reason: 'Rollout' });
     assert.equal((await f.write({ id, enabled: false, reason: 'Disable before 24h' }, now + 1)).isError, false);
     assert.equal((await f.write(enable, now + day)).isError, false);
     assert.deepEqual(await f.boot(), []);
     const { journalHealth, flags } = await f.read(now + day);
     assert.equal(journalHealth, 'healthy');
-    assert.equal(flags[0].monitoring, false);
-    assert.deepEqual(flags[0].state, { enabled: true, changedAt: now + day, changedBy: 'mcp-token', reason: 'Rollout' });
+    assert.equal(flags[flagIndex].monitoring, false);
+    assert.deepEqual(flags[flagIndex].state, { enabled: true, changedAt: now + day, changedBy: 'mcp-token', reason: 'Rollout' });
     assert.deepEqual(f.journal().trim().split('\n').map(JSON.parse).filter(row => row.changedBy), [
         { ...deployment, enabled: true, changedAt: now, changedBy: 'owner', reason: 'Rollout', overrideEarly: true },
         { ...deployment, changedAt: now + 1, changedBy: 'mcp-token', reason: 'Disable before 24h' },
@@ -268,7 +270,7 @@ for (const [label, invalid, prefix = line(deployment)] of [
         assert.equal(f.journal(), before);
         f.replaceJournal(line(deployment) + line(change));
         assert.deepEqual(await f.boot(), []);
-        assert.equal((await f.read(now + day)).flags[0].state.enabled, true);
+        assert.equal((await f.read(now + day)).flags[flagIndex].state.enabled, true);
     });
 }
 
@@ -289,13 +291,13 @@ test('journal persistence serializes toggles and failed disables force flags OFF
     });
     await entered.promise;
     const disable = f.owner({ id, enabled: false, reason: 'Disable' }, false, now + day + 1);
-    assert.equal((await f.read()).flags[0].state.enabled, false);
+    assert.equal((await f.read()).flags[flagIndex].state.enabled, false);
     assert.equal(acknowledged, false);
     assert.equal(f.journal(), initial, 'the enable has not committed yet');
     assert.equal(f.staged().trim().split('\n').length, initial.trim().split('\n').length + 1, 'disable has not started writing yet');
     release.resolve();
     assert.equal((await enable).isError, false);
-    assert.equal((await disable).flags[0].state.reason, 'Disable');
+    assert.equal((await disable).flags[flagIndex].state.reason, 'Disable');
 
     assert.equal((await f.write({ id, enabled: true, reason: 'Enable again' }, now + day + 2)).isError, false);
     f.disk.open = async () => { throw new Error('Journal is not writable'); };
@@ -303,7 +305,7 @@ test('journal persistence serializes toggles and failed disables force flags OFF
     assert.match((await f.write({ id, enabled: false, reason: 'Disable again' }, now + day + 3)).content[0].text,
         /not persisted: Journal is not writable/);
     assert.equal(f.journal(), journalBeforeFailure);
-    assert.equal((await f.read()).flags[0].state.enabled, false);
+    assert.equal((await f.read()).flags[flagIndex].state.enabled, false);
     assert.equal((await f.read()).journalHealth, 'unhealthy');
 });
 
@@ -321,14 +323,14 @@ for (const phase of ['sync', 'close']) {
         assert.match(result.content[0].text, new RegExp(`not persisted: ${phase} failed`));
         assert.equal(f.journal(), initial);
         assert.equal((await f.read()).journalHealth, 'unhealthy');
-        assert.equal((await f.read()).flags[0].state.enabled, false);
+        assert.equal((await f.read()).flags[flagIndex].state.enabled, false);
 
         assert.deepEqual(await f.boot(), []);
-        assert.equal((await f.read(now + day)).flags[0].state.enabled, false);
+        assert.equal((await f.read(now + day)).flags[flagIndex].state.enabled, false);
         f.disk[phase] = async () => {};
         assert.equal((await f.write({ id, enabled: true, reason: 'Committed enable' }, now + day + 1)).isError, false);
         assert.deepEqual(await f.boot(), []);
-        assert.equal((await f.read(now + day + 1)).flags[0].state.reason, 'Committed enable');
+        assert.equal((await f.read(now + day + 1)).flags[flagIndex].state.reason, 'Committed enable');
     });
 }
 
@@ -364,13 +366,13 @@ test('a disable is acknowledged only after syncing the rename and then the marke
     assert.deepEqual(closedPhases, ['rename']);
     assert.equal(f.committing(), false);
     assert.equal(JSON.parse(f.journal().trim().split('\n').at(-1)).enabled, false);
-    assert.equal((await f.read()).flags[0].state.enabled, true);
+    assert.equal((await f.read()).flags[flagIndex].state.enabled, true);
     assert.equal(acknowledged, false);
     release.resolve();
     assert.equal((await write).isError, false);
     assert.deepEqual(closedPhases, ['rename', 'unlink']);
     assert.deepEqual(await f.boot(), []);
-    assert.equal((await f.read()).flags[0].state.enabled, false);
+    assert.equal((await f.read()).flags[flagIndex].state.enabled, false);
 });
 
 for (const [phase, code] of [['openDirectory', 'EISDIR'], ['openDirectory', 'EPERM'], ['syncDirectory', 'EINVAL']]) {
@@ -383,7 +385,7 @@ for (const [phase, code] of [['openDirectory', 'EISDIR'], ['openDirectory', 'EPE
             const report = await f.read();
             assert.equal(result.isError, platform === 'linux');
             assert.equal(report.journalHealth, platform === 'linux' ? 'unhealthy' : 'healthy');
-            assert.equal(report.flags[0].state.enabled, false);
+            assert.equal(report.flags[flagIndex].state.enabled, false);
         });
     }
 }
@@ -398,11 +400,11 @@ test('an unexpected post-rename sync failure cannot restore a rejected enable', 
     const result = await f.write({ id, enabled: true, reason: 'Rejected enable' }, now + day);
     assert.equal(result.isError, true);
     assert.match(result.content[0].text, /not persisted: EIO/);
-    assert.equal((await f.read()).flags[0].state.enabled, false);
+    assert.equal((await f.read()).flags[flagIndex].state.enabled, false);
     assert.match((await f.boot())[0], /Unconfirmed/);
     const restored = await f.read();
     assert.equal(restored.journalHealth, 'unhealthy');
-    assert.equal(restored.flags[0].state.enabled, false);
+    assert.equal(restored.flags[flagIndex].state.enabled, false);
 });
 
 test('a failure syncing marker removal blocks restore of the rejected enable', async () => {
@@ -415,7 +417,7 @@ test('a failure syncing marker removal blocks restore of the rejected enable', a
     assert.equal(result.isError, true);
     assert.match(result.content[0].text, /not persisted: EIO/);
     assert.equal(f.committing(), true);
-    assert.equal((await f.read()).flags[0].state.enabled, false);
+    assert.equal((await f.read()).flags[flagIndex].state.enabled, false);
     assert.match((await f.boot())[0], /Unconfirmed/);
 });
 
@@ -425,7 +427,7 @@ test('only startup can create a missing journal; a toggle after deletion fails c
     preloadFlagsOn(f.global);
     assert.deepEqual(await f.boot(), []);
     assertAllFlagsOff(f.global, await f.read());
-    assert.equal(f.journal(), Object.keys(registry).map(id => line({ ...deployment, id })).join(''));
+    assert.equal(f.journal(), deployments);
     assert.equal((await f.write({ id, enabled: true, reason: 'Enable' }, now + day)).isError, false);
     f.replaceJournal(undefined);
     const result = await f.write({ id, enabled: false, reason: 'Disable' }, now + day + 1);
@@ -439,8 +441,8 @@ test('only startup can create a missing journal; a toggle after deletion fails c
 
 for (const [label, initial, replacement, expectedError] of [
     ['empty journal', line(deployment), '', /Missing feature flag deployment record/],
-    ['truncated change history', line(deployment) + line(change), line(deployment), /does not match runtime state/],
-    ['changed audit reason', line(deployment) + line(change), line(deployment) + line({ ...change, reason: 'Edited' }),
+    ['truncated change history', line(deployment) + line(change), deployments, /does not match runtime state/],
+    ['changed audit reason', line(deployment) + line(change), deployments + line({ ...change, reason: 'Edited' }),
         /does not match runtime state/],
     ['invalid change history', line(deployment), line(deployment) + line({ ...deployment, enabled: true }),
         /Invalid feature flag journal entry/]
@@ -448,7 +450,7 @@ for (const [label, initial, replacement, expectedError] of [
     test(`a toggle fails closed after an external journal edit: ${label}`, async () => {
         const f = fixture(initial);
         assert.deepEqual(await f.boot(), []);
-        const wasEnabled = (await f.read()).flags[0].state.enabled;
+        const wasEnabled = (await f.read()).flags[flagIndex].state.enabled;
         f.replaceJournal(replacement);
         const result = await f.write({ id, enabled: !wasEnabled, reason: 'Toggle after edit' }, now + day + 1);
         assert.equal(result.isError, true);
@@ -479,7 +481,7 @@ test('storage failures log exactly once with the flag ID and stay visible on das
         assert.deepEqual(f.errors, ['feature flag journal unwritable: ' + id]);
         const report = f.refresh(at + 1);
         assert.deepEqual(report.lastWriteError, { id, at, message: 'Feature flag change was not persisted: ' + label });
-        assert.equal(report.flags[0].state.enabled, false);
+        assert.equal(report.flags[flagIndex].state.enabled, false);
     }
     const page = readSource('80 Feature flags page.html');
     assert.match(page, /Last write error[\s\S]*\{\{msg\.payload\.lastWriteError\.message\}\}/);
