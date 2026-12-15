@@ -11,17 +11,55 @@ const {
     decideGrid, getConstants, sanitizeHighVoltageSettings, readStoredNumber,
     parseManualDischargeCommand, getWindowRemainingHours, getSolarForecastSummary,
     getRemainingForecastWh, getTariffSeason, buildSeasonProfile, getTierForAverageW,
-    parseEnergyHistory, advanceHourBudget
+    parseEnergyHistory, advanceHourBudget, getHourKey
 } = new Function(`${source}
     return {
         decideGrid, getConstants, sanitizeHighVoltageSettings, readStoredNumber,
         parseManualDischargeCommand, getWindowRemainingHours, getSolarForecastSummary,
         getRemainingForecastWh, getTariffSeason, buildSeasonProfile, getTierForAverageW,
-        parseEnergyHistory, advanceHourBudget
+        parseEnergyHistory, advanceHourBudget, getHourKey
     };`)();
 
 const at = (hour, minute = 0, second = 0) => new Date(2026, 10, 12, hour, minute, second);
 const hv = extras => sanitizeHighVoltageSettings({ start: 55.2, release: 55, full: 55.4, ...extras });
+
+test('protection voltage ranges accept their endpoints and reject values just outside', () => {
+    assert.ok(hv({ release: 50, full: 60 }));
+    assert.equal(hv({ release: 49.99 }), null);
+    assert.equal(hv({ full: 60.01 }), null);
+    assert.ok(hv({ forceChargeLimiterFull: 40, forceChargeLimiterRelease: 60 }));
+    assert.equal(hv({ forceChargeLimiterFull: 39.99 }), null);
+    assert.equal(hv({ forceChargeLimiterRelease: 60.01 }), null);
+});
+
+test('conflicting manual-discharge aliases prefer enable', () => {
+    assert.deepEqual(parseManualDischargeCommand({ active: false, command: 'start' }),
+        { active: true, source: 'inject' });
+});
+
+test('overnight window counts elapsed hours across both Oslo clock changes', () => {
+    const previousTZ = process.env.TZ;
+    try {
+        process.env.TZ = 'Europe/Oslo';
+        assert.equal(getWindowRemainingHours(new Date(2026, 2, 28, 22), 22, 6), 7);
+        assert.equal(getWindowRemainingHours(new Date(2026, 9, 24, 22), 22, 6), 9);
+    } finally {
+        if (previousTZ === undefined) delete process.env.TZ;
+        else process.env.TZ = previousTZ;
+    }
+});
+
+test('a repeated hour key preserves a negative fractional UTC offset', () => {
+    const previousTZ = process.env.TZ;
+    try {
+        process.env.TZ = 'America/St_Johns';
+        assert.equal(getHourKey(new Date('2026-11-01T04:05:00Z')), '2026-11-01 01');
+        assert.equal(getHourKey(new Date('2026-11-01T05:05:00Z')), '2026-11-01 01-0330');
+    } finally {
+        if (previousTZ === undefined) delete process.env.TZ;
+        else process.env.TZ = previousTZ;
+    }
+});
 
 test('high voltage settings decode stored booleans and default unrecognized values per field', () => {
     for (const value of [true, 'true', 1, '1']) assert.equal(hv({ forceChargeEnabled: value }).forceChargeEnabled, true);
@@ -208,6 +246,35 @@ test('restoration stays off at the exact Ah thresholds and uses nominal voltage 
     assert.equal(restored.finalChargeCurrent, 25);
     assert.deepEqual(restored.limitFlags, ['SOL:SUNNY']);
     assert.equal(decide({ ...inputs, consumedAhDeficit: NaN }).effectiveConsumedAhDeficit, 0);
+});
+
+test('forecast conversion floors a positive sub-volt reading at one volt', () => {
+    const decision = decide({
+        now: at(8), batteryVoltage: 0.5, consumedAhDeficit: 30,
+        solarForecastToday: { updatedAt: at(7), energyKWh: 0.01 },
+        C: getConstants({ SOLAR_TO_BATTERY_EFFICIENCY: 1 })
+    });
+    assert.equal(decision.forecastRestoreAh, 10);
+});
+
+test('persisted export guard sanitizes malformed fields before the next adjustment', () => {
+    const decision = decide({
+        freshGrid: false,
+        storedExportGuard: { active: true, boostW: -100, since: 123, lastAdjustTs: 'invalid' }
+    });
+    assert.deepEqual(decision.exportGuard, { active: true, boostW: 0, since: '123', lastAdjustTs: 0 });
+});
+
+test('reported charging watts use measured voltage and final DVCC current', () => {
+    const inputs = {
+        batteryVoltage: 55.42, gridPowerSignedW: -4000, storedPvChargerPowerW: 1000
+    };
+    const unguarded = decide({ ...inputs, protection: { exportGuardEnabled: false } });
+    const decision = decide(inputs);
+    assert.equal(unguarded.finalChargeCurrent, 0);
+    assert.equal(decision.finalChargeCurrent, 25);
+    // Using scheduled current instead of final current reports 0 W, not 1386 W.
+    assert.equal(decision.currentChargingPowerW, 1386);
 });
 
 test('no restoration occurs at the first instant of the outside and evening windows', () => {

@@ -190,7 +190,7 @@ selective replay on the synthetic Dashboard; controller node `01` was unchanged.
 
 | ID | Task | Size (days) | Notes |
 |---|---|---|---|
-| T1 | Unit-test coverage of the control logic | 1–2 | Grid slice covered in #188. Heating and boiler slices done in #191 (`d#247`); decision inventory and remaining gaps below. |
+| T1 | Unit-test coverage of the control logic | 1–2 | Grid slice covered in #188; seven remaining inventory gaps mutation-checked on `t1-test-gaps` (`d#326` unchanged · `i#177`, local only). See [grid decision coverage](docs/grid-decision-coverage.md#remaining-decision-coverage-from-the-188-inventory). Heating and boiler slices done in #191 (`d#247`); decision inventory and remaining gaps below. |
 
 | T1 slice | Curve decisions and coverage |
 |---|---|
