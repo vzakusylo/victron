@@ -4,6 +4,8 @@ All coding agents (Claude Code, GitHub Copilot, others) follow [CLAUDE.md](CLAUD
 Copilot-specific rules: [.github/copilot-instructions.md](.github/copilot-instructions.md). Tasks and progress:
 [BACKLOG.md](BACKLOG.md) only.
 
+See [Development and rollout](docs/dev-process.md) for the end-to-end process.
+
 ## Feature flags
 
 Ship new features and behavior changes behind a registered flag, default off. State the flag ID and checks in the PR.

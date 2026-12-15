@@ -3,7 +3,7 @@
 **The one file for tasks.** Every task, plan, open PR, deploy state, test plan (unit, Test GX, e2e) and progress note
 lives here. There are no other task or plan files (the former `docs/e2e-backlog.md` is section 7). Design documents
 (`docs/*.md`) explain how things work; they do not track tasks. `camera-ai/PLAN.md` is a separate project.
-Updated 2026-12-07.
+Updated 2026-12-15.
 
 **Rules (owner, Claude, Copilot):**
 1. A new task goes into this file first (an ID, one line, notes), before any branch is made.
@@ -22,6 +22,7 @@ Updated 2026-12-07.
 - Production `flows.json` and `NN *.js` stay in sync (`node tools/flows.js sync`, `check`); every flow change bumps `d#`.
   When `master` moves, merge it into the branch, rebuild `flows.json` with `sync` and bump again.
 - Unit tests for every decision; e2e cases go to section 7 of this file.
+- Ship new behavior behind a default-OFF flag. Enable only after reviewing roughly 24 hours of live checks, not just elapsed time. Run heavy analysis on Omarchy; keep time-critical control and hardware safeguards on the GX.
 - `master` also requires `scenarios` (Test GX). A green Test GX run on a master push deploys that commit to the live GX
   automatically (env `victron-gx-auto`); manual deploys go through **Actions → Deploy GX code** (dry run, then apply),
   each approved by the owner.
@@ -35,9 +36,9 @@ Updated 2026-12-07.
 
 | Item | State |
 |---|---|
-| GX version | `d#309` (SolaX logging, #293, `1a907a0`), confirmed by successful deploy job in run 48886682848. |
-| master | `d#317 · i#164` (`0a0c44b`); merged and deployed: #297 perf-attribution (`d#312`), #298 perf-gridlive-encode (`d#313`), #300 SolaX run mode 20 (`d#314`), #301 SX-SMART-SUPPORT (`d#315`), #302 Test GX SolaX smart-support scenario and delivered power display (`d#316`), #303 no delivered power from a stale SolaX reading (`d#317`). |
-| Next | Live acceptance for PERF-GRIDLIVE-ENCODE (#298). |
+| GX version | Last verified successful apply: [`d#321 · i#169`](https://github.com/vzakusylo/victron/actions/runs/49424627962), `f9401d06a4a3fc82d8e605362e881ec3f0d4c7b6`. Verified from GitHub apply artifacts; the live GX and its flags were not queried. |
+| master | `d#325 · i#173` (`8a921420`, #313); verification branch `d#326 · i#174` (not merged). |
+| Next | Verify applied revision and flags; stage MONITOR-24H on Omarchy; check PERF-BLOCK-TIMING and PERF-GRIDLIVE-ENCODE acceptance; design G2-SAFE freshness; extend TESTGX-HEAVY-LOAD; commission SX7 dead-man; extend HP/DHW scenarios; clean up TUYA-PRIVATE-IDS; prove INFLUX-BACKUP restore; then decide PERF-OUTPUT-STAGE enablement. |
 
 ## 3. Production backlog
 
@@ -49,28 +50,27 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 
 #### Priority 1 — one PR at a time, in order
 
+| ID | State |
+|---|---|
+| DEPLOY-VERIFY-24H | Implemented on `deploy-verify-24h` (`d#326 · i#174`, not merged): [Omarchy verification](docs/gx-omarchy-verification.md). The verifier retains aggregate health failures and warnings, validates post-apply evidence, and never enables flags. Live rollout is still pending. |
+| FLAG-LIVE-LEDGER | Implemented with DEPLOY-VERIFY-24H: deployment/flag state, evidence paths, thresholds and acceptance results. Actual enable and rollback decisions remain owner/Claude actions. |
+| VERIFY-24H-HARDENING | Follow-up: cover further evidence edge cases and install a fixed GX-side read-only collector with a command-restricted Omarchy SSH key. The current transport runs the Omarchy collector source via `node -`. |
+| OMARCHY-HISTORY-PILOT | Pending: move one expensive read-only history job behind a default-OFF flag and verify parity, GX CPU and LAN-outage isolation. |
+| SX-CLOSED-LOOP | Pending: simulate delivered power, CT feedback and ESS response; assert no double counting, bounded tier excursion and safe lease expiry. Tests only. |
+
 | Order | ID | Next work |
 |---:|---|---|
-| 1 | PERF-GRIDLIVE-ENCODE | **Merged and deployed in #298; live acceptance pending.** (`perf-gridlive-encode`, `d#313 · i#160`). Node 01 encodes only newly appended chart seconds. See evidence and acceptance below. |
-| 2 | HEALTH-D297 | `Device not connected` warns for every managed Tuya node, at any time (#275). See Done for the archived replay. |
-| 3 | HERDR-LOOP-HELP | Delivered in #275 (`health-d297`); see Done. |
-| 4 | CI-FAST-2 | Delivered in #275 (`health-d297`): full Test GX in 9:53 with both image caches cold, 9:02 warm. See Done. |
-| 5 | DEPLOY-FAST-FEEDBACK | Implemented in #276 (`deploy-fast-feedback`); see Done. |
-| 6 | TIMER-AUDIT | Implemented in #277 (`timer-audit`); see Done and Priority 1 questions. |
-| 7 | NR1-CALL-RATE-VERIFY | Offline comparison and owner-run procedure in #278. Live measurement remains in Priority 1 questions; routing shipped in #273. |
-| 8 | PERF-HEAVY-CONTROLLERS | Node 40 forecast work reduced; node 01 control unchanged. Synthetic results below; live timing not measured. |
-| 9 | MONITOR-24H (AI1) | Off-GX read-only digest, mail and timer provided; owner staging and activation remain in Priority 1 questions. |
-| 10 | TESTGX-HEAVY-LOAD | Replay the checked-in winter over-tier capture; retain B6 closed-loop FORCE-CHARGE timing. Additional captures remain in Priority 1 questions. |
-| 11 | HP-SCENARIOS | Extend T1 space-heating coverage: defrost, curve follow and restore, and kick. DHW scenarios are Priority 2. |
-| 12 | G2-SAFE | Design freshness before changing stale-grid behavior (see below). |
-| 13 | PERF-MEMORY-2 | Owner runs the documented 24-hour memory capture. |
-| 14 | F3-VOKSEN-RULE | Implement the owner-approved temperature rule for heater `4-433` (Voksen sover); see the rule and test plan below. |
-| 15 | PERF-GRID-HOUR-SAMPLES | Later: measure `planGridHour` sample filtering before optimizing. |
-| 16 | PERF-GRID-TRACKING-WINDOW | Later: measure `advanceGridTracking` window copying before optimizing. |
-| 17 | PERF-BLOCK-TIMING | Implemented locally on `perf-block-timing` (`d#320 · i#168`): bounded node 01 block counters in the existing perf log; live measurement pending. |
-| 18 | PERF-OUTPUT-STAGE | Implemented locally on `perf-output-stage` (`d#321 · i#169`, no PR) behind `perf-output-stage-reuse` (OFF). All 12 outputs match in the frozen-clock replay. Prior ungated local #308 median `gridOutputStage` sync ms/call over seven 5,000-call runs: 0.01755 → 0.01389 at 250 ms spacing; 0.02321 → 0.02619 at 2 s spacing. Do not enable until matched live measurements pass. |
-| 19 | FEATURE-FLAGS | Implemented locally on `perf-output-stage` (`d#321 · i#169`, same future PR): fail-closed runtime state, atomic async journal replacement, exact MCP arguments with shared-token attribution, and a 24 h enable gate with an auditable owner-only override. OFF and ON-to-OFF replays match the reproducible #308 master golden messages and hardware writes. Journal write failures are logged and surfaced on the dashboard; recheck flag state after a storage failure. Owner PR number pending. |
-| 20 | FLAG-CONTRACT-CI | In progress on `flag-contract-ci` (`d#323 · i#171`, no PR): validate registry metadata and literal IDs in CI, reuse the master golden for OFF-path replay, and assert all flags are OFF on missing, corrupt or truncated journals. |
+| 1 | Live identity and flags | Verify applied SHA/versions and persisted flags. Git shows SX12 restart has dashboard confirmation but no independent registry flag; F3-VOKSEN-RULE likewise did not add an independent registry flag. Do not infer live enablement from either merge. |
+| 2 | MONITOR-24H activation | Stage the read-only export on Omarchy and validate the private digest destination before enabling the timers. |
+| 3 | PERF-BLOCK-TIMING / PERF-GRIDLIVE-ENCODE acceptance | Use #308 counters and matched live windows on Omarchy; report INCONCLUSIVE when unavailable. |
+| 4 | G2-SAFE freshness design | See the canonical row under Node-RED refactoring. |
+| 5 | TESTGX-HEAVY-LOAD additional replays | Obtain synchronized CT, load, heat-state and controller traces. Retain the B6 closed-loop FORCE-CHARGE reaction-time check. |
+| 6 | SX7 commissioning | Witness the production 30-second dead-man on GX/LAN loss before unattended use. |
+| 7 | HP-SCENARIOS / DHW-SCENARIOS | Add defrost-to-DHW handoff, Er03 abort and restore under high house load before changing control. |
+| 8 | TUYA-PRIVATE-IDS | Stage private values and test missing config before tracked IDs are removed; history rewriting requires separate approval. |
+| 9 | INFLUX-BACKUP | Prove one verified Omarchy backup and restore before enabling the daily timer. |
+| 10 | PERF-OUTPUT-STAGE enable decision | Keep `perf-output-stage-reuse` OFF pending a clean OFF baseline and an owner-approved measured trial. Synthetic timing improved at 250 ms spacing but regressed at 2 s. |
+| Later | PERF-GRID-HOUR-SAMPLES / PERF-GRID-TRACKING-WINDOW | Measure `planGridHour` sample filtering and `advanceGridTracking` window copying before optimizing. |
 
 #### Priority 1 questions
 
@@ -86,15 +86,15 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
   node 01 publication 2.9773 → 0.6265. These are local timings, not deployed savings.
 
 - **CI-FAST-2** — Should the recipe-keyed layer-cache fix (`1db34ce`) get a follow-up PR? #275 merged
-  before the review-fix push updated its head; leave the fix on `health-d297` rather than mix it into item 4.
+  before the review-fix push updated its head; leave the fix on `health-d297` for separate review.
 - **TIMER-AUDIT** — Can the owner provide a sanitized per-topic post-d#297 rate capture? The perf log
   only has aggregate calls and timings; keep D-Bus subscriptions unchanged and record exact per-input
   measured rates only when a capture is available.
 - **NR1-CALL-RATE-VERIFY** — Can the owner run the [NR1 comparison](docs/perf/nr1-call-rate-verify.md)
   on the deployed GX and share the aggregates? Do the offline work now; do not connect to the GX or change
   cadence pending those measurements.
-- **MONITOR-24H** — Can the owner provision the read-only export (including Node-RED OS CPU samples) and
-  private SMTP config on Omarchy, then enable the [daily timer](docs/perf/gx-monitor-24h.md)? Leave it disabled
+- **MONITOR-24H** — Can the owner provision the read-only export and
+  private SMTP config on Omarchy, then enable the [verification timers](docs/gx-omarchy-verification.md)? Leave them disabled
   until the owner confirms the inputs and mail destination; test with synthetic staged files only.
 - **TESTGX-HEAVY-LOAD** — Can the owner provide sanitized additional over-tier hours and synchronized space
   heating/high-load and B6 traces (load, CT, controller outputs and relevant heat state)? Replay the checked-in
@@ -134,12 +134,11 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 | DHW fix | Priority 2 scope |
 |---|---|
 | B5-DHW-STUCK-STATE | On 3 Dec the UI showed HEATING after Er03 although DHW had no active run. In progress (`dhw-blocked-state`, d#322 · i#170): default-off run-aware dashboard status. Abort history survives restart independently of the start block and clears on the next run, even with the flag off. The replay compares all device commands through abort, restart, unblock and successful recovery. Before enabling, verify no write changes and UI/run agreement over 24 h. |
-| DHW-STOP-DIAGNOSTICS | Implemented locally on `dhw-stop-diagnostics` (no PR yet). H16(3)/#222 already logged first-tick device state/age and raw DP values; the same warning now includes run ID, phase and explicit missing DP IDs, with a 1 KiB line cap. The d#210 stop at 49 °C had an unknown trigger; regression coverage exercises the plausible unavailable/stale and invalid-reading paths plus valid fan-zero defrost. Logging only; no flag or command changes. |
-| DHW-RESTORE-STATUS | In progress (`dhw-restore-status`): show independent valve/curve/DP 2 read-back status behind default-OFF `dhw-restore-status`. Before enabling, verify unchanged writes and match restore states to device feedback over 24 h. |
+| DHW-STOP-DIAGNOSTICS | Merged in #313 (`d#325 · i#173`). H16(3)/#222 already logged first-tick device state/age and raw DP values; the same warning now includes run ID, phase and explicit missing DP IDs, with a 1 KiB line cap. The d#210 stop at 49 °C had an unknown trigger; regression coverage exercises the plausible unavailable/stale and invalid-reading paths plus valid fan-zero defrost. Logging only; no flag or command changes. |
+| DHW-RESTORE-STATUS | Merged in #312 (`d#324 · i#172`): independent valve/curve/DP 2 read-back status behind default-OFF `dhw-restore-status`. Before enabling, verify unchanged writes and match restore states to device feedback over 24 h. |
 
 | ID | Phase | Task | State |
 |---|---|---|---|
-| P-R1 | process | After-the-fact review of #103: done 22 Nov, OK with Low findings (no weakened expectations, tick gate only in the fixture, wall time ~67 → ~14 min). Follow-ups T-R1a..c | done |
 | P-A1 | process | Owner approval page on the GX: a dashboard page (owner login) with expiring, per-action approvals Claude/CI can read but not set: e.g. "run NR1 baseline (read-only, 15 min)", "deploy d#N", "UTCP control writes". Each approval: one action, scope, expiry (default 1 h), audit log + mail; default off; no secrets on the page; never grants shell / key access. Design first (threat model), then build with tests | open |
 | P-H1 | process | "Herdr server" scheduled task fails at start (0xC000013A, 21 + 22 Nov); Herdr now runs only in a Claude Code terminal tab. Make the task start the server reliably (hidden, no console to close), test after a logoff / reboot | open |
 
@@ -204,7 +203,7 @@ post-defrost water/tank response, or pump firmware's rounding and response to re
 scenarios cover frequency/current separately; combined and actual field protection behavior are not proven.
 | B4 | Automation log page: main system events + audit of page usage | 1–1.5 | |
 | B3 | Data Analytics: train on history to predict solar generation | 2+ | |
-| C1 | Move private hosts / IDs out of `flows.json` and `NN *.js` | 1 | Only if the repository becomes public; needs a `d#` deploy. |
+| C1 | Move private hosts / IDs out of `flows.json` and `NN *.js` | 1 | GitHub reports the repository is public. Proceed with approved TUYA-PRIVATE-IDS staging; tracked flow changes need a `d#` deploy. |
 
 ### SolaX X1-Hybrid G4 inverter, integration (plan 2026-12-11)
 
@@ -228,24 +227,17 @@ fails on any other function code), then control (SX5–SX7) behind an opt-in swi
 | ID | Task | Depends on | State | Notes |
 |---|---|---|---|---|
 | SX0 | Owner facts: model label (kW), single-line wiring vs MultiPlus / CT, battery-emulator MQTT on or off, other Modbus clients (Home Assistant, SolaX app local mode). **11 Dec: SolaX is on a separate circuit** (not on MultiPlus AC-out). Same utility grid / meter as the house. Victron CT on the house grid input; the SolaX has its own CT on its circuit input, so in Self Use it zeroes only its own circuit (no shared CT, no loop fight). Confirmed 11 Dec: the SolaX circuit branches off downstream of the Victron CT (the Victron CT sees its net flow), and nothing else writes to the SolaX. Implication: SolaX export beyond its own circuit shows at the Victron CT as lower import and ESS backs off; with a slow SolaX target that is the intended split. | – | done 11 Dec (rated kW still to read from the label) | **Hard gate for SX5.** If the SolaX is behind the same grid CT the MultiPlus ESS regulates, both loops chase one meter. Never on the MultiPlus AC-out unless frequency-shift power control is confirmed. |
-| SX1 | Capture: off-GX read-only script polls input registers 0x00–0x7F and 0x100+ every 10 s for 24 h (day + night, charge + discharge) into a CSV; record the X1-Hybrid G4 map used (register, scale, sign) in `docs/solax-inverter.md` | – | not started | Confirms battery current / power sign, PV, EPS, feed-in, energy totals and their reset period against the SolaX app. Also measures the dongle: reply rate, latency, timeouts, second-client and cloud-session effects. If flaky, decide on a wired RS485→TCP gateway on the inverter COM port before SX5. |
-| SX2 | Read side on the GX: new node `NN SolaX inverter.js` with a small Modbus TCP client (no npm, FC 03/04 only, one connection, 10 s poll, timeout + backoff, `offline` state), decoder in `lib/solax/*.js`; host from private `settings-user.js` (`VICTRON_SOLAX_HOST`), never in `flows.json`; page `NN SolaX inverter page.html` (grid, PV1/PV2, battery SOC / power / temp, EPS, mode, energy today) | SX1 | in progress (`solax-gx-control`) | Pattern: `69 Anenji inverter.js` / `70 Anenji inverter page.html`, `tests/anenji-inverter.test.js`, Test GX `anenji-inverter.yml`. Unit tests on captured frames (decode, scale, sign, offline, bad frames); Test GX scenario with a fake Modbus TCP server in `tools/test-gx/emulator/start.sh`; device health in `29 Build device status.js`; `d#` bump; docs in `docs/dashboard.md`. |
-| SX3 | Interaction with grid control: only after SX0. If the SolaX sits on the grid side, document how its power shows in the CT / tier budget; any use as a controller input (like AN-PV) is a separate, owner-approved task | SX0, SX2 | not started | No control in SX2. |
+| SX1 | Off-GX read-only 24-hour capture and G4 register map | – | evidence not verified | The shipped GX reader does not prove a separate day/night capture, sign cross-check or dongle latency/reply-rate study. |
+| SX3 | Document how SolaX power appears at the Victron CT | SX0 | topology documented | SX0 establishes the separate circuit downstream of the Victron CT. This does not constitute formal SX5 design sign-off. |
 | SX4 | Battery-emulator status (optional): SOC / SOH / cell delta / temperature from its MQTT (or web JSON) on the same page; warn below 0 °C charge | SX2 | not started | Pack was at −6 °C on 11 Dec; charge limited to 3 A manually. |
 
-| SX5 | Control design (doc, no code): X1-Hybrid G4 remote power control registers from the official SolaX Modbus document (mode, active-power target, duration / timeout, write unlock); how node 01 splits a tier deficit between MultiPlus and SolaX (who goes first, SOC floors, battery-emulator charge / discharge limits, cold pack); fail-safe = SolaX falls back to its own Self Use when the GX stops writing (inverter-side timeout / duration register, verified on the device by stopping Node-RED in SX6) | SX0, SX1, SX3 | not started | Owner approves before SX6. Design (from main-point review 11 Dec): MultiPlus keeps the fast ESS loop; node 01 gives the SolaX a slow feed-forward target (30–60 s, deadband, max step); SolaX limiter must not regulate the same CT. Deficit = predicted import − tier budget; SolaX takes a capped share first (min SoC, temperature / current gating from SX4), MultiPlus the rest; stale or failed Modbus → 0 W share. Every node 01 protection (HV taper, export guard, day high load) accounts for the SolaX. Risks: LEAF NMC emulated as LFP (trust emulator limits), cold charging, export on hold / charge with low PV, G4 firmware register differences, dongle cloud updates. |
-| SX6 | Bench test on the device, owner present: one manual write of a small discharge target (e.g. 300 W for 60 s) from an off-GX script, confirm read-back, timeout fallback and app display | SX5 | not started | First and only write before code; abort on any unexpected mode change. |
-| SX7 | Opt-in `solax-control` (Off / Test / On, default Off); FC16 only at `0x7C` (13 words). Stop on stale data or offline dongle. | SX6 | in progress (`solax-gx-control`) | Node 01 supplies its scheduled target (hour-budget target when active) and signed house CT to node 77 without changing ESS outputs. Control steps at most 250 W per poll inside the ±500 W limit. Test logs without acquiring a lease. No trusted pack temperature source yet: no remote charging. See [commissioning](docs/solax-inverter.md). |
+| SX5 | Formal control-design sign-off: topology, ESS interaction, inverter-side expiry and battery guards | SX0, SX1, SX3 | not verified | Shipped push-only implementation and the recorded wiring do not establish formal sign-off or unattended commissioning. MultiPlus retains fast ESS control. |
+| SX6 | Owner-supervised bench tests of inverter-side expiry and read-back | SX5 | five runs recorded | A 60-second lease expired in Self Use on run 5; Manual did not honor the target. This does not verify production 30-second expiry. |
+| SX7 | Commission the default-Off push-only `solax-control` after #291/#296 | SX6 | implementation shipped; commissioning pending | Owner-supervised loss-of-GX/LAN test must show remote power ends within 30 seconds. See [commissioning](docs/solax-inverter.md). |
 | SX8 | Optional, later: read-only Venus D-Bus service so the SolaX shows as a device in VRM | SX2 | idea | Never for control; ESS cannot control a third-party inverter. |
-| SX-LOGGING | Log SolaX telemetry and decision once a minute, plus each write attempt and link or remote mode change. | SX7 | in progress (`solax-logging`) | Use a 4 s Modbus request timeout and aggregate timeout warnings at most once per 5 min. |
-| SX-DEADBAND | Hold the SolaX target inside the inclusive deadband to eliminate the 250 W sawtooth found in #291 review. | SX7 | in progress (`solax-deadband-fix`, `d#308`) | Unwind below the deadband or on export while pushing; guards still stop control. |
-| SX9 | Push-only support with a 60–80% operating window, battery voltage and restart guards, an idle 0 W lease, and daily history. | SX7 | in progress (`solax-push-only`, #296, `d#311`) | Test GX `/solax` now validates and applies synthetic SOC and voltage. Unit tests cover the endpoint; the scenario covers idle refresh, both battery floors and Off release. Owner limits autonomous charging. |
-| SX-SMART-SUPPORT | SolaX supports the Victron up to 500 W with the strongest of four requests (never summed): over tier (grid above the season tier), half of observed Victron peak shaving, offset of Victron FORCE-CHARGE near or above the tier, and the existing over-budget rule. Minute log/history record tier, Victron battery power/state, each candidate and the winner. | SX9, SX11 | Done (#301, `d#315 · i#162`) | Owner decision 12 Dec after the 09:51–10:00 UTC case: grid 4.6–6.6 kW over the 5 kW tier while the Victron force-charged ~650 W and the SolaX budget was the 5.8–7.1 kW setpoint. Patch written by Astra (Foundry); run mode 3 (Fault in the SolaX G4 map, unverified) still blocks. Test GX scenario `solax-smart-support.yml` (#302): shaving share, SOC floor, tier, export and force-charge, open loop. |
-| SX-DELIVERED-POWER | Show delivered power from fresh inverter AC telemetry, falling back to sign-reversed battery DC power, on the page, minute log and history; keep remote `real` as raw diagnostics. | SX9 | Done (#302, `d#316 · i#163`) | Unit coverage verifies `real=0` with 500 W AC and the 465 W battery fallback; legacy history derives the trace from stored telemetry. No changes to decisions, the write allow-list or leases. |
 | SX10 | Owner + Claude: supervised bench test for a true low-power inverter wait state, including remote-control recovery. | SX9 | not started | Manual/stop switching writes EEPROM settings and blocks remote control (SX6 run 4); no production writes for this feature. |
-| SX12 | Supervised inverter restart from the SolaX page: release remote control, pause control writes, write System Off then System On with state checks, retries, durable at-most-once startup recovery, a 10-minute rate limit, and explicit failure status. | SX9 | in progress (`solax-restart`, `d#319 · i#167`, PR #305) | Uses the verified FC06 unlock (`0x00=2014`) and System On/Off register (`0x1C=0/1`). Unit tests cover state transitions, journal/cooldown recovery and the allow-list. The SolaX Test GX scenario is added but was not run locally because shared Docker ports are occupied; CI will run it. Restart and journal acknowledgement retain the existing dashboard access/trust boundary and require explicit confirmation. Recovery restores the same-boot On-verification budget, treats unknown timing as unverified, retries transient cooldown reads, and accepts only fresh partial Off evidence in the stop wait. Astra follow-up: preserve cooldown and outcome checkpoint backoff, block admission while any cooldown checkpoint is pending (including zero remaining), never retry an ambiguous System On write, and measure delayed run-mode freshness from request start. Covered by regression tests. Astra: keep the single Node-RED writer and service-only config-directory permissions as deployment requirements; confirmation remains the existing dashboard guard, not authorization. |
 
-**SX6 prepared 11 Dec (not run; needs the owner's yes).** Register layout from `homeassistant-solax-modbus`
+**SX6 preparation, 11 Dec (historical; runs below).** Register layout from `homeassistant-solax-modbus`
 `plugin_solax.py` (Gen4 direct VPP, mode 1; the official SolaX PDF could not be fetched, so cross-check against it when
 available). One FC16 write of 13 words at holding `0x7C`: mode `1` (Enabled Power Control), set type `1` (Set), active
 power S32 low word first (negative = discharge / export), reactive 0, duration (s), target SOC 0, target energy 0,
@@ -284,39 +276,7 @@ Victron CT next time). Conclusion: Manual use mode was the blocker; Self Use is 
 Watch during the test: script output (every 5 s), Victron grid / MultiPlus power on the GX, emulator page
 (limits, temperature, events).
 
-**SX7 spec (owner, 11 Dec): GX control with a 30 s dead-man.**
-- The GX (new node, Node-RED on the Cerbo, LAN only: no internet needed) sends one FC16 write to `0x7C` (13 words:
-  mode 1, Set, active power, 0, duration **30 s**, 0, 0, 0, timeout **30 s**) every **10 s** while it wants support.
-  The duration ends the power after 30 s if no new command arrives (run 5: finish flag 1, target 0 when the duration
-  ran out; the mode then returned to 0 on its own). The requirement is to stop remote power within 30 s when
-  Node-RED, the GX or the LAN stops. Verify this duration on the device before unattended use. Prerequisite:
-  use mode Self Use (`0x8B` = 0); in Manual the inverter ignores the target.
-- Range **−500…+500 W**, clamped in code: negative = battery → grid (push), positive = grid → battery (charge).
-- Decision from node 01 (tier budget): push when import is near the tier, charge only when import is well below the
-  tier, otherwise no command (stop writing, or write 0 to release at once).
-- Guards (the write is skipped, so the SolaX stops within 30 s): mode Off / Test, SolaX data stale (> 30 s) or
-  offline, use mode not Self Use, charge when the pack is below **+5 °C** (Battery-Emulator temperature) or SOC
-  ≥ 95 %, push when SOC ≤ 20 % (values to confirm).
-- Setting `solax-control` Off / Test / On (default Off), persisted like AN-PV; Test logs the command without writing.
-  Write allow-list: only `0x7C`..`0x88`; a unit test fails on any other address or a value outside ±500 W.
-- Tests: unit tests for clamp, sign, encoding (S32 low word first), guards, dead-man (no command → no write); Test GX
-  scenario with a fake Modbus server checking the 10 s cadence and that writes stop on Off / stale / cold.
-- Acceptance on the device: start On, see ±500 W at the battery and at the Victron CT; stop Node-RED and see the SolaX
-  return to 0 W within 30 s.
-
-Order: SX0 and SX1 in parallel (owner + off-GX script), then SX2 as one PR, then SX3 / SX4, then SX5 → SX6 → SX7.
-One open PR at a time.
-
-### Process and repo (review 2026-11-21)
-
-| ID | Task | State | Notes |
-|---|---|---|---|
-| R1 | `CLAUDE.md` + `AGENTS.md`, `.claude/settings.json` (allowed commands, `flows.json` edit deny), `flows-check` hook, root cleanup (`config/`, `docs/archive/`) | Done: #91 | Phase 1, docs / config only. |
-| R2 | Agent hand-off: owner decides: Claude implements in worktrees (Copilot optional reviewer), or Copilot only in one-shot mode (`copilot -p` from a brief, output to a log) | Done: #101, #102 | Decided: Copilot runs as Herdr workers (send / read / wait), `--allow-all --model gpt-6.2-sol`. |
-| R3 | Real review gate for live control: CODEOWNERS + 1 approval on PRs touching `NN *`, `flows.json`, `.github/workflows`, or the review bot fails on High findings | Done: #92 | #80 / #81 / #86 merged before a human / Claude review. Needs the owner's GitHub settings. |
-| R4 | Project skills: `deploy-gx` (dry run, compare, apply), `test-gx-local`, `ship-pr` (sync, bump, test, PR, auto-merge) | Done: #92 | Phase 2. |
-| R5 | Split `40 Heat pump automations.js` (1.9k lines) and `01 Battery + Grid Controller.js` (1.2k): pure decisions into `lib/*.js` loaded by the node | Done: #93 | Build-time `#include`; 40 → 725 lines + 6 lib files, 01 → 900 + 2; flows.json byte-identical. |
-| AUTO1 | Autonomous dev loop on Omarchy (LangGraph + timer + CI/workflow + install path) | Done: #193 | `tools/dev-loop`, dry-run deploy workflow, blocker-only notifications, and test/CI coverage. |
+**SX7 current behavior:** GX control is push-only (0 to −500 W, at most 250 W per step), default Off; Test previews without claiming a lease. In On and Self Use, the FC16 lease uses a 30-second duration and refreshes on the 10-second cadence. Low SoC/voltage, stale grid inputs and non-Normal run modes block support; loss of valid inverter telemetry stops refreshing the lease. Production commissioning requires measuring power return to 0 within 30 seconds of command loss, not extrapolating from SX6's 60-second bench result.
 
 ### Node-RED refactoring, grid control first (plan: [docs/node-red-refactoring-plan.md](docs/node-red-refactoring-plan.md))
 
@@ -325,21 +285,8 @@ Use the order in the 7 Dec plan. Keep unit tests and Test GX green before each s
 | ID | Task | Depends on | State | Notes |
 |---|---|---|---|---|
 | G2-SAFE | Safe mode on stale critical inputs (Phase A expected_fails: grid-stale-inputs.yml ×3, grid-edges.yml midnight case). **Blocked 22 Nov:** the Victron input nodes repeat cached values every 5 s with no source timestamp, so "frozen" cannot be told from "healthy and constant". Design first: a real freshness signal per input (D-Bus `ItemsChanged` / value-change time, a device heartbeat path such as CT `/Ac/Energy/Forward` or a counter that always moves, battery `/Dc/0/Current` noise), then per-input limits and reactions | G2 design | blocked: needs freshness design | expected_fails stay until fixed; do not time the 5 s re-emits |
-| NR7-DEVICES-READ-PARSER | Extract node 50 read-output parser | NR7 | Done (#218, d#260) | Warnings and publication stay in the node. |
-| NR7-DRIVER-CHECK-PARSER | Extract node 31 check-output parser | NR7 | Done (#219, d#261) | Commands and status stay in the node. |
-| NR7-ROOT-FILES-DISK | Extract node 04 listing parser and disk view | NR7 | Done (#219, d#261) | File operations stay in the node. |
-| NR7-ANALYTICS-TARIFF | Extract node 02 tariff view | NR7 | Done (#219, d#261) | State reads and publication stay in the node. |
-| NR7-HP-HISTORY-STATS | Extract node 38 daily and hourly statistics | NR7 | Done (#218, d#260) | Parsing, chart rendering and caching stay in the node. |
-| NR7-GRID-OUTPUT | Extract node 01 output slot assembly | NR7 | Done (#215, d#257) | All ten output slots and their wiring are unchanged. |
-| NR7-GRID-WRITE-PLAN | Extract node 01 per-channel write planning | NR7 | Done (#217, d#259) | Read-back dispatch stays in the output stage. |
-| NR7-GRID-NOTICE-MESSAGES | Extract node 01 feedback notification and log formatting | NR7 | Done (#217, d#259) | Status, cooldown and publication stay in the output stage. |
-| NR7-HP-RULE-VIEW | Extract node 40 dashboard rule builder | NR7 | Done (#215, d#257) | Rule order, modes and status fields are unchanged. |
-| NR7-HP-SCENE-RULES | Extract node 40 scene definitions | NR7 | Done (#216, d#258) | Scene evaluation, dispatch and timers stay in place. |
-| NR7-HP-DASHBOARD | Extract node 40 dashboard payload builder | NR7 | Done (#216, d#258) | Context and flow reads stay in the node. |
-| NR7-HP-UI | Extract node 40 dashboard command decisions | NR7 | Done (#220, d#262) | Persistence and publication stay in the node. |
-| NR7-HP-OWNER-CURVE | Extract node 40 owner curve decisions | NR7 | Done (#220, d#262) | The queue, dispatch and tick stay in the node. |
 
-### Heat pump batch H0–H12 (one PR, branch `heat-pump-ux-batch`, not started; P1 / P2 shipped in d#204)
+### Remaining heat-pump history audit
 
 | ID | Task | Notes |
 |---|---|---|
@@ -357,7 +304,6 @@ Use the order in the 7 Dec plan. Keep unit tests and Test GX green before each s
 
 | ID | Task | State | Notes |
 |---|---|---|---|
-| F3-VOKSEN-RULE | Voksen heater rule by temperature | in progress (`f3-voksen-rule`, PR #307) | Owner decision 7 Dec: use the defrost-held outdoor average (DP 103), like the heating controller, not the raw reading that rises during defrost. For `4-433`, keep one switch on at a time: ≤ -9 °C uses Switch 3, > -9 through 0 °C uses Switch 2, and > 0 °C uses Switch 1. Use 1 °C hysteresis at each boundary and at least 10 minutes between changes, like Stua. Do not change switches during defrost or recovery. Never use Switch 4 (the old defrost flag). 12 Dec owner decision: honor manual Switches 1–3 and pause automation for two hours; the manual change counts toward dwell. Never command Switch 4, warn once if reported ON; anchor dwell on first observed state after reconnect and require a fresh outdoor snapshot (≤5 min). Test GX scopes out legitimate Voksen writes only in scenarios that do not exercise the heater. |
 
 ### F6-ENERGY storage inventory
 
@@ -404,7 +350,6 @@ Paths below are relative to `/data/home/nodered` unless absolute. Local Docker/T
 - **B4** — Confirm the event and page-usage audit scope for the automation log page.
 - **P-A1** — Should the GX owner-approval page proceed to threat modeling, and which actions should it cover first?
 - **P-H1** — Should Herdr start through a hidden scheduled task, and when can logoff or reboot validation be done?
-- **C1** — Moving private hosts and IDs out of the flow sources is conditional on making the repository public; publication remains an owner decision.
 - **GRID-IMPORT-POLICY** — After a comparable GRID-LIVE-RECORD event, review load, discharge headroom and ESS/DVCC tracking before choosing a stricter import target or a lower VE.Bus current limit.
 - **H16 (4), DP 121** — Keep the current restart settings, lower DP 121, or raise the curve point to shorten the post-defrost wait?
 - **`HOUR_BUDGET_ENABLED`** — After reviewing the hour logs, switch on hourly control or keep the fixed controller in log mode?
@@ -425,9 +370,9 @@ Paths below are relative to `/data/home/nodered` unless absolute. Local Docker/T
 | 8 / 8g | Scenario CI job, green | Done (#54, #72); #74 / #75 timeout cleanup |
 | 2 | Charging scenarios | Done (#55); follow-ups in section 4 |
 | 9 | Dashboard UI checks (Playwright) | Done (#56); follow-ups in section 4 |
-| GX-CPU-100 / PERF-HOTSPOT-1 | Reduce GX CPU load without changing control timing; investigate the CPU warning | Done on `perf-grid-stua-cold`; combined PR and version pending. Owner's 5.2 h profile: node 01 126,475 calls, 998 s (6.8/s, 7.9 ms/call); heat pump 1,865 calls, 100 s; grid bookkeeping 9,391 calls, 67 s; analytics 3,131 calls, 46 s; deploy health 622 calls, 34 s. Node-RED used 37–58% of total CPU across three samples; load 4.75 / 2.75 / 2.50 on two cores, 78 MB free. Node 01 receives a 2 s control inject, a 1 s recorder inject, and Victron battery, grid, load, DC, PV, current and voltage reports; repeated samples retain freshness but skip redundant value/peak writes. The CPU warning now requires three high readings in its latest five, including the latest. Synthetic median ms/call against `bdd116a` (`node tools/perf/bench-gx-cpu.js bdd116a`): node 01 repeated CT 0.0135 → 0.0132; heat-pump tick with 32 shower samples 1.0297 → 0.3628; unchanged deploy health history 0.1300 → 0.0028; no-viewer analytics 0.0225 → 0.0014. No post-deploy measurement. |
+| GX-CPU-100 / PERF-HOTSPOT-1 | Live verification of CPU savings and unchanged reaction timing | Hotspot changes shipped in #258 and cache-only routing in #273. Synthetic results are not live measurements. |
 | 3 | Boiler logic scenarios (DHW schedule, shower prep, forced-cycle stops, missing data, Tuya offline) | Done: #114 |
-| 5 | Edges: midnight, DST, month change, tariff tier change, sensor failures | Pending |
+| 5 | Edges: midnight, DST, month change, tariff tier change, sensor failures | Partially covered by #111, #125 and #160 (rollover, tier and DST). Keep the G2-SAFE expected failures for unresolved freshness behavior. |
 | 7 | Tuya cloud / local API stub where the logic reads it | Done: #115 |
 | — | Compare the Test GX with the live GX over SSH | Pending (needs GX access) |
 
@@ -439,6 +384,19 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+- FLAG-CONTRACT-CI merged in #311 (`d#323 · i#171`): CI validates structured default-OFF metadata and literal IDs, runs the legacy output/write replay, and checks missing and corrupt journals fail closed.
+
+- SX12: supervised restart merged in #305 (`d#318`); [Test GX passed](https://github.com/vzakusylo/victron/actions/runs/49161002205).
+- Setup-node 7.2.0 merged in #306 (`i#166`).
+- F3-VOKSEN-RULE implementation merged in #307 (`d#319`); merge does not prove live enablement.
+- PERF-BLOCK-TIMING instrumentation shipped in #308 (`d#320 · i#168`); live acceptance remains open.
+- FEATURE-FLAGS and PERF-OUTPUT-STAGE implementation shipped in #309 (`d#321 · i#169`); matched live acceptance and the enable decision remain open.
+- PERF-GRIDLIVE-ENCODE implementation shipped in #298 (`d#313 · i#160`); live acceptance remains open.
+- SX2 and SX7 implementation: GX reader and initial opt-in control merged in #291. SX-DEADBAND merged in #292; SX-LOGGING merged in #293; SX9 push-only leases, battery guards and daily history merged in #296. Commissioning remains open.
+- SX-SMART-SUPPORT merged in #301 (`d#315`): use the strongest support request, not the sum. SX-DELIVERED-POWER merged in #302 (`d#316`), with stale readings excluded in #303 (`d#317`). The #302 smart-support scenario is open loop; SX-CLOSED-LOOP remains open.
+- R1–R5: repo/agent setup (#91), Herdr hand-off (#101/#102), review gate and skills (#92), and build-time node includes (#93). AUTO1 shipped the then-current dev loop in #193. P-R1 archived the after-the-fact review of #103.
+- NR7 slices: grid output and HP rule view (#215); HP scenes/dashboard (#216); grid write planning and messages (#217); devices and HP history (#218); driver, root disk and tariff views (#219); HP UI and owner curve (#220).
 
 - **SX11** — #300, `d#314 · i#161`. Recognize SolaX run mode 20 (Normal (R)), so push can resume from a
   0 W remote lease when the existing guards pass. The Test GX fixture reports mode 20 during the lease.
@@ -559,7 +517,7 @@ lines and blocked screen excerpts, and keep the Herdr loop as a fallback for wor
 | T5 | Read approved Git sources once and overlap independent runner tests: local suite 113.4 s to 64.9 s. |
 | NR1-CALL-RATE | Route six cache-only inputs around node 01, leaving direct CT and AC-load paths intact. Live call-rate measurement is pending. |
 | GX-STALL-LOG | Persist bounded event-loop stall measurements in the perf log and display the count on Health. |
-| PERF-MEMORY-2 | Document the owner's 24-hour live capture; the capture itself is pending. |
+| PERF-MEMORY-2 | #259 analyzed the 5–6 Dec 24-hour capture, spanning reported deployments. Label any new capture with the applied SHA/revision and the attribution question it is meant to answer. |
 | F1-DEPLOY-HEALTH | Save the applied commit and show each deploy's saved checks in its Health history row. |
 
 - **DEPLOY-HEALTH-FAIL** — #272, `d#296 · i#131`: report SA1 Wi-Fi timeouts and their adjacent reconnect errors, and the exact room Tuya key error, as WARN without weakening the remaining health checks.
@@ -677,7 +635,7 @@ SolarAssistant capture showed -0.7 A / -37 W, confirming discharge. The charge g
 
 **B4-PERF-LONG-RUN (#235, d#274 · i#104):** Fixed long-run timeouts with fixed sampling deadlines and proportional SSH slack. Streamed samples remain available on disconnect; detached runs can be fetched later.
 
-**PERF-MEMORY-2 (#235, d#274 · i#104):** Added RSS slope, anonymous/file-backed RSS, swap and state-file sizes. No existing heap endpoint was found; the long live measurement and attribution are still pending.
+**PERF-MEMORY-2 (#235, d#274 · i#104):** Added RSS slope, anonymous/file-backed RSS, swap and state-file sizes. #259 analyzed the [5–6 Dec capture](docs/perf/memory-2026-12-06.md); it did not reproduce or explain the earlier high RSS.
 
 **T-RESTORE-GX (#234, d#274 · i#103):** Added the local full-archive restore drill and masked, read-only comparison. Synthetic archive extraction is covered by unit tests. Node-RED starts in network-disabled safe mode, without the Venus simulator or credential decryption. First real backup and live comparison remain owner-run.
 

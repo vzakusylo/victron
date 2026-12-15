@@ -1,0 +1,10 @@
+[Unit]
+Description=Archive GX observations and evaluate flag acceptance daily
+
+[Timer]
+OnCalendar=*-*-* 00:25:00 UTC
+Persistent=true
+Unit=gx-verify@daily.service
+
+[Install]
+WantedBy=timers.target
