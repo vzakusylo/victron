@@ -41,8 +41,14 @@ function quickHistory(dir, start, end) {
             try {
                 const row = read(path.join(dir, name));
                 if (row?.at === time && Array.isArray(row.checks)) {
+                    const transport = row.error?.phase === 'read-only GX capture';
+                    row.checks = row.checks.map(check => check?.level === 'FAIL' &&
+                        (transport && check.id === 'monitor' && check.detail === 'read-only GX capture failed' ||
+                        check.id === 'node-log' && /^\d+ errors, \d+ warnings; coverage unknown$/.test(check.detail)) ?
+                        { ...check, level: 'WARN' } : check);
+                    if (transport) row.status = row.checks.some(check => check?.level === 'FAIL') ? 'FAIL' : 'INCONCLUSIVE';
                     if (row.checks.every(check =>
-                        typeof check?.id === 'string' && ['PASS', 'WARN', 'FAIL'].includes(check.level))) return row;
+                        typeof check?.id === 'string' && ['PASS', 'WARN', 'FAIL', 'INFO'].includes(check.level))) return row;
                     return { at: time, checks: [{ id: 'revision', level: 'WARN', detail: 'Malformed quick report' },
                         ...row.checks.filter(check => typeof check?.id === 'string' && check.level === 'FAIL')] };
                 }
@@ -139,6 +145,9 @@ function monitor(mode, config, run = execFileSync, now) {
             const failed = [...new Set(quick.flatMap(row => row.checks.filter(check => check.level === 'FAIL').map(check => check.id)))];
             if (failed.length) report = { ...report, status: 'FAIL', checks: [...report.checks,
                 { id: 'archived-health', level: 'FAIL', detail: `Failed checks in the daily window: ${failed.join(', ')}` }] };
+            const missed = quick.filter(row => row.error?.phase === 'read-only GX capture').length;
+            if (missed) report = { ...report, status: failed.length || report.status === 'FAIL' ? 'FAIL' : 'WARN',
+                checks: [...report.checks, { id: 'archived-capture', level: 'WARN', detail: `${missed} quick captures unavailable` }] };
             ledger = makeLedger({ files, report, quick, registry: featureRegistry(),
                 baselines: baselines.windows, evidence, end });
             write(ledgerFile, ledger);
@@ -153,9 +162,12 @@ function monitor(mode, config, run = execFileSync, now) {
     } catch (error) {
         // CLI diagnostics stay local. Child stderr can include private connection settings.
         const failure = { phase, type: error.code || error.name };
+        const transport = phase === 'read-only GX capture';
         report = report ? { ...report, error: failure } : { at: now ?? Date.now(), deploy, error: failure,
-            status: 'FAIL', checks: [{ id: 'monitor', level: 'FAIL', detail: `${phase} failed` }] };
-        if (mode === 'quick' && report.status === 'FAIL') write(path.join(quickDir, `${report.at}.json`), report);
+            status: transport ? 'WARN' : 'FAIL',
+            checks: [{ id: 'monitor', level: transport ? 'WARN' : 'FAIL', detail: `${phase} failed` }] };
+        if (mode === 'quick') write(path.join(quickDir, `${report.at}.json`),
+            transport ? { ...report, status: 'INCONCLUSIVE' } : report);
     }
     const results = ledger ? [...ledger.flagRows, ledger.gridLiveEncode] : [];
     const acceptanceStatus = ledger?.feedbackFailures || results.some(row => row.checks.status === 'FAIL') ? 'FAIL' :

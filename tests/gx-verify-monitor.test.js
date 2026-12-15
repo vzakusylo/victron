@@ -6,11 +6,13 @@ const os = require('node:os');
 const path = require('node:path');
 const { gzipSync } = require('node:zlib');
 const { test } = require('node:test');
+const { EventEmitter } = require('node:events');
+const { loadNode } = require('./harness');
 const { monitor } = require('../tools/gx/verify-monitor');
 const { makeLedger } = require('../tools/gx/verify-ledger');
 const { quickReport, featureRegistry } = require('../tools/gx/verify-24h');
 const { latestApply } = require('../tools/gx/verify-deploy-run');
-const { copyNodeRedLogs } = require('../tools/gx/verify-remote');
+const { capture: collect, copyNodeRedLogs } = require('../tools/gx/verify-remote');
 
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
@@ -49,7 +51,7 @@ function fixture(enabled = false) {
             flags: Object.fromEntries(flagIds.map(id => [id, id === flag && enabled])), journalHealth: 'healthy',
             loop: { silent: false, ageMs: 200, intervalP95Ms: 2000 },
             write: { phase: 'verified', value: 1200, sent: 50000 }, monotonicMs: 60000, monotonicAt: at, setpoint: 1200,
-            inputs: { gridPowerW: at, acLoadPowerW: at }, mqtt: { receivedAt: at }, connected: [1],
+            inputs: { gridPowerW: at, acLoadPowerW: at }, mqttConfigured: true, mqtt: { receivedAt: at }, connected: [1],
             bms: { status: 'ok', checkedAt: iso }, disk: { bytes: 1000 * 1048576, fraction: 0.3 }, loadPerCore: 0.4 },
         files: {
             'node-red/current': encode(log(deploy.at, '[info] Started flows') + log(at - MIN, '[info] Runtime marker')),
@@ -61,6 +63,36 @@ function fixture(enabled = false) {
             'grid-summary/2026-12-14.jsonl': encode(jsonl(grid)),
             'grid-summary/2026-12-15.jsonl': encode(jsonl([{ ...grid.at(-1), at: at - MIN }]))
         }
+    };
+}
+
+function collectorFs(performance = {}, readFileSync = () => '') {
+    const empty = { data: Buffer.alloc(0) };
+    const stat = size => ({ size, mtimeMs: Date.now(), isFile: () => true, dev: 1, ino: 1 });
+    return {
+        constants: fs.constants,
+        readdirSync: dir => dir.endsWith('/perf') ? Object.keys(performance) : [],
+        lstatSync: () => stat(0),
+        openSync: filename => performance[path.basename(filename)] ?? empty,
+        fstatSync: file => stat(file.size ?? file.data.length),
+        readSync: (file, buffer, offset, length, position) =>
+            file.data.copy(buffer, offset, Math.min(position, file.data.length), Math.min(position + length, file.data.length)),
+        closeSync() {},
+        readFileSync,
+        statfsSync: () => ({ bavail: 100, blocks: 100, bsize: 1048576 }),
+        existsSync: () => false
+    };
+}
+
+function collectorApi(readFeedback = () => []) {
+    return async (method, url) => {
+        assert.equal(method, 'GET');
+        if (url === '/flows') return JSON.stringify({ flows: [
+            { type: 'tab', label: fixture().runtime.identity.label, id: 'tab' },
+            { type: 'function', z: 'tab', id: 'controller', name: 'Battery + Grid Controller' }
+        ] });
+        if (url === '/context/node/controller/gridWriteFeedback') return JSON.stringify({ msg: JSON.stringify(readFeedback()) });
+        return JSON.stringify({ msg: {} });
     };
 }
 
@@ -139,16 +171,55 @@ test('fake SSH and GitHub artifacts: read-only quick checks, daily archive and s
     assert.match(messages.at(-1).text, /Health: PASS\nAcceptance: INCONCLUSIVE/);
     assert.match(messages.at(-1).subject, /INCONCLUSIVE$/);
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'ledger.json'))).deploy.id, 20);
+    const startupPoll = path.join(dir, 'quick', `${at - MIN}.json`);
+    f(startupPoll, { at: at - MIN, status: 'FAIL', error: { phase: 'read-only GX capture' },
+        checks: [{ id: 'monitor', level: 'FAIL', detail: 'read-only GX capture failed' }] });
+    capture = fixture();
+    capture.at += 20;
+    const afterStartupOutage = monitor('daily', config, run, at);
+    assert.equal(afterStartupOutage.code, 2);
+    assert.match(afterStartupOutage.text, /WARN archived-capture: 1 quick captures unavailable/);
+    assert.doesNotMatch(afterStartupOutage.text, /FAIL archived-health/);
+    f(startupPoll, { at: at - MIN, status: 'FAIL', error: { phase: 'read-only GX capture' }, checks: [
+        { id: 'monitor', level: 'FAIL', detail: 'read-only GX capture failed' },
+        { id: 'bms-driver', level: 'FAIL', detail: 'SerialBattery disconnected' }
+    ] });
+    capture.at++;
+    const afterBmsFault = monitor('daily', config, run, at);
+    assert.equal(afterBmsFault.code, 1);
+    assert.match(afterBmsFault.text, /FAIL archived-health: Failed checks in the daily window: bms-driver/);
+    const covered = fixture();
+    const logFile = 'node-red/current';
+    covered.files[logFile] = encode(Buffer.from(covered.files[logFile], 'base64').toString() +
+        log(at, '[error] controller lost state; coverage unknown'));
+    const coveredReport = quickReport(covered, deploy);
+    assert.match(coveredReport.checks.find(row => row.id === 'node-log').detail, /coverage unknown$/);
+    const legacyPoll = path.join(dir, 'quick', `${at - 2 * MIN}.json`);
+    f(legacyPoll, { at: at - 2 * MIN, status: 'FAIL', checks: [
+        { id: 'node-log', level: 'FAIL', detail: '7 errors, 20 warnings; coverage unknown' }
+    ] });
+    f(startupPoll, { ...coveredReport, at: at - MIN });
+    capture.at++;
+    const afterLogFault = monitor('daily', config, run, at);
+    assert.equal(afterLogFault.code, 1);
+    assert.match(afterLogFault.text, /FAIL archived-health: Failed checks in the daily window: node-log/);
+    fs.unlinkSync(startupPoll);
+    capture.at++;
+    const afterLegacyLog = monitor('daily', config, run, at);
+    assert.equal(afterLegacyLog.code, 2);
+    assert.doesNotMatch(afterLegacyLog.text, /FAIL archived-health/);
+    fs.unlinkSync(legacyPoll);
+    for (let offset = 0; offset < 4; offset++) fs.unlinkSync(path.join(dir, 'quick', `${capture.at - offset}.json`));
     capture = fixture(true);
     capture.at++;
     capture.files['automations/2026-12-14.jsonl'] = encode(JSON.stringify({ t: start + HOUR, rule: 'grid_feedback' }));
     capture.files['perf-2026-12-14.jsonl'] = encode('{"at":');
     const acceptanceFail = monitor('daily', config, run, at);
     assert.equal(acceptanceFail.code, 1);
-    assert.equal(acceptanceFail.report.health.status, 'WARN');
+    assert.equal(acceptanceFail.report.health.status, 'PASS');
     assert.equal(acceptanceFail.report.acceptance.status, 'FAIL');
     assert.equal(acceptanceFail.report.status, 'FAIL');
-    assert.match(messages.at(-1).text, /Health: WARN\nAcceptance: FAIL/);
+    assert.match(messages.at(-1).text, /Health: PASS\nAcceptance: FAIL/);
     assert.match(messages.at(-1).subject, /FAIL$/);
     capture = fixture(true);
     capture.at += 2;
@@ -226,9 +297,9 @@ test('fake SSH and GitHub artifacts: read-only quick checks, daily archive and s
     }
     sshUnavailable = true;
     const failedCapture = monitor('quick', config, run, at + MIN);
-    assert.equal(failedCapture.code, 1);
+    assert.equal(failedCapture.code, 2);
     const archivedFailure = JSON.parse(fs.readFileSync(path.join(dir, 'quick', `${at + MIN}.json`)));
-    assert.equal(archivedFailure.status, 'FAIL');
+    assert.equal(archivedFailure.status, 'INCONCLUSIVE');
     assert.equal(archivedFailure.error.phase, 'read-only GX capture');
     sshUnavailable = false;
     runs = [21];
@@ -237,6 +308,25 @@ test('fake SSH and GitHub artifacts: read-only quick checks, daily archive and s
     assert.equal(unknown.code, 2);
     assert.equal(unknown.report.deploy, null);
     assert.match(unknown.text, /WARN revision: Latest apply unknown/);
+    runs = [21, 20];
+    f(cache, originalApply);
+    capture = fixture();
+    capture.runtime.mqttConfigured = null;
+    const freshMqtt = monitor('quick', config, run, at);
+    assert.equal(freshMqtt.code, 0);
+    assert.equal(freshMqtt.report.status, 'PASS');
+    assert.equal(freshMqtt.report.checks.find(row => row.id === 'mqtt').level, 'PASS');
+    capture.runtime.mqtt.receivedAt -= 3 * MIN;
+    const staleMqtt = monitor('quick', config, run, at);
+    assert.equal(staleMqtt.code, 0);
+    assert.equal(staleMqtt.report.status, 'PASS');
+    assert.deepEqual(staleMqtt.report.checks.filter(row => row.level !== 'PASS'),
+        [{ id: 'mqtt', level: 'INFO', detail: 'configuration unknown: tracked by SOLARASSISTANT-CONFIG-EVIDENCE' }]);
+    assert.match(staleMqtt.text, /^INFO mqtt: configuration unknown: tracked by SOLARASSISTANT-CONFIG-EVIDENCE$/m);
+    capture.runtime.mqtt = { receivedAt: at, connected: false };
+    const disconnectedMqtt = monitor('quick', config, run, at);
+    assert.equal(disconnectedMqtt.code, 0);
+    assert.equal(disconnectedMqtt.report.checks.find(row => row.id === 'mqtt').level, 'INFO');
 });
 
 test('quick verification does not pass on stale telemetry, bad journal or new runtime errors', () => {
@@ -252,7 +342,7 @@ test('quick verification does not pass on stale telemetry, bad journal or new ru
 });
 
 test('node-log ignores configured error patterns as warnings only', () => {
-    const tuya = '[error] [tuya-smart-device:SA1 power meter (heat pump)] Error: connection timed out';
+    const tuya = '[error] [tuya-smart-device:SA1 power meter (heat pump)] site-specific diagnostic';
     const nodeLogIgnore = ['tuya-smart-device:SA1 power meter \\(heat pump\\)'];
     const nodeLog = (lines, options) => {
         const capture = fixture();
@@ -266,6 +356,11 @@ test('node-log ignores configured error patterns as warnings only', () => {
     const unchanged = nodeLog([tuya]);
     assert.equal(unchanged.level, 'FAIL');
     assert.match(unchanged.detail, /^1 errors, 0 warnings/);
+    const known = '[error] [tuya-smart-device:SA1 power meter (heat pump)] Error: connection timed out';
+    const combined = nodeLog([tuya, known], { nodeLogIgnore });
+    assert.equal(combined.level, 'WARN');
+    assert.match(combined.detail, /^0 errors, 1 ignored errors, 0 warnings/);
+    assert.match(combined.detail, /1× known: tracked by SA1-METER-HEALTH/);
     for (const bad of ['(', [42], 'x', Array(21).fill('x')]) {
         assert.throws(() => nodeLog([tuya], { nodeLogIgnore: bad === 'x' ? 'x' : (typeof bad === 'string' ? [bad] : bad) }), /Invalid nodeLogIgnore pattern/);
     }
@@ -537,12 +632,219 @@ test('setpoint evidence needs a fresh post-apply write and a later sampled read-
     }
 });
 
-test('an unknown deploy still reports recent runtime errors', () => {
+test('unknown log coverage reports errors without failing and redacts previews', () => {
     const capture = fixture();
-    capture.files['node-red/current'] = encode(log(at - MIN, '[error] controller'));
+    capture.files['node-red/current'] = encode(log(at - MIN, '[error] controller token=synthetic-secret'));
     const report = quickReport(capture, { ...deploy, at: at + MIN });
     assert.equal(report.checks.find(check => check.id === 'revision').level, 'WARN');
-    assert.equal(report.checks.find(check => check.id === 'node-log').level, 'FAIL');
+    const check = report.checks.find(check => check.id === 'node-log');
+    assert.equal(check.level, 'WARN');
+    assert.match(check.detail, /coverage unknown.*controller token=\[redacted\]/);
+    assert.doesNotMatch(check.detail, /synthetic-secret/);
+});
+
+test('verified logs warn on SA1 connectivity errors but fail on unrelated errors', () => {
+    const capture = fixture();
+    const name = 'node-red/current';
+    const base = Buffer.from(capture.files[name], 'base64').toString();
+    const meter = '[error] [tuya-smart-device:SA1 power meter (heat pump)]';
+    const known = ['Error: connection timed out', 'Error: Error from socket: connect EHOSTUNREACH',
+        'Error from tuyaDevice. shouldTryReconnect = true, error  = {}'].map(message => log(at - MIN, `${meter} ${message}`));
+    const result = () => quickReport(capture, deploy).checks.find(row => row.id === 'node-log');
+    capture.files[name] = encode([base, ...known].join('\n'));
+    assert.equal(result().level, 'WARN');
+    assert.match(result().detail, /3× known: tracked by SA1-METER-HEALTH \/ TEMP-SENSOR-HEALTH/);
+    capture.files[name] = encode([base, ...known, log(at, `${meter} Error: invalid session key`)].join('\n'));
+    assert.equal(result().level, 'FAIL');
+    assert.match(result().detail, /invalid session key/);
+    for (const [source, message, configured, expected] of [
+        [meter, 'Error: connection timed out; invalid session key', false, 'FAIL'],
+        [meter, 'Error from tuyaDevice. shouldTryReconnect = true, error = {"code":"EACCES","text":"ETIMEDOUT"}', false, 'FAIL'],
+        [meter, 'connectDevice(): An error had occurred with tuya API on connect method : {"errno":-113,"code":"EHOSTUNREACH","syscall":"connect"}', false, 'WARN'],
+        [meter, 'connectDevice(): An error had occurred with tuya API on connect method : {}', false, 'FAIL'],
+        [meter, 'connectDevice(): An error had occurred with tuya API on connect method : {"code":"ETIMEDOUT","syscall":"connect","message":"invalid key"}', false, 'FAIL'],
+        ['[error] [mqtt-broker:SolarAssistant]', 'Error: connect ECONNREFUSED', false, 'WARN'],
+        ['[error] [mqtt-broker:SolarAssistant]', 'Error: connect ECONNREFUSED', true, 'WARN'],
+        ['[error] [mqtt-broker:SolarAssistant]', 'Error: connect ECONNREFUSED', null, 'WARN'],
+        ['[error] [mqtt-broker:SolarAssistant]', 'Unexpected authorization failure after connection refused', false, 'FAIL']
+    ]) {
+        capture.runtime.mqttConfigured = configured;
+        capture.files[name] = encode(base + log(at, `${source} ${message}`));
+        assert.equal(result().level, expected, message);
+    }
+});
+
+test('error output redacts synthetic host, IP and secret before truncating to 160 characters', () => {
+    const capture = fixture();
+    const name = 'node-red/current';
+    const host = ['synthetic-broker', 'example'].join('.');
+    const ip = [192, 0, 2, 55].join('.');
+    const secret = 'synthetic-only-password';
+    capture.files[name] = encode(Buffer.from(capture.files[name], 'base64').toString() +
+        log(at, `[error] connection to ${host} at ${ip}:1883 password=${secret}`) +
+        log(at, `[error] ${'detail '.repeat(30)}END-OF-MESSAGE`));
+    const detail = quickReport(capture, deploy).checks.find(row => row.id === 'node-log').detail;
+    for (const value of [host, ip, secret, 'END-OF-MESSAGE']) assert.equal(detail.includes(value), false);
+    assert.match(detail, /\[redacted host\].*\[redacted IP\].*password=\[redacted\]/);
+    assert.equal(detail.split('; ').at(-1).slice('1× '.length).length, 160);
+});
+
+test('setpoint reports distinct missing, pending, stale, pre-apply and mismatch reasons', () => {
+    for (const [mutate, reason, level] of [
+        [r => { r.write = null; }, 'not-published', 'WARN'],
+        [r => { delete r.write; }, 'feedback context unavailable', 'WARN'],
+        [r => { r.write.phase = 'reading'; }, 'pending verification', 'WARN'],
+        [r => { r.write.sent = 29999; }, 'stale', 'WARN'],
+        [r => { r.writeChanged = true; r.setpoint++; }, 'write changed during read-back', 'WARN'],
+        [r => { r.setpoint++; }, 'mismatched', 'FAIL']
+    ]) {
+        const capture = fixture();
+        mutate(capture.runtime);
+        const result = quickReport(capture, deploy).checks.find(row => row.id === 'setpoint');
+        assert.deepEqual(result, { id: 'setpoint', level, detail: `Setpoint read-back: ${reason}` });
+    }
+    assert.match(quickReport(fixture(), { ...deploy, at: at - 9000 }).checks
+        .find(row => row.id === 'setpoint').detail, /pre-apply/);
+});
+
+test('collector reads the real node 01 ESS context and compares its monotonic write stamp', async () => {
+    let ms = Number(process.hrtime.bigint() / 1000000n) - 5000;
+    const sent = ms;
+    let written;
+    const essPath = '/Settings/CGwacs/AcPowerSetPoint';
+    const bus = {
+        connection: Object.assign(new EventEmitter(), { stream: { on() {}, destroy() {} } }),
+        listNames: callback => callback(null, ['com.victronenergy.vebus.test']),
+        invoke: ({ path }, callback) =>
+            callback(null, ['v', [path === essPath ? written : path === '/DeviceInstance' ? 276 : 0]])
+    };
+    const controller = loadNode('01 Battery + Grid Controller.js', undefined, undefined, {
+        dbus: { systemBus: () => bus },
+        gridClock: { hrtime: { bigint: () => BigInt(ms) * 1000000n }, uptime: () => ms / 1000 }
+    });
+    const tick = offset => controller.run({ topic: 'grid-control-tick' }, { now: at + offset }).result;
+    controller.context.set('batteryVoltage', 54);
+    controller.context.set('batteryConsumedAh', 40);
+    written = tick(0)[1].payload;
+    ms += 4000;
+    tick(4000);
+    await new Promise(resolve => setImmediate(resolve));
+    ms++;
+    tick(4001);
+    const reads = [];
+    const capture = await collect(false, collectorApi(() => {
+        reads.push('context');
+        return controller.context.get('gridWriteFeedback');
+    }), {
+        fs: collectorFs(),
+        execFileSync: (_command, args) => {
+            if (!args.at(-1).includes(essPath)) return '[1]';
+            reads.push('D-Bus');
+            return JSON.stringify(written);
+        }
+    });
+    assert.deepEqual(reads, ['context', 'D-Bus']);
+    const { phase, value, sent: actualSent } = capture.runtime.write;
+    assert.deepEqual({ phase, value, sent: actualSent }, { phase: 'verified', value: written, sent });
+    assert.ok(capture.runtime.monotonicMs - sent >= 5000 && capture.runtime.monotonicMs - sent < 30000);
+    const report = quickReport(capture, { ...deploy, at: capture.at - 60000 });
+    assert.equal(report.checks.find(row => row.id === 'setpoint').level, 'PASS');
+    controller.close();
+});
+
+test('quick and daily collectors skip only a proven cut performance record', async () => {
+    const name = 'perf-2026-12-15.jsonl';
+    const snapshot = Buffer.from(fixture().files[name], 'base64').toString();
+    const prefix = `${snapshot}{"at":`;
+    for (const [source, expected] of [
+        [{ size: Buffer.byteLength(prefix), data: Buffer.from(`${prefix}0}\n`) }, snapshot],
+        [{ data: Buffer.from(prefix) }, prefix],
+        [{ data: Buffer.from(`{"broken"\n${snapshot}`) }, `{"broken"\n${snapshot}`]
+    ]) {
+        const history = 'perf-2026-12-14.jsonl';
+        const checks = [];
+        for (const archive of [false, true]) {
+            const capture = await collect(archive, collectorApi(), { fs: collectorFs({
+                [name]: source, [history]: { data: Buffer.from('corrupt older record\n') }
+            }), execFileSync: () => '[]' });
+            assert.equal(Object.hasOwn(capture.files, history), archive);
+            assert.equal(Buffer.from(capture.files[name], 'base64').toString(), expected);
+            const fixed = { ...fixture(), files: capture.files, unavailable: capture.unavailable };
+            checks.push(quickReport(fixed, deploy).checks.filter(row =>
+                ['perf-format', 'rss', 'cpu', 'perf-log'].includes(row.id)));
+        }
+        assert.deepEqual(checks[0], checks[1]);
+        assert.deepEqual(checks[0].map(row => row.level), expected === snapshot ?
+            ['PASS', 'PASS', 'PASS'] : ['WARN', 'WARN', 'WARN', 'WARN']);
+    }
+});
+
+test('a host supplied after startup is usable by node 69 but not published as configuration evidence', async () => {
+    const inverter = loadNode('69 Anenji inverter.js', undefined, undefined, { fs });
+    const connect = env => inverter.run({ topic: 'anenji-connect' }, { now: at, env }).result;
+    const launchEnv = {};
+    assert.equal(connect(launchEnv), null);
+    const effectiveEnv = { ...launchEnv, VICTRON_SOLAR_ASSISTANT_HOST: 'synthetic-broker',
+        VICTRON_SOLAR_ASSISTANT_USER: 'synthetic-user', VICTRON_SOLAR_ASSISTANT_PASSWORD: 'synthetic-password' };
+    assert.equal(connect(effectiveEnv)[1].action, 'connect');
+    assert.equal(inverter.context.get('telemetry'), undefined);
+    const probes = [];
+    const receivedAt = Date.now();
+    const api = collectorApi();
+    const collected = await collect(false, (method, url) => url === '/context/node/anenji-model/telemetry' ?
+        JSON.stringify({ msg: { receivedAt, connected: true, metrics: { ignored: 1 } } }) : api(method, url), {
+        fs: collectorFs({}, filename => { probes.push(filename); return ''; }),
+        execFileSync: command => { probes.push(command); return '[]'; }
+    });
+    assert.deepEqual(probes, ['python3', 'python3']);
+    assert.equal(collected.runtime.mqttConfigured, null);
+    assert.deepEqual(collected.runtime.mqtt, { receivedAt, connected: true });
+    const capture = fixture();
+    capture.runtime.mqttConfigured = collected.runtime.mqttConfigured;
+    const name = 'node-red/current';
+    capture.files[name] = encode(Buffer.from(capture.files[name], 'base64').toString() +
+        log(at, '[error] [mqtt-broker:SolarAssistant] Connection refused'));
+    const report = quickReport(capture, deploy);
+    assert.equal(report.checks.find(row => row.id === 'mqtt').level, 'PASS');
+    const nodeLog = report.checks.find(row => row.id === 'node-log');
+    assert.equal(nodeLog.level, 'WARN');
+    assert.match(nodeLog.detail, /1× known: tracked by SOLARASSISTANT-CONFIG-EVIDENCE/);
+    capture.files[name] = encode(Buffer.from(capture.files[name], 'base64').toString() +
+        log(at, '[error] [mqtt-broker:SolarAssistant] authorization failure'));
+    assert.equal(quickReport(capture, deploy).checks.find(row => row.id === 'node-log').level, 'FAIL');
+});
+
+test('setpoint checks stability only for a numeric mismatch and reports a failed recheck separately', async () => {
+    for (const [value, after, expectedReads, reason, level] of [
+        [undefined, undefined, 1, 'read-back unavailable', 'WARN'],
+        [1300, undefined, 2, 'feedback recheck unavailable', 'WARN'],
+        [1300, 'missing', 2, 'feedback recheck unavailable', 'WARN'],
+        [1300, 'changed', 2, 'write changed during read-back', 'WARN'],
+        [1300, 'failed', 2, 'controller fault', 'FAIL'],
+        [1300, 'same', 2, 'mismatched', 'FAIL']
+    ]) {
+        let reads = 0;
+        const write = { phase: 'verified', value: 1200, sent: Number(process.hrtime.bigint() / 1000000n) - 5000 };
+        const capture = await collect(false, collectorApi(() => {
+            if (++reads === 1 || after === 'same') return [null, write];
+            if (after === 'changed') return [null, { ...write, sent: write.sent + 1 }];
+            if (after === 'failed') return [null, { ...write, phase: 'failed', fault: 'synthetic read-back fault' }];
+            if (after === 'missing') return [];
+            throw new Error('synthetic context read failure');
+        }), { fs: collectorFs(), execFileSync: (_command, args) => {
+            if (!args.at(-1).includes('/Settings/CGwacs/AcPowerSetPoint')) return '[1]';
+            if (value === undefined) throw new Error('synthetic D-Bus read failure');
+            return JSON.stringify(value);
+        } });
+        assert.equal(reads, expectedReads);
+        const report = quickReport(capture, { ...deploy, at: capture.at - 60000 });
+        const check = report.checks.find(row => row.id === 'setpoint');
+        assert.deepEqual(check, { id: 'setpoint', level, detail: `Setpoint read-back: ${reason}` });
+        if (after === 'failed') {
+            assert.equal(capture.runtime.write.fault, 'synthetic read-back fault');
+            assert.equal(report.status, 'FAIL');
+        }
+    }
 });
 
 test('grid freshness uses valid record time even when compressed or freshly touched', () => {

@@ -1,5 +1,5 @@
 {
-  "i": 182,
+  "i": 183,
   "changes": [
     {
       "i": 1,
@@ -1092,6 +1092,12 @@
       "date": "2026-12-15",
       "pr": null,
       "what": "Verifier: configurable node-log ignore patterns"
+    },
+    {
+      "i": 183,
+      "date": "2026-12-15",
+      "pr": null,
+      "what": "Omarchy verifier fixes from the first live run"
     }
   ]
 }

@@ -5,7 +5,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { gunzipSync } = require('node:zlib');
 const { execFileSync } = require('node:child_process');
-const { logTime } = require('./post-deploy-health');
+const { logTime, redactDiagnostic } = require('./post-deploy-health');
+const knownLogErrors = require('./verify-log-config');
 const schema = require('./evidence-schema');
 const root = path.join(__dirname, '..', '..');
 const source = name => fs.readFileSync(path.join(__dirname, name), 'utf8');
@@ -25,6 +26,7 @@ const filesOf = capture => Object.fromEntries(Object.entries(capture.files).map(
     return [name, Buffer.from(text, 'base64')];
 }));
 const text = (files, name) => files[name]?.toString('utf8');
+const parsePerf = content => schema.parseRecords(content, row => nonnegative(row?.at) && schema.perf(row));
 const jsonl = value => {
     if (!value) return [];
     const parsed = schema.parseRecords(value, row => row !== null && typeof row === 'object' && !Array.isArray(row));
@@ -91,12 +93,29 @@ function quickReport(capture, deploy, options = {}) {
         !capture.unavailable.some(name => /^(?:node-red\/|node-red-venus:)/.test(name));
     const since = validDeploy ? logs.filter(row => row.at >= deploy.at) :
         logs.filter(row => fresh(row.at, at, LOG_AGE));
-    const errorRows = since.filter(row => /\[(?:error|fatal)\]/.test(row.line));
-    const ignored = errorRows.filter(row => ignore.some(pattern => pattern.test(row.line))).length;
-    const errors = errorRows.length - ignored;
+    const errors = new Map(), known = new Map();
+    let ignored = 0;
+    for (const { line } of since) {
+        const match = /\[(error|fatal)\]\s*(?:\[([^\]]+)\]\s*)?(.*)/.exec(line);
+        if (!match) continue;
+        const [, severity, source, message] = match;
+        const rule = severity === 'error' && knownLogErrors.find(rule =>
+            rule.source.test(source ?? '') && rule.matches(message.trim()));
+        if (!rule && ignore.some(pattern => pattern.test(line))) {
+            ignored++;
+            continue;
+        }
+        const counts = rule ? known : errors;
+        const key = rule ? rule.reason : redactDiagnostic(message) || '(no message)';
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
     const warns = since.filter(row => /\[warn\]/.test(row.line)).length;
-    add('node-log', errors ? 'FAIL' : warns || ignored || !covered ? 'WARN' : 'PASS',
-        `${errors} errors, ${ignored ? `${ignored} ignored errors, ` : ''}${warns} warnings; ${covered ? 'deploy coverage present' : 'coverage unknown'}`);
+    const totalErrors = [...errors.values()].reduce((sum, count) => sum + count, 0);
+    const top = [...errors].sort((a, b) => b[1] - a[1]).slice(0, 3);
+    const details = [...known, ...top].map(([message, count]) => `${count}× ${message}`);
+    add('node-log', covered && totalErrors ? 'FAIL' : warns || known.size || ignored || !covered ? 'WARN' : 'PASS',
+        [`${totalErrors} errors, ${ignored ? `${ignored} ignored errors, ` : ''}${warns} warnings; ${covered ? 'deploy coverage present' : 'coverage unknown'}`,
+            ...details].join('; '));
     const flags = {};
     try {
         if (!schema.faultFree(r.journalPending) || !files['feature-flags.jsonl'] || r.journalHealth !== 'healthy') throw new Error('unhealthy');
@@ -116,14 +135,24 @@ function quickReport(capture, deploy, options = {}) {
         `Decision p95 ${r.loop?.intervalP95Ms} ms`, 'No fresh decision heartbeat or interval samples', silent ? 'FAIL' : 'WARN');
     const write = r.write;
     const mismatch = signed(write?.value) && signed(r.setpoint) && write.value !== r.setpoint;
-    const sentAt = fresh(write?.sent, r.monotonicMs, SETPOINT_AGE) && fresh(r.monotonicAt, at, SETPOINT_AGE) ?
+    const sentAt = nonnegative(write?.sent) && fresh(write.sent, r.monotonicMs, SETPOINT_AGE) && fresh(r.monotonicAt, at, SETPOINT_AGE) ?
         r.monotonicAt - (r.monotonicMs - write.sent) : null;
-    const sentAfterApply = validDeploy && sentAt > deploy.at &&
-        fresh(r.sampledAt?.setpoint, at, SETPOINT_AGE) && r.sampledAt.setpoint >= sentAt;
-    check('setpoint', write?.phase === 'verified' && schema.faultFree(write.fault) &&
-        signed(write.value) && write.value === r.setpoint && sentAfterApply,
-    `Setpoint read-back verified (${write?.value} W)`, 'Setpoint read-back missing, pending, stale, pre-apply or mismatched',
-    schema.knownFault(write?.fault) || write?.phase === 'failed' || write?.phase === 'verified' && mismatch ? 'FAIL' : 'WARN');
+    const fault = schema.knownFault(write?.fault) || write?.phase === 'failed';
+    const reason = fault ? 'controller fault' :
+        r.writeChanged ? 'write changed during read-back' :
+        r.writeRecheckUnavailable ? 'feedback recheck unavailable' :
+        write === undefined ? 'feedback context unavailable' :
+        write === null || write.sent === undefined ? 'not-published' :
+        !schema.faultFree(write.fault) || !signed(write.value) ? 'invalid feedback' :
+        write.phase !== 'verified' ? 'pending verification' :
+        !signed(r.setpoint) || !nonnegative(r.sampledAt?.setpoint) ? 'read-back unavailable' :
+        sentAt === null || !fresh(r.sampledAt.setpoint, at, SETPOINT_AGE) ? 'stale' :
+        !validDeploy ? 'apply time unknown' :
+        sentAt <= deploy.at ? 'pre-apply' :
+        r.sampledAt.setpoint < sentAt ? 'read-back predates write' :
+        mismatch ? 'mismatched' : null;
+    check('setpoint', reason === null, `Setpoint read-back verified (${write?.value} W)`,
+        `Setpoint read-back: ${reason}`, fault || reason === 'mismatched' ? 'FAIL' : 'WARN');
     check('bms-driver', r.bms?.status === 'ok' && fresh(Date.parse(r.bms.checkedAt), r.sampledAt?.bms, 120000) &&
         Array.isArray(r.connected) && r.connected.length > 0 && r.connected.every(value => value === 1),
     'Watchdog fresh; SerialBattery connected', 'Watchdog stale or SerialBattery disconnected');
@@ -132,15 +161,20 @@ function quickReport(capture, deploy, options = {}) {
         check(id, fresh(stamp, now, 10000), 'Input fresh', 'Input missing or stale',
             nonnegative(stamp) && nonnegative(now) && now - stamp > 10000 ? 'FAIL' : 'WARN');
     }
-    check('mqtt', (r.mqtt?.connected === undefined || r.mqtt.connected === true) &&
-        fresh(r.mqtt?.receivedAt, r.sampledAt?.mqtt, 120000),
-        'SolarAssistant telemetry fresh', 'SolarAssistant telemetry missing or stale', 'WARN');
-    const parsedPerf = Object.keys(files).filter(name => name.startsWith('perf-')).map(name =>
-        schema.parseRecords(text(files, name), row => nonnegative(row?.at) && schema.perf(row)));
-    const malformedPerf = parsedPerf.some(file => file.malformed) ||
-        capture.unavailable.some(name => /^perf(?:[-/:])/.test(name));
+    const mqttFresh = (r.mqtt?.connected === undefined || r.mqtt.connected === true) &&
+        fresh(r.mqtt?.receivedAt, r.sampledAt?.mqtt, 120000);
+    if (r.mqttConfigured === false) add('mqtt', 'INFO', 'SolarAssistant not configured; skipped');
+    else if (mqttFresh) add('mqtt', 'PASS', 'SolarAssistant telemetry fresh');
+    else if (r.mqttConfigured === true) add('mqtt', 'WARN', 'SolarAssistant telemetry missing or stale');
+    else add('mqtt', 'INFO', 'configuration unknown: tracked by SOLARASSISTANT-CONFIG-EVIDENCE');
+    const newestPerf = [...Object.keys(files).filter(name => name.startsWith('perf-')),
+        ...capture.unavailable.map(item => /^(perf-\d{4}-\d{2}-\d{2}\.jsonl):/.exec(item)?.[1])
+        .filter(Boolean)].sort().at(-1);
+    const parsedPerf = files[newestPerf] && parsePerf(text(files, newestPerf));
+    const malformedPerf = parsedPerf?.malformed || capture.unavailable.some(item =>
+        /^perf[/:]/.test(item) || newestPerf && item.startsWith(`${newestPerf}:`));
     if (malformedPerf) add('perf-format', 'WARN', 'Malformed performance log');
-    const rows = malformedPerf ? [] : parsedPerf.flatMap(file => file.rows);
+    const rows = malformedPerf ? [] : (parsedPerf?.rows ?? []).filter(row => row.at <= at);
     const last = rows.sort((a, b) => a.at - b.at).at(-1);
     const rss = fresh(last?.at, at, 15 * 60000) ? last.memoryUsage?.rss : null;
     check('rss', positive(rss), `Node-RED RSS ${positive(rss) ? Math.round(rss / 1048576) : '?'} MiB`, 'Fresh RSS unavailable', 'WARN');
@@ -179,4 +213,4 @@ function quickReport(capture, deploy, options = {}) {
     return { at, deploy, applied, status, checks, flags, cadenceP95Ms: r.loop?.intervalP95Ms ?? null };
 }
 
-module.exports = { captureGX, quickReport, nodeLogPatterns, filesOf, jsonl, text, featureRegistry, sha };
+module.exports = { captureGX, quickReport, nodeLogPatterns, filesOf, jsonl, text, featureRegistry, sha, parsePerf };

@@ -3,6 +3,7 @@
 const { gunzipSync } = require('node:zlib');
 const { evaluateChecks, gridLiveChecks } = require('./acceptance-checks');
 const schema = require('./evidence-schema');
+const { parsePerf } = require('./verify-24h');
 
 const DAY = 86400000;
 const MIN = 60000;
@@ -47,8 +48,8 @@ function records(files, pattern, timestamp = 'at') {
         let content;
         try { content = (name.endsWith('.gz') ? gunzipSync(buffer, { maxOutputLength: 8 * 1024 * 1024 }) : buffer).toString('utf8'); }
         catch { malformed = true; continue; }
-        const parsed = schema.parseRecords(content, row => valid(row?.[timestamp]) &&
-            (name.startsWith('perf-') ? schema.perf(row) : name.startsWith('grid-summary/') ? schema.grid(row) :
+        const parsed = name.startsWith('perf-') ? parsePerf(content) : schema.parseRecords(content, row => valid(row?.[timestamp]) &&
+            (name.startsWith('grid-summary/') ? schema.grid(row) :
                 typeof row.rule === 'string'));
         malformed ||= parsed.malformed;
         for (const row of parsed.rows) unique.set(`${row[timestamp]}:${row.rule ?? ''}`, { ...row, at: row[timestamp] });
