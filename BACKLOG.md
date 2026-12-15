@@ -285,7 +285,7 @@ Use the order in the 7 Dec plan. Keep unit tests and Test GX green before each s
 
 | ID | Task | Depends on | State | Notes |
 |---|---|---|---|---|
-| G2-SAFE | Safe mode on stale critical inputs (Phase A expected_fails: grid-stale-inputs.yml ×3, grid-edges.yml midnight case). **Blocked 22 Nov:** the Victron input nodes repeat cached values every 5 s with no source timestamp, so "frozen" cannot be told from "healthy and constant". Design first: a real freshness signal per input (D-Bus `ItemsChanged` / value-change time, a device heartbeat path such as CT `/Ac/Energy/Forward` or a counter that always moves, battery `/Dc/0/Current` noise), then per-input limits and reactions | G2 design | blocked: needs freshness design | expected_fails stay until fixed; do not time the 5 s re-emits |
+| G2-SAFE | Safe mode on stale critical inputs. [Freshness design](docs/g2-safe-freshness.md) and unwired replay prototype on `g2-safe-design`; cached five-second re-emits still cannot distinguish frozen from steady. | G2 design | blocked: owner decision on safe-mode reaction; acquisition evidence still needs read-only hardware verification | Phase A `expected_fail`s unchanged (`grid-stale-inputs.yml` ×3, `grid-edges-stale-ct.yml` midnight); future default-OFF flag `g2-safe-mode` |
 
 ### Remaining heat-pump history audit
 
