@@ -1,4 +1,4 @@
-// #libs [{"var":"fs","module":"fs"}]
+// #libs [{"var":"fs","module":"fs"},{"var":"crypto","module":"crypto"}]
 // #no-template-replay ["Payback page"]
 // #bypass-exec ["Read payback data"]
 // ==========================
@@ -42,7 +42,10 @@
 // 2. Keep the recalculation cache as flat hourly records, not a map of row objects.
 // ==========================
 // #include lib/history/lines.js
+// #include lib/feature-flags.js
+// #include lib/history/payback-artifact.js
 
+// Start of the shared calculator used by tools/omarchy/payback-history.js.
 const LOG_DIR = '/data/home/nodered/grid-control-logs';
 const CFG_FILE = '/data/home/nodered/grid-control-config/payback.json';
 const ELVENETT_FILE = '/data/home/nodered/grid-control-config/elvenett-statistics.json';
@@ -256,9 +259,10 @@ function compute(hours, st, nowTs) {
     };
 }
 
-function model(st, nowTs, error) {
-    const hours = context.get('hourSeries') || packHours(context.get('hours') || {});
-    const calculated = compute(hours, st, nowTs);
+// End of the shared calculator used by tools/omarchy/payback-history.js.
+function model(st, nowTs, error, remote) {
+    const hours = remote ? null : context.get('hourSeries') || packHours(context.get('hours') || {});
+    const calculated = remote ? remote.calculated : compute(hours, st, nowTs);
     const imported = context.get('elvenett');
     const elvenett = imported ? Object.assign({}, imported, {
         months: imported.months.map((r) => {
@@ -274,23 +278,40 @@ function model(st, nowTs, error) {
     return {
         topic: 'model',
         payload: Object.assign({ settings: st, defaults: DEFAULTS, error: error || context.get('elvenettError') || '',
-            elvenett, updated: new Date(nowTs).toISOString(), hoursCount: hours.length / HOUR_FIELDS }, calculated)
+            elvenett, updated: new Date(nowTs).toISOString(), hoursCount: remote ? remote.hoursCount : hours.length / HOUR_FIELDS }, calculated)
     };
 }
 
 const nowTs = Date.now();
 const action = msg.topic === 'ui' && msg.payload ? String(msg.payload.action || 'open') : '';
+const useOmarchy = featureEnabled('omarchy-payback-history');
+const settingsSequence = context.get('omarchyPaybackSettingsSequence') || 0;
+const settingsAction = action === 'save' || action === 'reset';
+if (settingsAction) context.set('omarchyPaybackSettingsSequence', settingsSequence + 1);
+const isCurrent = sequence => (context.get('omarchyPaybackSettingsSequence') || 0) === sequence;
+const hasLocalHistory = () => Boolean(context.get('hourSeries') || context.get('hours'));
 
-function publish(p) {
+function settingsFromConfig(cfg) {
+    const pending = context.get('omarchyPaybackPendingSettings');
+    if (pending) {
+        // A matching settings value alone could predate a queued save followed by a reset.
+        if (cfg?.omarchyPaybackWriteId !== pending.id) return pending.settings;
+        context.set('omarchyPaybackPendingSettings', undefined);
+    }
+    return cleanSettings(cfg || context.get('settings') || DEFAULTS);
+}
+
+function publish(p, savedSettings) {
     const hours = packHours(p.hours);
     context.set('hourSeries', hours);
     if (context.get('hours') !== undefined) context.set('hours', undefined);
     context.set('elvenett', p.elvenett);
     context.set('elvenettError', p.error);
-    const st = cleanSettings(p.cfg || context.get('settings') || DEFAULTS);
-    context.set('settings', st);
+    const st = settingsFromConfig(p.cfg);
+    const displayedSettings = savedSettings || st;
+    context.set('settings', displayedSettings);
     node.status({ fill: 'green', shape: 'dot', text: hours.length / HOUR_FIELDS + ' h of data, ' + new Date(nowTs).toTimeString().slice(0, 5) });
-    return [model(st, nowTs), null, null];
+    return [model(displayedSettings, nowTs), null, null];
 }
 
 if (msg.topic === 'read') {
@@ -305,24 +326,127 @@ if (msg.topic === 'read') {
     return publish(parseSettings(hours, cfg, elvenett));
 }
 
-if (action === 'save') {
-    const st = cleanSettings(msg.payload.settings);
-    context.set('settings', st);
-    return [model(st, nowTs), null, { filename: CFG_FILE, payload: JSON.stringify(st, null, 1) }];
+if (!useOmarchy && !context.get('omarchyPaybackUsed')) {
+    if (action === 'save') {
+        const st = cleanSettings(msg.payload.settings);
+        context.set('omarchyPaybackPendingSettings', undefined);
+        context.set('settings', st);
+        return [model(st, nowTs), null, { filename: CFG_FILE, payload: JSON.stringify(st, null, 1) }];
+    }
+
+    if (action === 'reset') {
+        const st = cleanSettings(DEFAULTS);
+        context.set('omarchyPaybackPendingSettings', undefined);
+        context.set('settings', st);
+        return [model(st, nowTs), null, { filename: CFG_FILE, payload: JSON.stringify(st, null, 1) }];
+    }
+
+    // 'open' / 'refresh' / 'tick': show what is cached, then read the files again
+    const st = context.get('settings');
+    if (st) node.send([model(st, nowTs), null, null]);
+    if (context.get('reading')) return null;
+    context.set('reading', true);
+    return readPayback().then(publish).catch(error => {
+        node.error('Payback history: ' + error.message, msg);
+        if (featureEnabled('omarchy-payback-history')) return null;
+        return [model(st || cleanSettings(DEFAULTS), nowTs, 'Could not read payback history'), null, null];
+    }).finally(() => context.set('reading', false));
 }
 
-if (action === 'reset') {
-    const st = cleanSettings(DEFAULTS);
-    context.set('settings', st);
-    return [model(st, nowTs), null, { filename: CFG_FILE, payload: JSON.stringify(st, null, 1) }];
-}
-
-// 'open' / 'refresh' / 'tick': show what is cached, then read the files again
-const st = context.get('settings');
-if (st) node.send([model(st, nowTs), null, null]);
-if (context.get('reading')) return null;
-context.set('reading', true);
-return readPayback().then(publish).catch(error => {
+function pilotHistoryFailure(error, st, sequence) {
     node.error('Payback history: ' + error.message, msg);
-    return [model(st || cleanSettings(DEFAULTS), nowTs, 'Could not read payback history'), null, null];
-}).finally(() => context.set('reading', false));
+    if (!featureEnabled('omarchy-payback-history') && !context.get('omarchyPaybackUsed') &&
+        isCurrent(sequence) && hasLocalHistory()) {
+        return [model(st || cleanSettings(DEFAULTS), nowTs, 'Could not read payback history'), null, null];
+    }
+    return null;
+}
+
+if (settingsAction) {
+    const st = cleanSettings(action === 'save' ? msg.payload.settings : DEFAULTS);
+    const id = crypto.randomUUID();
+    const write = { filename: CFG_FILE, payload: JSON.stringify({ ...st, omarchyPaybackWriteId: id }, null, 1) };
+    const sequence = settingsSequence + 1;
+    context.set('settings', st);
+    context.set('omarchyPaybackPendingSettings', { id, settings: st });
+    if (!context.get('omarchyPaybackUsed') && hasLocalHistory()) return [model(st, nowTs), null, write];
+    // The file node receives writes in request order, independently of history refreshes.
+    node.send([null, null, write]);
+    context.set('omarchyPaybackSettingsRefresh', sequence);
+    return readPayback().then(p => {
+        if (!isCurrent(sequence)) return null;
+        context.set('omarchyPaybackUsed', undefined);
+        return publish(p, st);
+    }).catch(error => pilotHistoryFailure(error, st, sequence)).finally(() => {
+        if (context.get('omarchyPaybackSettingsRefresh') === sequence) {
+            context.set('omarchyPaybackSettingsRefresh', undefined);
+        }
+    });
+}
+
+async function readOmarchyPayback() {
+    let file;
+    try {
+        const { O_RDONLY, O_NONBLOCK = 0, O_NOFOLLOW = 0 } = fs.constants;
+        file = await fs.promises.open(PAYBACK_ARTIFACT, O_RDONLY | O_NONBLOCK | O_NOFOLLOW);
+    } catch (error) {
+        if (error.code === 'ENOENT') return undefined;
+        throw error;
+    }
+    try {
+        const stat = await file.stat();
+        if (!stat.isFile() || stat.size > PAYBACK_MAX_BYTES) throw new Error('invalid artifact file type or size');
+        const bytes = Buffer.alloc(PAYBACK_MAX_BYTES + 1);
+        let length = 0;
+        while (length < bytes.length) {
+            const { bytesRead } = await file.read(bytes, length, bytes.length - length, length);
+            if (bytesRead === 0) break;
+            length += bytesRead;
+        }
+        if (length > PAYBACK_MAX_BYTES) throw new Error('artifact exceeds size limit');
+        return JSON.parse(bytes.toString('utf8', 0, length));
+    } finally { await file.close(); }
+}
+
+async function useOmarchyPayback() {
+    const remote = await readOmarchyPayback();
+    if (remote === undefined) return null;
+    const cfg = await readOptionalJson(CFG_FILE);
+    const p = parseSettings({}, cfg, await readOptionalJson(ELVENETT_FILE));
+    if (!isCurrent(settingsSequence)) return null;
+    if (!featureEnabled('omarchy-payback-history')) return null;
+    const pending = context.get('omarchyPaybackPendingSettings');
+    if (pending && p.cfg?.omarchyPaybackWriteId !== pending.id) return null;
+    const st = settingsFromConfig(p.cfg);
+    const usedAt = Date.now();
+    if (!validPaybackArtifact(remote, usedAt)) throw new Error('stale or invalid artifact');
+    const current = new Date(usedAt);
+    const captured = new Date(remote.capturedAt);
+    if (captured.getFullYear() !== current.getFullYear() || captured.getMonth() !== current.getMonth()) {
+        throw new Error('artifact is from the previous month');
+    }
+    if (JSON.stringify(st) !== remote.settingsKey) throw new Error('artifact settings differ');
+    if (!featureEnabled('omarchy-payback-history')) return null;
+    context.set('settings', st);
+    context.set('elvenett', p.elvenett);
+    context.set('elvenettError', p.error);
+    context.set('omarchyPaybackUsed', true);
+    node.status({ fill: 'green', shape: 'dot', text: remote.hoursCount + ' h of data (Omarchy)' });
+    return [model(st, usedAt, '', remote), null, null];
+}
+
+if (context.get('reading') || context.get('omarchyPaybackSettingsRefresh')) return null;
+context.set('reading', true);
+const local = () => readPayback().then(p => {
+    if (!isCurrent(settingsSequence)) return null;
+    context.set('omarchyPaybackUsed', undefined);
+    return publish(p);
+});
+const result = useOmarchy ? useOmarchyPayback().catch(error => {
+    if (featureEnabled('omarchy-payback-history')) {
+        node.warn('Omarchy Payback: ' + error.message + '; using local history');
+    }
+    return null;
+}).then(remote => remote || (isCurrent(settingsSequence) ? local() : null)) : local();
+return result.catch(error => pilotHistoryFailure(error, context.get('settings'), settingsSequence))
+    .finally(() => context.set('reading', false));
