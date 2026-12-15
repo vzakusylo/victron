@@ -1,5 +1,5 @@
 {
-  "i": 180,
+  "i": 181,
   "changes": [
     {
       "i": 1,
@@ -1080,6 +1080,12 @@
       "date": "2026-12-15",
       "pr": null,
       "what": "Audit dashboard history and record DHW status behind H9"
+    },
+    {
+      "i": 181,
+      "date": "2026-12-15",
+      "pr": null,
+      "what": "Omarchy monitor agent may enable/disable flags under documented rules"
     }
   ]
 }
