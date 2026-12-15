@@ -1,0 +1,14 @@
+[Unit]
+Description=Read-only GX deploy verification (%i)
+After=network-online.target
+ConditionPathExists=%h/.config/gx-verify/config.json
+
+[Service]
+Type=oneshot
+UMask=0077
+TimeoutStartSec=6min
+SuccessExitStatus=2
+StateDirectory=gx-verify
+StateDirectoryMode=0700
+WorkingDirectory=%h/.local/share/victron
+ExecStart=/usr/bin/flock -w 180 %S/gx-verify/monitor.lock /usr/bin/node tools/gx/verify-monitor.js %i %h/.config/gx-verify/config.json

@@ -1,0 +1,137 @@
+'use strict';
+
+function copyNodeRedLogs(dir, fs, list, copy, unavailable) {
+    const rotated = () => list(dir).filter(name => /^@[0-9a-f]{24}\.[su]$/.test(name)).sort().reverse();
+    const currentIdentity = () => {
+        try {
+            const stat = fs.lstatSync(`${dir}/current`);
+            return stat.isFile() ? `${stat.dev}:${stat.ino}` : null;
+        } catch { return null; }
+    };
+    const before = rotated();
+    const identity = currentIdentity();
+    for (const name of before) copy(dir, name, `node-red/${name}`);
+    copy(dir, 'current', 'node-red/current');
+    const after = rotated();
+    if (identity === null || identity !== currentIdentity() || before.join('\n') !== after.join('\n')) {
+        unavailable.push('node-red/current: log rotation or identity change during capture');
+    }
+}
+
+// Sent over SSH as source. Only read fixed telemetry paths and local admin GETs.
+async function capture(archive, api) {
+    const fs = require('node:fs');
+    const os = require('node:os');
+    const path = require('node:path');
+    const { execFileSync } = require('node:child_process');
+    const root = '/data/home/nodered/grid-control-logs';
+    const now = Date.now();
+    const files = {};
+    const unavailable = [];
+    let remaining = 36 * 1024 * 1024;
+    function list(dir) {
+        try { return fs.readdirSync(dir); }
+        catch (error) { unavailable.push(`${path.basename(dir)}: ${error.code}`); return []; }
+    }
+    function copy(dir, name, key, since = 0) {
+        try {
+            const filename = path.join(dir, name);
+            const fd = fs.openSync(filename, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+            try {
+                const stat = fs.fstatSync(fd);
+                if (!stat.isFile() || stat.size > Math.min(remaining, 8 * 1024 * 1024)) throw new Error('size/type limit');
+                if (stat.mtimeMs < since) return;
+                const data = Buffer.alloc(stat.size);
+                let offset = 0;
+                while (offset < stat.size) {
+                    const count = fs.readSync(fd, data, offset, stat.size - offset, offset);
+                    if (!count) throw new Error('file changed during read');
+                    offset += count;
+                }
+                files[key] = data.toString('base64');
+                remaining -= data.length;
+            } finally { fs.closeSync(fd); }
+        } catch (error) { unavailable.push(`${key}: ${error.code || error.message}`); }
+    }
+    copyNodeRedLogs('/var/log/node-red-venus', fs, list, copy, unavailable);
+    copy(root, 'feature-flags.jsonl', 'feature-flags.jsonl');
+    copy('/data/home/nodered', 'post-deploy-health.json', 'post-deploy-health.json');
+    const perf = list(`${root}/perf`).filter(name => /^perf-\d{4}-\d{2}-\d{2}\.jsonl$/.test(name)).sort();
+    const grid = list(`${root}/grid-live-1s`).filter(name => /^\d{4}-\d{2}-\d{2}-\d{2}\+[12]\.csv(?:\.gz)?$/.test(name));
+    const gridSummary = list(`${root}/grid-live`).filter(name => /^\d{4}-\d{2}-\d{2}\.jsonl(?:\.gz)?$/.test(name)).sort().reverse();
+    for (const name of archive ? perf : perf.slice(-1)) copy(`${root}/perf`, name, name, archive ? now - 3 * 86400000 : 0);
+    if (archive) for (const name of grid.sort().reverse()) copy(`${root}/grid-live-1s`, name, `grid/${name}`, now - 3 * 86400000);
+    for (const name of archive ? gridSummary : gridSummary.slice(0, 3)) {
+        copy(`${root}/grid-live`, name, `grid-summary/${name}`, archive ? now - 3 * 86400000 : 0);
+    }
+    if (archive) for (const name of list(`${root}/automations`).filter(name => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(name))) {
+        copy(`${root}/automations`, name, `automations/${name}`, now - 3 * 86400000);
+    }
+    const runtime = { sampledAt: {} };
+    const get = async (key, fn) => {
+        try {
+            runtime[key] = await fn();
+            runtime.sampledAt[key] = Date.now();
+        }
+        catch { unavailable.push(`${key}: unavailable`); }
+    };
+    const context = async url => {
+        const { msg } = JSON.parse(await api('GET', `/context/${url}`));
+        if (typeof msg !== 'string') return msg;
+        try { return JSON.parse(msg); } catch { return msg; }
+    };
+    await get('identity', async () => {
+        const { flows } = JSON.parse(await api('GET', '/flows'));
+        const tabs = flows.filter(node => node.type === 'tab' && /^d#\d+\b/.test(node.label));
+        if (tabs.length !== 1) throw new Error('expected one version tab');
+        const tab = tabs[0];
+        const block = [...(tab.info || '').matchAll(/<!-- victron-deployment-source -->\s*([\s\S]*?)\s*<!-- \/victron-deployment-source -->/g)];
+        const stamp = block.length === 1 ? JSON.parse(block[0][1]) : {};
+        const controller = flows.find(node => node.type === 'function' && node.z === tab.id && node.name === 'Battery + Grid Controller');
+        return { label: tab.label, sha: stamp.dashboard === stamp.automations ? stamp.dashboard : null,
+            tab: tab.id, controller: controller?.id, disabled: tab.disabled === true || !controller || controller.d === true };
+    });
+    const id = runtime.identity;
+    await Promise.all([
+        get('loop', () => context(`flow/${id.tab}/gridLoopHealth`)),
+        get('write', async () => (await context(`node/${id.controller}/gridWriteFeedback`))[1]),
+        get('inputs', () => context(`node/${id.controller}/gridInputArrivals`)),
+        get('mqtt', async () => {
+            const state = await context('node/anenji-model/telemetry');
+            return { receivedAt: state.receivedAt, connected: state.connected };
+        }),
+        get('bms', () => context(`flow/${id.tab}/bmsWatchdogState`)),
+        get('journalHealth', () => context('global/featureFlagJournalHealth')),
+        get('flags', async () => Object.fromEntries(Object.entries(await context('global/featureFlags'))
+            .map(([key, value]) => [key, value.enabled]))),
+        get('connected', () => JSON.parse(execFileSync('python3', ['-c', `
+import dbus, json
+bus = dbus.SystemBus()
+names = [n for n in bus.list_names() if n.startswith('com.victronenergy.battery.tty')]
+print(json.dumps([float(bus.get_object(n, '/Connected', introspect=False).GetValue(dbus_interface='com.victronenergy.BusItem', timeout=2)) for n in names], allow_nan=False))
+`], { timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'] }))),
+        get('setpoint', () => JSON.parse(execFileSync('python3', ['-c', `
+import dbus, json
+bus = dbus.SystemBus()
+item = bus.get_object('com.victronenergy.settings', '/Settings/CGwacs/AcPowerSetPoint', introspect=False)
+print(json.dumps(float(item.GetValue(dbus_interface='com.victronenergy.BusItem', timeout=2)), allow_nan=False))
+`], { timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }))),
+        get('disk', () => {
+            const { bavail, blocks, bsize } = fs.statfsSync(root);
+            return { bytes: bavail * bsize, fraction: bavail / blocks };
+        })
+    ]);
+    runtime.monotonicMs = Number(process.hrtime.bigint() / 1000000n);
+    runtime.monotonicAt = Date.now();
+    runtime.loadPerCore = os.loadavg()[0] / os.cpus().length;
+    runtime.journalPending = fs.existsSync(`${root}/feature-flags.jsonl.committing`);
+    return { at: Date.now(), startedAt: now, runtime, files, perfPresent: !!perf.length, unavailable };
+}
+
+if (typeof createAdminApi === 'function') {
+    capture(process.argv[2] === 'archive', createAdminApi({ getTimeoutMs: 3000 }))
+        .then(result => process.stdout.write(JSON.stringify(result)))
+        .catch(() => { console.error('GX read-only capture failed'); process.exitCode = 1; });
+}
+
+if (module.id !== '[stdin]') module.exports = { copyNodeRedLogs };

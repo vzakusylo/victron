@@ -1,5 +1,7 @@
 # Claude operating guide (victron)
 
+See [Development and rollout](dev-process.md) for the end-to-end process.
+
 How Claude works in this repository: the owner's standing rules, collected from Claude's memory notes and the
 sessions of 2026-11-08 … 2026-11-21, so every new session (and the other Claude account on this PC) starts from the
 same rules. `CLAUDE.md` is the short version; this file is the full one. Private data (hosts, IPs, keys, device IDs)

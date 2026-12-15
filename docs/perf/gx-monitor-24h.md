@@ -1,5 +1,8 @@
 # Daily GX telemetry digest
 
+For scheduled GX collection, deploy verification, the flag ledger and change-only email on Omarchy, see
+[GX verification from Omarchy](../gx-omarchy-verification.md). This page describes the standalone staged-file digest.
+
 Run the digest on the off-GX host. It reads staged files only, then uses the existing SMTP helper to send a short
 plain-text report. It never connects to the GX, calls an AI service, sends raw log messages, or writes settings.
 The report is advisory; changes to control settings require owner approval.

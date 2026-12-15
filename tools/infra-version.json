@@ -1,5 +1,5 @@
 {
-  "i": 173,
+  "i": 174,
   "changes": [
     {
       "i": 1,
@@ -1038,6 +1038,12 @@
       "date": "2026-12-15",
       "pr": null,
       "what": "Cover first-tick DHW safety stop diagnostics"
+    },
+    {
+      "i": 174,
+      "date": "2026-12-15",
+      "pr": null,
+      "what": "Omarchy deploy verification and live acceptance ledger"
     }
   ]
 }

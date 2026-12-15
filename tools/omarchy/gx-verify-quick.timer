@@ -1,0 +1,11 @@
+[Unit]
+Description=Poll for GX deployments and verify live health every 15 minutes
+
+[Timer]
+OnCalendar=*-*-* *:00/15:00
+AccuracySec=15s
+Persistent=true
+Unit=gx-verify@quick.service
+
+[Install]
+WantedBy=timers.target
