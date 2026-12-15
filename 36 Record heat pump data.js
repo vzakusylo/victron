@@ -57,12 +57,14 @@
 // ==========================
 
 const BASE_DIR = '/data/home/nodered/grid-control-logs/heatpump';
+// #include lib/feature-flags.js
 const STALE_MS = 180 * 1000;
 // battery sensors report only on a change or every 40 min (d#134): stale after 24 h
 const SLEEPY_STALE_MS = 24 * 3600 * 1000;
 const SLEEPY = ['acc', 'plate'];
 const ROLES = [['hp', ''], ['valve', 'v'], ['bypass', 'b'], ['meter', 'm'], ['acc', 'a'], ['plate', 'x']];
 const STATE_LETTER = { CONNECTED: 'C', CONNECTING: 'N', DISCONNECTED: 'D', ERROR: 'E', UNKNOWN: 'U' };
+const H9_COLS = ['dhw_blocked_at', 'dhw_blocked_why', 'dhw_restore_valve', 'dhw_restore_curve', 'dhw_restore_dp2'];
 
 function pad(n) { return String(n).padStart(2, '0'); }
 
@@ -138,6 +140,24 @@ const stateLetters = ROLES.map(([role]) => {
 }).join('');
 
 const rec = context.get('rec') || {};
+const sameSection = rec.file === filename && Array.isArray(rec.cols) && rec.cols.length > 0;
+const naturalSection = !sameSection || Object.keys(values).some(k => !rec.cols.includes(k));
+const previousGaps = rec.recordGaps === true;
+let recordGaps = featureEnabled('h9-history-gaps');
+// Master context tracks observed values, not the values retained by sparse deltas.
+if (recordGaps && !previousGaps && !naturalSection && !rec.carried) {
+    recordGaps = false;
+}
+if (recordGaps) {
+    const fresh = dhwView.at && nowMs - dhwView.at <= 2 * 60 * 1000;
+    const blocked = fresh && dhwView.blocked;
+    const restore = fresh && dhwView.restore;
+    values.dhw_blocked_at = cell(blocked?.at ?? '-');
+    values.dhw_blocked_why = cell(blocked?.why || '-');
+    values.dhw_restore_valve = cell(restore?.valve || '-');
+    values.dhw_restore_curve = cell(restore?.curve || '-');
+    values.dhw_restore_dp2 = cell(restore?.dp2 || '-');
+}
 const outputs = [null, null];
 const lines = [];
 
@@ -152,6 +172,10 @@ if (rec.file !== filename) {
 // Column list: keep the order of the running section, append new DPs at the end
 let cols = rec.file === filename && Array.isArray(rec.cols) ? rec.cols.slice() : [];
 let newSection = rec.file !== filename || cols.length === 0;
+if (!recordGaps && rec.recordGaps === true && cols.length) {
+    cols = cols.filter(k => !H9_COLS.includes(k));
+    newSection = true;
+}
 Object.keys(values).forEach((k) => {
     if (!cols.includes(k)) { cols.push(k); newSection = true; }
 });
@@ -159,7 +183,8 @@ Object.keys(values).forEach((k) => {
 let row;
 if (newSection) {
     lines.push('#hp1 ' + hourKey + ' cols=t,st,' + cols.join(','));
-    row = [String(t), stateLetters].concat(cols.map((k) => (values[k] === undefined ? '' : values[k])));
+    const carry = !naturalSection && recordGaps !== previousGaps ? rec.carried : null;
+    row = [String(t), stateLetters].concat(cols.map(k => values[k] || carry?.[k] || ''));
 } else {
     const prev = rec.last || {};
     row = [String(t), stateLetters === rec.lastSt ? '' : stateLetters]
@@ -168,7 +193,12 @@ if (newSection) {
 while (row.length > 1 && row[row.length - 1] === '') row.pop();
 lines.push(row.join(','));
 
-context.set('rec', { file: filename, cols, last: values, lastSt: stateLetters });
+const carried = newSection ? {} : rec.carried;
+if (carried) for (let i = 0; i < row.length - 2; i++) {
+    if (row[i + 2]) carried[cols[i]] = row[i + 2];
+}
+context.set('rec', { file: filename, cols, last: values, lastSt: stateLetters,
+    ...(carried && { carried }), ...(recordGaps && { recordGaps }) });
 
 outputs[0] = { filename, payload: lines.join('\n') + '\n' };
 node.status({ fill: 'green', shape: 'dot', text: `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())} ${stateLetters} ${cols.length} cols → ${dayKey}/${pad(now.getHours())}.csv` });
