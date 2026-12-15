@@ -56,7 +56,17 @@ function latestGridSummary(files, now) {
     return newest;
 }
 
-function quickReport(capture, deploy) {
+function nodeLogPatterns(patterns) {
+    if (patterns === undefined || patterns === null) return [];
+    if (!Array.isArray(patterns) || patterns.length > 20) throw new Error('Invalid nodeLogIgnore pattern');
+    return patterns.map(source => {
+        if (typeof source !== 'string' || !source || source.length > 200) throw new Error('Invalid nodeLogIgnore pattern');
+        try { return new RegExp(source); } catch { throw new Error('Invalid nodeLogIgnore pattern'); }
+    });
+}
+
+function quickReport(capture, deploy, options = {}) {
+    const ignore = nodeLogPatterns(options.nodeLogIgnore);
     const { at, runtime: r } = capture;
     const files = filesOf(capture);
     const registry = featureRegistry();
@@ -81,10 +91,12 @@ function quickReport(capture, deploy) {
         !capture.unavailable.some(name => /^(?:node-red\/|node-red-venus:)/.test(name));
     const since = validDeploy ? logs.filter(row => row.at >= deploy.at) :
         logs.filter(row => fresh(row.at, at, LOG_AGE));
-    const errors = since.filter(row => /\[(?:error|fatal)\]/.test(row.line)).length;
+    const errorRows = since.filter(row => /\[(?:error|fatal)\]/.test(row.line));
+    const ignored = errorRows.filter(row => ignore.some(pattern => pattern.test(row.line))).length;
+    const errors = errorRows.length - ignored;
     const warns = since.filter(row => /\[warn\]/.test(row.line)).length;
-    add('node-log', errors ? 'FAIL' : warns || !covered ? 'WARN' : 'PASS',
-        `${errors} errors, ${warns} warnings; ${covered ? 'deploy coverage present' : 'coverage unknown'}`);
+    add('node-log', errors ? 'FAIL' : warns || ignored || !covered ? 'WARN' : 'PASS',
+        `${errors} errors, ${ignored ? `${ignored} ignored errors, ` : ''}${warns} warnings; ${covered ? 'deploy coverage present' : 'coverage unknown'}`);
     const flags = {};
     try {
         if (!schema.faultFree(r.journalPending) || !files['feature-flags.jsonl'] || r.journalHealth !== 'healthy') throw new Error('unhealthy');
@@ -167,4 +179,4 @@ function quickReport(capture, deploy) {
     return { at, deploy, applied, status, checks, flags, cadenceP95Ms: r.loop?.intervalP95Ms ?? null };
 }
 
-module.exports = { captureGX, quickReport, filesOf, jsonl, text, featureRegistry, sha };
+module.exports = { captureGX, quickReport, nodeLogPatterns, filesOf, jsonl, text, featureRegistry, sha };
