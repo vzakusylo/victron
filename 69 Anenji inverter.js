@@ -23,9 +23,11 @@ const CFG_DIR = '/data/home/nodered/grid-control-config';
 const CFG_FILE = CFG_DIR + '/anenji-pv-gate.json';
 const now = Date.now();
 if (msg.topic === 'anenji-connect') {
+    const host = env.get('VICTRON_SOLAR_ASSISTANT_HOST');
+    context.set('solarAssistantConfig', { configured: typeof host === 'string' && host.length > 0, checkedAt: now });
     const username = env.get('VICTRON_SOLAR_ASSISTANT_USER');
     const password = env.get('VICTRON_SOLAR_ASSISTANT_PASSWORD');
-    if (!env.get('VICTRON_SOLAR_ASSISTANT_HOST') || !username || !password) {
+    if (!host || !username || !password) {
         node.warn('Anenji MQTT host or credentials missing from startup environment');
         return null;
     }

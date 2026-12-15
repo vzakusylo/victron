@@ -1,5 +1,5 @@
 {
-  "i": 184,
+  "i": 185,
   "changes": [
     {
       "i": 1,
@@ -1104,6 +1104,12 @@
       "date": "2026-12-16",
       "pr": null,
       "what": "Deploy health: all SA1 meter errors warn"
+    },
+    {
+      "i": 185,
+      "date": "2026-12-16",
+      "pr": null,
+      "what": "SolarAssistant config evidence: node 69 publishes a non-secret configured flag read by the verifier"
     }
   ]
 }

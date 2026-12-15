@@ -323,6 +323,13 @@ test('fake SSH and GitHub artifacts: read-only quick checks, daily archive and s
     assert.deepEqual(staleMqtt.report.checks.filter(row => row.level !== 'PASS'),
         [{ id: 'mqtt', level: 'INFO', detail: 'configuration unknown: tracked by SOLARASSISTANT-CONFIG-EVIDENCE' }]);
     assert.match(staleMqtt.text, /^INFO mqtt: configuration unknown: tracked by SOLARASSISTANT-CONFIG-EVIDENCE$/m);
+    for (const [configured, status, level] of [[true, 'INCONCLUSIVE', 'WARN'], [false, 'PASS', 'INFO']]) {
+        capture.runtime.mqttConfigured = configured;
+        const result = monitor('quick', config, run, at);
+        assert.equal(result.report.status, status);
+        assert.equal(result.report.checks.find(row => row.id === 'mqtt').level, level);
+    }
+    capture.runtime.mqttConfigured = null;
     capture.runtime.mqtt = { receivedAt: at, connected: false };
     const disconnectedMqtt = monitor('quick', config, run, at);
     assert.equal(disconnectedMqtt.code, 0);
@@ -779,15 +786,36 @@ test('quick and daily collectors skip only a proven cut performance record', asy
     }
 });
 
-test('a host supplied after startup is usable by node 69 but not published as configuration evidence', async () => {
-    const inverter = loadNode('69 Anenji inverter.js', undefined, undefined, { fs });
-    const connect = env => inverter.run({ topic: 'anenji-connect' }, { now: at, env }).result;
-    const launchEnv = {};
-    assert.equal(connect(launchEnv), null);
-    const effectiveEnv = { ...launchEnv, VICTRON_SOLAR_ASSISTANT_HOST: 'synthetic-broker',
-        VICTRON_SOLAR_ASSISTANT_USER: 'synthetic-user', VICTRON_SOLAR_ASSISTANT_PASSWORD: 'synthetic-password' };
-    assert.equal(connect(effectiveEnv)[1].action, 'connect');
-    assert.equal(inverter.context.get('telemetry'), undefined);
+test('collector configuration evidence drives quick MQTT checks independently of telemetry', async () => {
+    for (const [evidence, configured, level, status] of [
+        [{ configured: true, checkedAt: at }, true, 'WARN', 'WARN'],
+        [{ configured: false, checkedAt: at }, false, 'INFO', 'PASS'],
+        [{ configured: false }, null, 'INFO', 'PASS'],
+        [{ configured: false, checkedAt: 0 }, null, 'INFO', 'PASS'],
+        [{ configured: false, checkedAt: at, extra: true }, null, 'INFO', 'PASS'],
+        [undefined, null, 'INFO', 'PASS'],
+        [null, null, 'INFO', 'PASS']
+    ]) {
+        const api = collectorApi();
+        const collected = await collect(false, (method, url) => {
+            if (url !== '/context/node/anenji-model/solarAssistantConfig') return api(method, url);
+            assert.equal(method, 'GET');
+            if (evidence === null) throw new Error('synthetic read failure');
+            return JSON.stringify({ msg: evidence });
+        }, { fs: collectorFs(), execFileSync: () => '[]' });
+        assert.equal(collected.runtime.mqttConfigured, configured);
+        const capture = fixture();
+        capture.runtime.mqtt = null;
+        capture.runtime.mqttConfigured = collected.runtime.mqttConfigured;
+        const report = quickReport(capture, deploy);
+        const mqtt = report.checks.find(row => row.id === 'mqtt');
+        assert.equal(mqtt.level, level);
+        if (configured === null) assert.match(mqtt.detail, /^configuration unknown:/);
+        assert.equal(report.status, status);
+    }
+});
+
+test('collector projects telemetry without probing settings or environment', async () => {
     const probes = [];
     const receivedAt = Date.now();
     const api = collectorApi();

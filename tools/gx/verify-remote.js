@@ -74,7 +74,6 @@ async function capture(archive, api, { fs = require('node:fs'), execFileSync = r
     if (archive) for (const name of list(`${root}/automations`).filter(name => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(name))) {
         copy(`${root}/automations`, name, `automations/${name}`, now - 3 * 86400000);
     }
-    // Node 69 does not publish an effective configuration bit; telemetry cannot establish absence.
     const runtime = { sampledAt: {}, mqttConfigured: null };
     const get = async (key, fn) => {
         try {
@@ -109,6 +108,15 @@ async function capture(archive, api, { fs = require('node:fs'), execFileSync = r
     await Promise.all([
         get('loop', () => context(`flow/${id.tab}/gridLoopHealth`)),
         get('inputs', () => context(`node/${id.controller}/gridInputArrivals`)),
+        get('mqttConfigured', async () => {
+            const evidence = await context('node/anenji-model/solarAssistantConfig');
+            if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence) ||
+                Object.keys(evidence).length !== 2 ||
+                !Object.hasOwn(evidence, 'configured') || !Object.hasOwn(evidence, 'checkedAt') ||
+                typeof evidence.configured !== 'boolean' ||
+                !Number.isFinite(evidence.checkedAt) || evidence.checkedAt <= 0) return null;
+            return evidence.configured;
+        }),
         get('mqtt', async () => {
             const state = await context('node/anenji-model/telemetry');
             return { receivedAt: state.receivedAt, connected: state.connected };
