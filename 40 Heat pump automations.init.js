@@ -9,6 +9,12 @@ context.set('settingsLoaded', context.get('settings') !== undefined);
 context.set('saveHeldNoted', false);
 const old = Object.keys(context.get('seqs') || {}); const oldQ = (context.get('queue') || []).length;
 context.set('seqs', {}); context.set('queue', []); context.set('pumping', false);
+flow.set('dhwRestore', null);
+const previousDhwView = flow.get('dhwView');
+if (previousDhwView?.restore) {
+    const { restore, ...view } = previousDhwView;
+    flow.set('dhwView', view);
+}
 const heat = context.get('heat');
 if (heat) context.set('heat', { ...heat, curveSynced: false, p23At: 0, samples: [] });
 const curveLease = context.get('hpCurveLease');

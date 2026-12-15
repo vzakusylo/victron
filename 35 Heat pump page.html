@@ -360,6 +360,12 @@
         <span class="lbl" style="flex-basis:100%">{{msg.payload.dhwChart.why}}</span>
       </div>
       <div ng-if="msg.payload.dhwChart && hpStatic.dhwChart" class="hpw-curve">
+        <div class="hpw-ctl" ng-if="msg.payload.dhwChart.fresh && msg.payload.dhwChart.restore">
+          <strong>DHW restore</strong>
+          <span class="lbl">Valve: {{msg.payload.dhwChart.restore.valve}}</span>
+          <span class="lbl">Heating curve: {{msg.payload.dhwChart.restore.curve}}</span>
+          <span class="lbl" ng-if="msg.payload.dhwChart.restore.dp2">DP 2: {{msg.payload.dhwChart.restore.dp2}}</span>
+        </div>
         <div class="hpw-ctl" ng-if="msg.payload.dhwChart.shower">
           <span class="big">Shower / hot-water preparation</span>
           <button ng-class="{on: msg.payload.dhwChart.shower.enabled}" ng-disabled="hp.showerSent !== null || (msg.payload.dhwChart.shower.state === 'stopping' && !msg.payload.dhwChart.shower.enabled)"

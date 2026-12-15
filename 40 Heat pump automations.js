@@ -324,6 +324,8 @@ function send(out, m) {
 // #include lib/heat-pump/arbiter.js
 // #include lib/heat-pump/arbiter-shadow.js
 // #include lib/heat-pump/write-dispatcher.js
+// #include lib/heat-pump/dhw-restore-feedback.js
+// #include lib/heat-pump/dhw-restore.js
 // #include lib/heat-pump/write-attribution.js
 // #include lib/heat-pump/curve-change-log.js
 // #include lib/heat-pump/operator-controls.js
@@ -398,6 +400,7 @@ function pump(allowOwner = false) {
         shadowCheck(item, 'dequeue', Date.now());
         const attribution = hpAttribution.sent(item, at, owner
             ? context.get('ownerCurveRequest').at + OWNER_CURVE_TIMEOUT_MS : at + VERIFY_MS);
+        const verifyRestore = dispatchDhwRestore(item, at);
         send(OUT[item.role], { payload: owner ? { operation: 'SET', multiple: true, data: item.curveGroup }
             : { operation: 'SET', dps: item.dps, set: item.set } });
         dispatched = true;
@@ -445,6 +448,7 @@ function pump(allowOwner = false) {
                 text: item.text + (good ? ' — confirmed' : ' — NOT confirmed, device reports ' + v + hpAttribution.mismatch(item, dp)) });
         });
         if (!owner) setTimeout(() => {
+            if (verifyRestore) verifyRestore();
             shadowCheck(item, 'verify', Date.now());
             verify();
         }, VERIFY_MS);

@@ -1,5 +1,5 @@
 {
-  "i": 171,
+  "i": 172,
   "changes": [
     {
       "i": 1,
@@ -1026,6 +1026,12 @@
       "date": "2026-12-15",
       "pr": null,
       "what": "Enforce the feature flag contract in CI"
+    },
+    {
+      "i": 172,
+      "date": "2026-12-15",
+      "pr": null,
+      "what": "Test DHW restore read-back and feature flag parity"
     }
   ]
 }

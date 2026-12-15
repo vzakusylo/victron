@@ -3,12 +3,14 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
+const { execFileSync } = require('node:child_process');
 const { loadNode } = require('./harness');
 const MIN = 60000;
-const NOW = new Date(2026, 10, 13, 12, 0).getTime();
+const NOW = Date.parse('2026-11-13T11:00:00Z');
 
-function controller({ now = NOW, enabled = true, mode = 'live', motion = true, history = [] } = {}) {
-    const node = loadNode('40 Heat pump automations.js');
+function controller({ now = NOW, enabled = true, mode = 'live', motion = true, history = [], source } = {}) {
+    const node = loadNode('40 Heat pump automations.js', source);
     node.run({ topic: 'load', payload: JSON.stringify({
         master: true, modes: { dhw: mode, heat: 'off', df_exchange_off: 'off', df_exchange_on: 'off', hp_er03_restart: 'off' },
         dhw: { showerForce: enabled }, heatCurve: { p23: 38, p24: 4, at: now - 3600000 },
@@ -20,13 +22,13 @@ function controller({ now = NOW, enabled = true, mode = 'live', motion = true, h
     node.context.set('shower', { samples: [[now - 2 * MIN, 50], [now - MIN, 50]],
         lastValve: false, valveAt: now - 10 * MIN, episode: null, demand: null, dropC: null });
     if (motion) node.flow.set('bathroomMotion', { source: 'local', value: 'pir', t: now - 1000, seen: now - 1000, lastMotionAt: now - 1000 });
-    function tick(t = now, over = {}, valve = false, bypass = false) {
+    function tick(t = now, over = {}, valve = false, bypass = false, observedAt = t) {
         node.flow.set('heatPump', {
             hp: { state: 'CONNECTED', lastData: t, dps: Object.assign({
                 1: true, 2: 'mute', 15: 0, 101: 32, 102: 35, 103: 1, 104: 60, 108: 49, 112: 3, 115: 60, 116: 550,
                 125: 35, 132: '1', 133: 38, 134: 4
-            }, over) },
-            valve: { state: 'CONNECTED', lastData: t, dps: { 1: valve } },
+            }, over), dpObservedAt: Object.fromEntries([2, 132, 133, 134].map(dp => [dp, observedAt])) },
+            valve: { state: 'CONNECTED', lastData: t, dps: { 1: valve }, dpObservedAt: { 1: observedAt } },
             bypass: { state: 'CONNECTED', lastData: t, dps: { 1: bypass } }
         });
         return node.run({ topic: 'tick' }, { now: t });
@@ -421,6 +423,185 @@ test('lost measurements abort a forced cycle without sending stale boiler writes
     for (let i = 0; i < 8 && node.context.get('dhw').state === 'HEATING'; i++) tick(resumeAt + i * 10000, { 108: 46 });
     assert.equal(node.context.get('dhw').state, 'STOP', 'ordinary DHW resumes after its normal interval without a manual reset');
     assert.equal(node.context.get('dhw').showerStart, null);
+});
+
+const restoreFlag = 'dhw-restore-status';
+const restoreMaster = 'f9401d06a4a3fc82d8e605362e881ec3f0d4c7b6';
+const restoreGoldenPath = path.join(__dirname, 'fixtures', 'dhw-restore-master-f9401d06.json');
+const restoreScenarios = ['confirmed', 'failed', 'defrost'];
+
+function pendingRestore(controller) {
+    Object.assign(controller.node.context.get('dhw'), {
+        state: 'DHW', live: true, run: 'shower', startAt: NOW - MIN,
+        showerStart: { type: 'manual' }, showerStopRequested: true
+    });
+}
+
+function setCommands(call) {
+    return call.sent.flatMap(outputs => [1, 3, 4].flatMap(port =>
+        outputs?.[port]?.payload?.operation === 'SET' ? [[port, outputs[port].payload]] : []));
+}
+
+function replayRestore(scenario, enabled, source) {
+    const { node, tick } = controller({ motion: false, source });
+    node.global.set('featureFlags', { [restoreFlag]: { enabled } });
+    pendingRestore({ node });
+    const collector = loadNode('34 Heat pump state.js', undefined, node.flow);
+    const feedback = (role, dps, now) => collector.run({ topic: role, payload: { data: { dps } } },
+        { now, global: node.global });
+    const frames = [];
+    const defrost = scenario === 'defrost';
+    const capture = call => {
+        for (const timer of call.timers) if (timer.ms === 1500) timer.cb();
+        const { restore, ...view } = node.flow.get('dhwView');
+        const outputHash = createHash('sha256').update(JSON.stringify([call.result, call.sent])).digest('hex');
+        frames.push({ restore, view, writes: setCommands(call), outputHash });
+    };
+    capture(tick(NOW, { 2: 'smart', 132: '0', 133: 20, 134: 12 }, true, !defrost));
+    const at = NOW + 10000;
+    if (scenario !== 'failed') {
+        feedback('valve', { 1: false }, at);
+        feedback('hp', { 2: 'mute', 132: '1', 133: 20, 134: 4 }, at);
+    }
+    capture(tick(at, defrost ? { 116: 0 } : { 133: 20 }, false, defrost,
+        scenario === 'failed' ? NOW : at));
+    if (scenario !== 'failed') feedback('hp', { 133: 38 }, NOW + 14000);
+    // Same value re-reported after the deadline, before the next verifier.
+    feedback('valve', { 1: false }, NOW + 20000);
+    feedback('hp', { 2: 'mute', 132: '1', 133: 38, 134: 4 }, NOW + 20000);
+    capture(tick(NOW + 20000, defrost ? { 116: 0 } : {}, false, defrost));
+    const model = loadNode('34 Heat pump state.js');
+    model.flow.set('dhwView', node.flow.get('dhwView'));
+    model.run({ topic: 'hp', payload: { data: { dps: { 108: 49 } } } }, { now: NOW + 20000 }).timers[0].cb();
+    assert.deepEqual(model.flow.get('heatPumpModel').dhwChart.restore, frames[2].restore);
+    return frames;
+}
+
+function goldenRestoreFrames(frames) {
+    return frames.map(({ view, writes, outputHash }) => {
+        const status = view.status;
+        if (status.kind === 'defrost') {
+            assert.equal(status.text, 'Defrost since ' + new Date(status.since).toTimeString().slice(0, 5));
+            view = { ...view, status: { ...status, text: 'Defrost since ' + new Date(status.since).toISOString().slice(11, 16) + ' UTC' } };
+        }
+        return { view, writes, outputHash };
+    });
+}
+
+// Regenerate from the pinned origin/master Node-RED function, never from the working tree:
+// node tests/shower-dhw.test.js --regenerate-restore-golden
+if (process.argv.includes('--regenerate-restore-golden')) {
+    const flows = JSON.parse(execFileSync('git', ['show', `${restoreMaster}:flows.json`],
+        { encoding: 'utf8', maxBuffer: 8 << 20 }));
+    // The exported node's perf wrapper needs a clock, not the host process.
+    const source = 'const __perfProcess = { hrtime: { bigint: () => 0n } };\n' +
+        flows.find(node => node.type === 'function' && node.name === 'Heat pump automations').func;
+    const rows = restoreScenarios.map(scenario => `    "${scenario}": [\n` +
+        goldenRestoreFrames(replayRestore(scenario, false, source)).map(frame => '      ' + JSON.stringify(frame)).join(',\n') + '\n    ]');
+    fs.writeFileSync(restoreGoldenPath, `{\n  "originMaster": "${restoreMaster}",\n  "scenarios": {\n${rows.join(',\n')}\n  }\n}\n`);
+}
+
+for (const scenario of restoreScenarios) {
+    test(`DHW restore ${scenario}: master frames with flag off and identical writes with flag on`, () => {
+        const off = replayRestore(scenario, false);
+        const on = replayRestore(scenario, true);
+        assert.deepEqual(JSON.parse(JSON.stringify(goldenRestoreFrames(off))), require(restoreGoldenPath).scenarios[scenario]);
+        const unchanged = ({ view, writes }) => ({ view, writes });
+        assert.deepEqual(on.map(unchanged), off.map(unchanged));
+        assert.ok(off.every(frame => frame.restore === undefined));
+        assert.equal(on[0].view.state, 'HEATING');
+        assert.notEqual(on[0].view.shower.state, 'stopping');
+        assert.deepEqual(on[0].restore, { at: NOW, valve: 'pending', curve: 'pending', dp2: 'pending' });
+        assert.ok(on[0].writes.some(([port, payload]) => port === 4 && payload.set === false));
+        assert.ok(on[0].writes.some(([port, payload]) => port === 1 && payload.dps === 2 && payload.set === 'mute'));
+        const expected = scenario === 'failed' ? 'failed' : 'confirmed';
+        assert.deepEqual(on[2].restore, { at: NOW, valve: expected, curve: expected, dp2: expected });
+        if (scenario === 'failed') assert.equal(on[1].restore.dp2, 'pending', 'cached matching DP 2 is not confirmation');
+        if (scenario === 'confirmed') {
+            assert.deepEqual(on[1].restore, { at: NOW, valve: 'confirmed', curve: 'pending', dp2: 'confirmed' });
+        }
+        if (scenario === 'defrost') {
+            assert.equal(on[0].view.outHeld, false);
+            assert.equal(on[1].view.outHeld, true, 'defrost starts after restore was pending');
+            assert.equal(on[1].restore.curve, 'pending');
+            assert.ok(on.slice(1).every(frame => !frame.writes.some(([port, payload]) => port === 3 && payload.set === false)));
+        }
+    });
+}
+
+test('controller off reports not attempted despite fresh matching valve feedback', () => {
+    const fixture = controller({ motion: false });
+    const { node, tick } = fixture;
+    node.global.set('featureFlags', { [restoreFlag]: { enabled: true } });
+    pendingRestore(fixture);
+    node.run({ topic: 'ui', payload: { action: 'mode', id: 'dhw', mode: 'off' } }, { now: NOW });
+    assert.deepEqual(setCommands(tick(NOW + 1000)), []);
+    assert.deepEqual(node.flow.get('dhwView').restore, {
+        at: NOW + 1000, valve: 'not attempted', curve: 'not attempted', dp2: null
+    });
+});
+
+test('a same-millisecond read-back confirms a dispatched DHW restore write', () => {
+    const fixture = controller({ motion: false });
+    const { node, tick } = fixture;
+    node.global.set('featureFlags', { [restoreFlag]: { enabled: true } });
+    pendingRestore(fixture);
+    const issued = tick(NOW, { 2: 'smart' }, true);
+    assert.deepEqual(setCommands(issued)[0], [4, { operation: 'SET', dps: 1, set: false }]);
+    assert.equal(node.flow.get('dhwView').restore.valve, 'pending');
+
+    const collector = loadNode('34 Heat pump state.js', undefined, node.flow);
+    collector.run({ topic: 'valve', payload: { data: { dps: { 1: false } } } },
+        { now: NOW, global: node.global });
+    const refreshed = node.run({ topic: 'ui', payload: { action: 'refresh' } }, { now: NOW });
+    assert.equal(refreshed.result[0].payload.dhw.restore.valve, 'confirmed');
+});
+
+test('a late queued restore gets a full feedback window after actual dispatch', () => {
+    const fixture = controller({ motion: false });
+    const { node, tick } = fixture;
+    node.global.set('featureFlags', { [restoreFlag]: { enabled: true } });
+    pendingRestore(fixture);
+    node.context.set('pumping', true);
+    node.context.set('pumpAt', NOW);
+    assert.deepEqual(setCommands(tick(NOW, { 2: 'smart' }, true)), []);
+
+    const late = NOW + 80000;
+    const refreshed = node.run({ topic: 'ui', payload: { action: 'refresh' } }, { now: late });
+    assert.equal(refreshed.result[0].payload.dhw.restore.valve, 'pending');
+
+    const released = tick(late + 1000, { 2: 'smart' }, true);
+    assert.deepEqual(setCommands(released)[0], [4, { operation: 'SET', dps: 1, set: false }]);
+    for (const timer of released.timers) if (timer.ms === 1500) timer.cb();
+    assert.equal(node.flow.get('dhwView').restore.valve, 'pending');
+
+    const collector = loadNode('34 Heat pump state.js', undefined, node.flow);
+    collector.run({ topic: 'valve', payload: { data: { dps: { 1: false } } } },
+        { now: late + 5000, global: node.global });
+    tick(late + 6000, { 2: 'smart' });
+    assert.equal(node.flow.get('dhwView').restore.valve, 'confirmed');
+    assert.equal(node.flow.get('dhwView').restore.dp2, 'not sent', 'expired DP 2 lease was dropped without a SET');
+    assert.ok(!setCommands(released).some(([port, payload]) => port === 1 && payload.dps === 2));
+});
+
+test('restarting during a pending restore clears the published view and chart', () => {
+    const fixture = controller({ motion: false });
+    const { node, tick } = fixture;
+    node.global.set('featureFlags', { [restoreFlag]: { enabled: true } });
+    pendingRestore(fixture);
+    tick(NOW, { 2: 'smart', 133: 20, 134: 12 }, true);
+    const chart = loadNode('34 Heat pump state.js', undefined, node.flow);
+    const publish = now => {
+        chart.run({ topic: 'hp', payload: { data: { dps: { 108: 49 } } } }, { now }).timers[0].cb();
+        return chart.flow.get('heatPumpModel').dhwChart;
+    };
+    assert.equal(publish(NOW + 1000).restore.valve, 'pending');
+    loadNode('40 Heat pump automations.init.js', undefined, node.flow)
+        .run({}, { now: NOW + 2000, context: node.context });
+    assert.equal(node.flow.get('dhwView').restore, undefined);
+    assert.equal(publish(NOW + 3000).restore, undefined);
+    tick(NOW + 10000);
+    assert.equal(node.flow.get('dhwView').restore, undefined);
 });
 
 test('ordinary DHW never escalates power without a valid supply reading', () => {
