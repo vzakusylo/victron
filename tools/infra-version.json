@@ -1,5 +1,5 @@
 {
-  "i": 170,
+  "i": 171,
   "changes": [
     {
       "i": 1,
@@ -1020,6 +1020,12 @@
       "date": "2026-12-15",
       "pr": null,
       "what": "Cover DHW blocked state and restart"
+    },
+    {
+      "i": 171,
+      "date": "2026-12-15",
+      "pr": null,
+      "what": "Enforce the feature flag contract in CI"
     }
   ]
 }
