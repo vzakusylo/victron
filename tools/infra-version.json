@@ -1,5 +1,5 @@
 {
-  "i": 179,
+  "i": 180,
   "changes": [
     {
       "i": 1,
@@ -1074,6 +1074,12 @@
       "date": "2026-12-15",
       "pr": null,
       "what": "Pilot Omarchy Payback history aggregation"
+    },
+    {
+      "i": 180,
+      "date": "2026-12-15",
+      "pr": null,
+      "what": "Audit dashboard history and record DHW status behind H9"
     }
   ]
 }

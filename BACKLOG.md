@@ -292,7 +292,7 @@ Use the order in the 7 Dec plan. Keep unit tests and Test GX green before each s
 
 | ID | Task | Notes |
 |---|---|---|
-| H9 | Review that all data is stored | Every value the dashboard / controller uses must be in history (36 / 57 / 58); add what is missing, report gaps. |
+| H9 | Review that all data is stored | In progress (`h9-history-audit`): [candidate inventory](docs/h9-history-audit.md); node 36 adds DHW blocked/restore columns behind `h9-history-gaps` (default OFF). Follow-ups: trace aliases, dynamic fields and controller inputs to their producers and existing archives; design bounded history for remaining cross-stream values and transient decisions rather than widening the temperature archive blindly. |
 
 ### Heat-pump follow-ups
 
