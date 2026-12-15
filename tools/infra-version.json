@@ -1,5 +1,5 @@
 {
-  "i": 181,
+  "i": 182,
   "changes": [
     {
       "i": 1,
@@ -1086,6 +1086,12 @@
       "date": "2026-12-15",
       "pr": null,
       "what": "Omarchy monitor agent may enable/disable flags under documented rules"
+    },
+    {
+      "i": 182,
+      "date": "2026-12-15",
+      "pr": null,
+      "what": "Verifier: configurable node-log ignore patterns"
     }
   ]
 }

@@ -251,6 +251,26 @@ test('quick verification does not pass on stale telemetry, bad journal or new ru
     }
 });
 
+test('node-log ignores configured error patterns as warnings only', () => {
+    const tuya = '[error] [tuya-smart-device:SA1 power meter (heat pump)] Error: connection timed out';
+    const nodeLogIgnore = ['tuya-smart-device:SA1 power meter \\(heat pump\\)'];
+    const nodeLog = (lines, options) => {
+        const capture = fixture();
+        capture.files['node-red/current'] = encode(log(deploy.at, '[info] Started flows') + lines.map(line => log(at, line)).join(''));
+        return quickReport(capture, deploy, options).checks.find(check => check.id === 'node-log');
+    };
+    const ignored = nodeLog([tuya], { nodeLogIgnore });
+    assert.equal(ignored.level, 'WARN');
+    assert.match(ignored.detail, /^0 errors, 1 ignored errors, 0 warnings/);
+    assert.equal(nodeLog([tuya, '[error] controller'], { nodeLogIgnore }).level, 'FAIL');
+    const unchanged = nodeLog([tuya]);
+    assert.equal(unchanged.level, 'FAIL');
+    assert.match(unchanged.detail, /^1 errors, 0 warnings/);
+    for (const bad of ['(', [42], 'x', Array(21).fill('x')]) {
+        assert.throws(() => nodeLog([tuya], { nodeLogIgnore: bad === 'x' ? 'x' : (typeof bad === 'string' ? [bad] : bad) }), /Invalid nodeLogIgnore pattern/);
+    }
+});
+
 test('ledger evaluates an ON window only against matching measured OFF evidence', () => {
     const capture = fixture(true);
     const report = quickReport(capture, deploy);

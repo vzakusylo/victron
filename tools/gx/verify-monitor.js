@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { captureGX, quickReport, filesOf, featureRegistry } = require('./verify-24h');
+const { captureGX, quickReport, nodeLogPatterns, filesOf, featureRegistry } = require('./verify-24h');
 const { makeLedger } = require('./verify-ledger');
 const { latestApply } = require('./verify-deploy-run');
 const { buildDigest, readInputs } = require('./monitor-24h');
@@ -94,6 +94,7 @@ function sendMail(filename, message, run) {
 function monitor(mode, config, run = execFileSync, now) {
     if (!['quick', 'daily'].includes(mode)) throw new Error('Expected quick or daily mode');
     if (config.enabled !== true) return { text: 'GX verification disabled\n', code: 0 };
+    nodeLogPatterns(config.nodeLogIgnore);
     const dir = privatePath(config.stateDir);
     const reportFile = path.join(dir, `${mode}.json`);
     const lastApply = path.join(dir, 'applied-run.json');
@@ -116,7 +117,7 @@ function monitor(mode, config, run = execFileSync, now) {
         const capture = captureGX(config.sshHost, mode === 'daily', run);
         if (!Number.isSafeInteger(capture.at) || Math.abs(capture.at - (now ?? Date.now())) > 180000) throw new Error('GX clock diverges');
         phase = 'quick verification';
-        report = quickReport(capture, deploy);
+        report = quickReport(capture, deploy, { nodeLogIgnore: config.nodeLogIgnore });
         if (pollError) report.error = pollError;
         write(path.join(quickDir, `${capture.at}.json`), report);
         if (mode === 'daily') {
