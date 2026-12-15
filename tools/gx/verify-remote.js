@@ -19,11 +19,9 @@ function copyNodeRedLogs(dir, fs, list, copy, unavailable) {
 }
 
 // Sent over SSH as source. Only read fixed telemetry paths and local admin GETs.
-async function capture(archive, api) {
-    const fs = require('node:fs');
+async function capture(archive, api, { fs = require('node:fs'), execFileSync = require('node:child_process').execFileSync } = {}) {
     const os = require('node:os');
     const path = require('node:path');
-    const { execFileSync } = require('node:child_process');
     const root = '/data/home/nodered/grid-control-logs';
     const now = Date.now();
     const files = {};
@@ -33,7 +31,7 @@ async function capture(archive, api) {
         try { return fs.readdirSync(dir); }
         catch (error) { unavailable.push(`${path.basename(dir)}: ${error.code}`); return []; }
     }
-    function copy(dir, name, key, since = 0) {
+    function copy(dir, name, key, since = 0, performance = false) {
         try {
             const filename = path.join(dir, name);
             const fd = fs.openSync(filename, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
@@ -48,7 +46,14 @@ async function capture(archive, api) {
                     if (!count) throw new Error('file changed during read');
                     offset += count;
                 }
-                files[key] = data.toString('base64');
+                let end = data.length;
+                if (performance && end && data[end - 1] !== 10) {
+                    // We always read from byte zero. Only omit the last line if a byte past
+                    // the sampled size proves that the snapshot cut through that record.
+                    const next = Buffer.alloc(1);
+                    if (fs.readSync(fd, next, 0, 1, end) && next[0] !== 10) end = data.lastIndexOf(10) + 1;
+                }
+                files[key] = data.subarray(0, end).toString('base64');
                 remaining -= data.length;
             } finally { fs.closeSync(fd); }
         } catch (error) { unavailable.push(`${key}: ${error.code || error.message}`); }
@@ -56,10 +61,12 @@ async function capture(archive, api) {
     copyNodeRedLogs('/var/log/node-red-venus', fs, list, copy, unavailable);
     copy(root, 'feature-flags.jsonl', 'feature-flags.jsonl');
     copy('/data/home/nodered', 'post-deploy-health.json', 'post-deploy-health.json');
-    const perf = list(`${root}/perf`).filter(name => /^perf-\d{4}-\d{2}-\d{2}\.jsonl$/.test(name)).sort();
+    const perf = list(`${root}/perf`).filter(name => /^perf-\d{4}-\d{2}-\d{2}\.jsonl$/.test(name)).sort().reverse();
     const grid = list(`${root}/grid-live-1s`).filter(name => /^\d{4}-\d{2}-\d{2}-\d{2}\+[12]\.csv(?:\.gz)?$/.test(name));
     const gridSummary = list(`${root}/grid-live`).filter(name => /^\d{4}-\d{2}-\d{2}\.jsonl(?:\.gz)?$/.test(name)).sort().reverse();
-    for (const name of archive ? perf : perf.slice(-1)) copy(`${root}/perf`, name, name, archive ? now - 3 * 86400000 : 0);
+    for (const [index, name] of (archive ? perf : perf.slice(0, 1)).entries()) {
+        copy(`${root}/perf`, name, name, index === 0 ? 0 : now - 3 * 86400000, true);
+    }
     if (archive) for (const name of grid.sort().reverse()) copy(`${root}/grid-live-1s`, name, `grid/${name}`, now - 3 * 86400000);
     for (const name of archive ? gridSummary : gridSummary.slice(0, 3)) {
         copy(`${root}/grid-live`, name, `grid-summary/${name}`, archive ? now - 3 * 86400000 : 0);
@@ -67,7 +74,8 @@ async function capture(archive, api) {
     if (archive) for (const name of list(`${root}/automations`).filter(name => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(name))) {
         copy(`${root}/automations`, name, `automations/${name}`, now - 3 * 86400000);
     }
-    const runtime = { sampledAt: {} };
+    // Node 69 does not publish an effective configuration bit; telemetry cannot establish absence.
+    const runtime = { sampledAt: {}, mqttConfigured: null };
     const get = async (key, fn) => {
         try {
             runtime[key] = await fn();
@@ -92,9 +100,14 @@ async function capture(archive, api) {
             tab: tab.id, controller: controller?.id, disabled: tab.disabled === true || !controller || controller.d === true };
     });
     const id = runtime.identity;
+    const readWrite = async () => {
+        // Node 01's output-stage publishes the channel array; readback.js assigns ESS index 1.
+        const feedback = await context(`node/${id.controller}/gridWriteFeedback`);
+        if (!Array.isArray(feedback)) throw new Error('Invalid feedback context');
+        return feedback[1] ?? null;
+    };
     await Promise.all([
         get('loop', () => context(`flow/${id.tab}/gridLoopHealth`)),
-        get('write', async () => (await context(`node/${id.controller}/gridWriteFeedback`))[1]),
         get('inputs', () => context(`node/${id.controller}/gridInputArrivals`)),
         get('mqtt', async () => {
             const state = await context('node/anenji-model/telemetry');
@@ -110,12 +123,31 @@ bus = dbus.SystemBus()
 names = [n for n in bus.list_names() if n.startswith('com.victronenergy.battery.tty')]
 print(json.dumps([float(bus.get_object(n, '/Connected', introspect=False).GetValue(dbus_interface='com.victronenergy.BusItem', timeout=2)) for n in names], allow_nan=False))
 `], { timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'] }))),
-        get('setpoint', () => JSON.parse(execFileSync('python3', ['-c', `
+        (async () => {
+            await get('write', readWrite);
+            await get('setpoint', () => JSON.parse(execFileSync('python3', ['-c', `
 import dbus, json
 bus = dbus.SystemBus()
 item = bus.get_object('com.victronenergy.settings', '/Settings/CGwacs/AcPowerSetPoint', introspect=False)
 print(json.dumps(float(item.GetValue(dbus_interface='com.victronenergy.BusItem', timeout=2)), allow_nan=False))
-`], { timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }))),
+`], { timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] })));
+            if (runtime.write?.phase === 'verified' && Number.isFinite(runtime.write.value) &&
+                Number.isFinite(runtime.setpoint) && runtime.write.value !== runtime.setpoint) {
+                await get('writeChanged', async () => {
+                    const after = await readWrite();
+                    if (after?.phase === 'failed') {
+                        runtime.write = after;
+                        return false;
+                    }
+                    if (!Number.isFinite(after?.sent) || !Number.isFinite(after.value)) {
+                        throw new Error('ESS feedback unavailable during recheck');
+                    }
+                    return after.sent !== runtime.write.sent || after.phase !== runtime.write.phase ||
+                        after.value !== runtime.write.value;
+                });
+                runtime.writeRecheckUnavailable = runtime.writeChanged === undefined;
+            }
+        })(),
         get('disk', () => {
             const { bavail, blocks, bsize } = fs.statfsSync(root);
             return { bytes: bavail * bsize, fraction: bavail / blocks };
@@ -134,4 +166,4 @@ if (typeof createAdminApi === 'function') {
         .catch(() => { console.error('GX read-only capture failed'); process.exitCode = 1; });
 }
 
-if (module.id !== '[stdin]') module.exports = { copyNodeRedLogs };
+if (module.id !== '[stdin]') module.exports = { capture, copyNodeRedLogs };

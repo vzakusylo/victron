@@ -55,7 +55,6 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 | DEPLOY-VERIFY-24H | Implemented on `deploy-verify-24h` (`d#326 · i#174`, not merged): [Omarchy verification](docs/gx-omarchy-verification.md). The verifier retains aggregate health failures and warnings, validates post-apply evidence, and never enables flags. Live rollout is still pending. |
 | FLAG-LIVE-LEDGER | Implemented with DEPLOY-VERIFY-24H: deployment/flag state, evidence paths, thresholds and acceptance results. The verifier recommends; the Omarchy monitor acts under the documented rollout rules. |
 | DOC-OMARCHY-FLAG-AGENT | Done in this PR (`d#328`): documented the [Omarchy monitor's flag authority and guardrails](docs/gx-omarchy-verification.md#monitor-decisions). |
-| VERIFY-NODELOG-IGNORE | In progress on `gx-verify-nodelog-ignore`: optional private `nodeLogIgnore` regex list in the Omarchy verifier config. Matching Node-RED errors (first use: Tuya SA1 heat pump meter connection timeouts) count as ignored errors and give WARN instead of FAIL. |
 | VERIFY-24H-HARDENING | Follow-up: cover further evidence edge cases and install a fixed GX-side read-only collector with a command-restricted Omarchy SSH key. The current transport runs the Omarchy collector source via `node -`. |
 | OMARCHY-HISTORY-PILOT | In progress on `omarchy-payback-history`: local golden, artifact fallback and fixture parity covered. Keep `omarchy-payback-history` OFF pending command-restricted GX helpers/keys (`VERIFY-24H-HARDENING`), a successful artifact open as the Node-RED service user, and 24 h live parity, GX CPU and control cadence evidence. |
 | OMARCHY-PAYBACK-HARDENING | Pending: surface failed or indefinitely pending config writes when the saved write ID never appears on disk. Install the command-restricted GX helper and key (see `VERIFY-24H-HARDENING`). Keep `omarchy-payback-history` OFF until the Node-RED service-user artifact check and 24 h rollout checks pass. |
@@ -109,10 +108,11 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 
 #### Priority 2
 
-- **TEMP-SENSOR-HEALTH** — Owner decision 7 Dec: temperature and room sensor errors (Tuya, Stua hun, air monitor,
-  virtual temperatures) must not fail deploy health. Keep useful warnings; Stua is already WARN by node ID.
-- **SA1-METER-HEALTH** — Review SA1 timeout, `EHOSTUNREACH` and reconnect-wrapper diagnostics so expected
-  connectivity errors warn or are ignored. The `EHOSTUNREACH` neighbor rule is deferred from HEALTH-D297.
+- **SOLARASSISTANT-CONFIG-EVIDENCE** — Publish a non-secret boolean for effective SolarAssistant host
+  configuration from node 69 after settings load, readable through the Node-RED admin context API.
+  Keep it distinct from online/offline and telemetry age; never publish the host or credentials.
+  Update the Omarchy collector to consume it once available. Until then, MQTT configuration is indeterminate.
+
 - **DHW-SCENARIOS** — In progress (`hp-dhw-scenarios`): assert the defrost-to-DHW handoff and Er03 abort
   under high house load (valve, curve and DP 2 restore; legacy block with default flags). Valve offline at start and
   recovery after a safety stop remain follow-up coverage. Preserve the existing timing and tier assertions.
@@ -132,6 +132,15 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
   `config/private-scan-allow.json` and add the scanner to the `check` job; (4) rewrite history with the values
   (owner approval) and update the GX deploy record; (5) deploy and restart Node-RED once.
 - **B3, B4, P-A1, P-H1, C1** — Priority 2; held until the open questions under Needs owner decision are resolved.
+
+##### Tuya sensors (Priority 2, fix later)
+
+- **TEMP-SENSOR-HEALTH** — Owner decision 7 Dec: temperature and room sensor errors (Tuya, Stua hun, air monitor,
+  virtual temperatures) must not fail deploy health. Keep useful warnings; Stua is already WARN by node ID.
+- **SA1-METER-HEALTH** — Review SA1 timeout, `EHOSTUNREACH` and reconnect-wrapper diagnostics so expected
+  connectivity errors warn or are ignored. The `EHOSTUNREACH` neighbor rule is deferred from HEALTH-D297.
+  On 15 Dec the Omarchy daily verifier counted 7 errors and 22 warnings in the Node-RED log on `d#328`,
+  most likely connection timeouts from the SA1 heat-pump power meter; the log window coverage was not verified.
 - Remaining open items below and under Needs owner decision. **PIN-REVIEW-ACTION** still needs an owner-admin
   merge for the pin-only review workflow change, because Claude requires that workflow to match the default branch.
 
@@ -388,6 +397,13 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+- **OMARCHY-VERIFIER-FIXES** — Done in this PR (`omarchy-verifier-fixes`, `d#328` unchanged): verify log
+  coverage before failing and warn on known Tuya connectivity errors; distinguish failed captures from GX
+  findings, report precise ESS read-back reasons, align quick/daily performance health, and skip optional MQTT
+  when not configured. Node 01 already publishes the ESS feedback stamp; no producer change is needed.
+- **VERIFY-NODELOG-IGNORE** — #322 (`i#182`): optional private `nodeLogIgnore` regex list for site-specific
+  Node-RED errors. Built-in known-error rules run first; private matches are counted separately and warn.
 
 - FLAG-CONTRACT-CI merged in #311 (`d#323 · i#171`): CI validates structured default-OFF metadata and literal IDs, runs the legacy output/write replay, and checks missing and corrupt journals fail closed.
 
