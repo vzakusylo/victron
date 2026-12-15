@@ -111,7 +111,8 @@ function fixture(initial = '', platform = 'linux') {
 test('only the owner can override early enables; MCP writes have exact arguments and token attribution', async () => {
     const f = fixture(line({ id: 'removed-flag', enabled: true }));
     assert.deepEqual(await f.boot(), []);
-    assert.deepEqual((await f.read()).flags.map(flag => [flag.id, flag.state.enabled]), [[id, false]]);
+    assert.deepEqual((await f.read()).flags.map(flag => [flag.id, flag.state.enabled]),
+        [[id, false], ['dhw-blocked-state', false]]);
     const initial = f.journal();
     assert.deepEqual((await f.call('tools/list', {}, now)).payload.result.tools
         .filter(tool => !tool.annotations.readOnlyHint).map(tool => tool.name), ['set_feature_flag']);
@@ -173,6 +174,7 @@ for (const [label, invalid, prefix = line(deployment)] of [
 test('journal persistence serializes toggles and failed disables force flags OFF', async () => {
     const f = fixture(line(deployment));
     await f.boot();
+    const initial = f.journal();
     const entered = Promise.withResolvers();
     const release = Promise.withResolvers();
     f.disk.sync = async () => {
@@ -188,8 +190,8 @@ test('journal persistence serializes toggles and failed disables force flags OFF
     const disable = f.owner({ id, enabled: false, reason: 'Disable' }, false, now + day + 1);
     assert.equal((await f.read()).flags[0].state.enabled, false);
     assert.equal(acknowledged, false);
-    assert.equal(f.journal(), line(deployment), 'the enable has not committed yet');
-    assert.equal(f.staged().trim().split('\n').length, 2, 'disable has not started writing yet');
+    assert.equal(f.journal(), initial, 'the enable has not committed yet');
+    assert.equal(f.staged().trim().split('\n').length, initial.trim().split('\n').length + 1, 'disable has not started writing yet');
     release.resolve();
     assert.equal((await enable).isError, false);
     assert.equal((await disable).flags[0].state.reason, 'Disable');
@@ -208,6 +210,7 @@ for (const phase of ['sync', 'close']) {
     test(`a failed enable cannot restore after ${phase} fails with bytes already written`, async () => {
         const f = fixture(line(deployment));
         assert.deepEqual(await f.boot(), []);
+        const initial = f.journal();
         f.disk[phase] = async () => {
             assert.equal(JSON.parse(f.staged().trim().split('\n').at(-1)).enabled, true);
             throw new Error(`${phase} failed`);
@@ -215,7 +218,7 @@ for (const phase of ['sync', 'close']) {
         const result = await f.write({ id, enabled: true, reason: 'Rejected enable' }, now + day);
         assert.equal(result.isError, true);
         assert.match(result.content[0].text, new RegExp(`not persisted: ${phase} failed`));
-        assert.equal(f.journal(), line(deployment));
+        assert.equal(f.journal(), initial);
         assert.equal((await f.read()).journalHealth, 'unhealthy');
         assert.equal((await f.read()).flags[0].state.enabled, false);
 
@@ -287,8 +290,9 @@ for (const [phase, code] of [['openDirectory', 'EISDIR'], ['openDirectory', 'EPE
 test('an unexpected post-rename sync failure cannot restore a rejected enable', async () => {
     const f = fixture(line(deployment));
     await f.boot();
+    const initial = f.journal();
     f.disk.syncDirectory = async () => {
-        if (f.journal() !== line(deployment)) throw ioError('EIO');
+        if (f.journal() !== initial) throw ioError('EIO');
     };
     const result = await f.write({ id, enabled: true, reason: 'Rejected enable' }, now + day);
     assert.equal(result.isError, true);
@@ -318,7 +322,7 @@ test('only startup can create a missing journal; a toggle after deletion fails c
     const f = fixture();
     f.replaceJournal(undefined);
     assert.deepEqual(await f.boot(), []);
-    assert.equal(f.journal(), line(deployment));
+    assert.equal(f.journal(), line(deployment) + line({ ...deployment, id: 'dhw-blocked-state' }));
     assert.equal((await f.write({ id, enabled: true, reason: 'Enable' }, now + day)).isError, false);
     f.replaceJournal(undefined);
     const result = await f.write({ id, enabled: false, reason: 'Disable' }, now + day + 1);

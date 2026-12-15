@@ -519,6 +519,7 @@ const FAULT_LABELS = ['Er03', 'Er04', 'Er05', 'Er06', 'Er09', 'Er10', 'Er12', 'E
 const FAULT_TEXT = { Er03: 'water flow failure' };
 
 // #include lib/heat-pump/dhw-helpers.js
+// #include lib/feature-flags.js
 // #include lib/heat-pump/dhw-tick.js
 
 // #include lib/heat-pump/heating-tick.js
@@ -603,6 +604,8 @@ if (msg.topic === 'load') {
             dhwLastEnd: Number(s.dhwLastEnd) || 0, heat: heatCfg(heatMigrate(s.heat)), dhwLastDone: Number(s.dhwLastDone) || 0,
             dhwBlock: s.dhwBlock && Number.isFinite(s.dhwBlock.at) ? { at: s.dhwBlock.at, why: String(s.dhwBlock.why || ''),
                 ...(s.dhwBlock.retryable === true && { retryable: true }) } : null,
+            ...(Number.isFinite(s.dhwAbortOutcome?.at) && typeof s.dhwAbortOutcome.why === 'string' &&
+                  { dhwAbortOutcome: { at: s.dhwAbortOutcome.at, why: s.dhwAbortOutcome.why } }),
             retryCount: Number.isInteger(s.retryCount) && s.retryCount > 0 ? s.retryCount : 0,
             pauseUntil: Number.isFinite(s.pauseUntil) ? s.pauseUntil : 0,
             pauseStandby: s.pauseStandby === true,
