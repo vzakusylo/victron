@@ -1,5 +1,5 @@
 {
-  "i": 174,
+  "i": 175,
   "changes": [
     {
       "i": 1,
@@ -1044,6 +1044,12 @@
       "date": "2026-12-15",
       "pr": null,
       "what": "Omarchy deploy verification and live acceptance ledger"
+    },
+    {
+      "i": 175,
+      "date": "2026-12-15",
+      "pr": null,
+      "what": "Extend Test GX heat pump and DHW scenarios"
     }
   ]
 }

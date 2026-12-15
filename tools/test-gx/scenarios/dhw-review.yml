@@ -21,16 +21,23 @@
         tuya.pump.dps.116: 0
       settle: 120s
       expect:
+        ticks: ["hpa-tick-01"]
         writes: []
+        view: [{"path":"state","equals":"HEATING"}]
     - when: 20m
       inputs:
         tuya.pump.dps.116: 596
       settle: 600s
       expect:
+        ticks: ["hpa-tick-01"]
         writes: []
-    - when: 35m
-      settle: 600s
+        view: [{"path":"state","equals":"HEATING"}]
+    # Writes are read from the previous observation's cursor, not this step's start.
+    - when: 30m
+      settle: 15m
       expect:
+        ticks: ["hpa-tick-01"]
+        view: [{"path":"state","equals":"DHW"}]
         writes:
           - device: pump
             operation: SET

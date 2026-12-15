@@ -19,7 +19,9 @@
       tuya.bypass.dps.1: true
   steps:
     - when: 19m
+      settle: 30s
       expect:
+        ticks: ["hpa-tick-01"]
         writes: []
         view:
           - path: "heat.why"
@@ -50,9 +52,18 @@
             dps: "2"
             value: "mute"
             applied: true
-    - when: 28m
-      settle: 0s
-      expect: {"writes":[]}
+    # At x20 the 10 s simulated tick is due every 0.5 real seconds.
+    # Observe a full minute after flat supply qualifies again, before the next kick.
+    - when: 1640s
+      settle: 1m
+      expect:
+        ticks: ["hpa-tick-01"]
+        writes: []
+        view:
+          - path: "heat.kick.phase"
+            equals: null
+          - path: "heat.kick.why"
+            contains: "flat for 3 / 3 min"
     - when: 30m
       settle: 10s
       expect:

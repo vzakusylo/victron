@@ -66,7 +66,7 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 | 4 | G2-SAFE freshness design | See the canonical row under Node-RED refactoring. |
 | 5 | TESTGX-HEAVY-LOAD additional replays | Obtain synchronized CT, load, heat-state and controller traces. Retain the B6 closed-loop FORCE-CHARGE reaction-time check. |
 | 6 | SX7 commissioning | Witness the production 30-second dead-man on GX/LAN loss before unattended use. |
-| 7 | HP-SCENARIOS / DHW-SCENARIOS | Add defrost-to-DHW handoff, Er03 abort and restore under high house load before changing control. |
+| 7 | HP-SCENARIOS / DHW-SCENARIOS | In progress (`hp-dhw-scenarios`): Test GX scenarios cover heating defrost, curve follow and restore, kick cooldown, defrost-to-DHW handoff, and Er03 abort and restore under high house load. |
 | 8 | TUYA-PRIVATE-IDS | Stage private values and test missing config before tracked IDs are removed; history rewriting requires separate approval. |
 | 9 | INFLUX-BACKUP | Prove one verified Omarchy backup and restore before enabling the daily timer. |
 | 10 | PERF-OUTPUT-STAGE enable decision | Keep `perf-output-stage-reuse` OFF pending a clean OFF baseline and an owner-approved measured trial. Synthetic timing improved at 250 ms spacing but regressed at 2 s. |
@@ -110,8 +110,9 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
   virtual temperatures) must not fail deploy health. Keep useful warnings; Stua is already WARN by node ID.
 - **SA1-METER-HEALTH** — Review SA1 timeout, `EHOSTUNREACH` and reconnect-wrapper diagnostics so expected
   connectivity errors warn or are ignored. The `EHOSTUNREACH` neighbor rule is deferred from HEALTH-D297.
-- **DHW-SCENARIOS** — Cover DHW/defrost overlap, Er03 abort, valve offline at start, recovery after a safety
-  stop, and DHW + space heating + high house load. Preserve the existing timing and tier assertions.
+- **DHW-SCENARIOS** — In progress (`hp-dhw-scenarios`): assert the defrost-to-DHW handoff and Er03 abort
+  under high house load (valve, curve and DP 2 restore; legacy block with default flags). Valve offline at start and
+  recovery after a safety stop remain follow-up coverage. Preserve the existing timing and tier assertions.
 - **INFLUX-BACKUP** — Owner decision 7 Dec: follow the [GX backup setup](docs/gx-omarchy-backup.md) on Omarchy.
   As `user1`, run `influx backup` for bucket `gx` via a systemd user service and daily timer like `join-gx-parts`.
   Write `SHA256SUMS` and `MANIFEST`, publish atomically to `~/gx-backups/influx/influx-YYYY-MM-DD/`, and retain
