@@ -1,5 +1,5 @@
 {
-  "i": 169,
+  "i": 170,
   "changes": [
     {
       "i": 1,
@@ -1014,6 +1014,12 @@
       "date": "2026-12-14",
       "pr": null,
       "what": "Cover dashboard formatting cache equivalence"
+    },
+    {
+      "i": 170,
+      "date": "2026-12-15",
+      "pr": null,
+      "what": "Cover DHW blocked state and restart"
     }
   ]
 }

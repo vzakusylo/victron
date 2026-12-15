@@ -203,30 +203,97 @@ test('19 Nov replay: the first boiler command already reaches the observed start
     assert.equal(c.dhw().p23Cmd, first, 'P23 holds at the start point while the compressor is off');
 });
 
-test('Er03 in an ordinary cycle ends it, blocks new starts, and Allow DHW again clears the block', () => {
-    const c = redeployed({ lastDefrost: NOW - 5 * MIN });
+function replayEr03(enabled, switchOffForRun = false) {
+    const commands = [];
+    function watch(c) {
+        const run = c.node.run;
+        c.node.run = (msg, opts) => {
+            const call = run(msg, opts);
+            for (const timer of call.timers) timer.cb();
+            for (const outputs of [...call.sent, call.result].filter(Boolean)) {
+                for (const port of [1, 3, 4]) if (outputs[port]) commands.push({ at: opts.now, port, msg: outputs[port] });
+            }
+            return call;
+        };
+        return c;
+    }
+    const setFlag = (c, on) => c.node.global.set('featureFlags', { 'dhw-blocked-state': { enabled: on } });
+    const c = watch(redeployed({ lastDefrost: NOW - 5 * MIN }));
+    setFlag(c, enabled);
+    const dashboard = loadNode('34 Heat pump state.js', undefined, c.node.flow);
+    function chart(at) {
+        const call = dashboard.run({ topic: 'hp-status', payload: { state: 'CONNECTED' } }, { now: at });
+        for (const timer of call.timers) timer.cb();
+        return c.node.flow.get('heatPumpModel').dhwChart;
+    }
     let t = NOW + 11 * MIN;
     c.tick(t);
     t = until(c, t, 'STOP');
     t = until(c, t, 'VALVE', { 115: 0, 133: 0 }, false);
     t = until(c, t, 'DHW', { 115: 0, 133: 0 }, true);
+    assert.equal(chart(t).inCycle, true);
 
     // what the pump reported on 14 Nov 19:56: fault bit 0, 0 Hz, supply = return
     t += 30 * S;
-    c.tick(t, { 15: 1, 115: 0, 116: 0, 101: 36, 102: 36, 133: 22, 134: 12 }, true);
+    const abort = c.tick(t, { 15: 1, 115: 0, 116: 0, 101: 36, 102: 36, 133: 22, 134: 12 }, true);
     assert.equal(c.dhw().state, 'HEATING');
     assert.equal(c.dhw().run, null);
     const block = c.node.context.get('settings').dhwBlock;
     assert.equal(block.why, 'fault Er03 (water flow)');
     assert.equal(block.at, t);
+    const stopped = chart(t);
+    assert.equal(stopped.state, enabled ? 'BLOCKED' : 'HEATING');
+    assert.equal(stopped.stateLabel, enabled ? 'Blocked (Er03)' : 'heating (valve on heating)');
+    assert.equal(stopped.inCycle, false);
+    assert.equal(stopped.since, t);
+    if (enabled) assert.equal(stopped.why, block.why);
+
+    const restarted = watch(redeployed());
+    setFlag(restarted, enabled);
+    const saved = abort.sent.find(outputs => outputs[2])?.[2].payload;
+    assert.ok(saved, 'abort was saved to the settings file output');
+    restarted.node.run({ topic: 'load', payload: saved }, { now: t + MIN });
+    restarted.tick(t + MIN);
+    const view = restarted.node.flow.get('dhwView');
+    assert.equal(view.state, enabled ? 'BLOCKED' : 'HEATING');
+    assert.equal(view.blocked.at, t);
+    assert.equal(restarted.dhw().run, null);
 
     // the fault clears and the tank is still cold, but nothing starts by itself
-    for (let i = 1; i <= 8; i++) c.tick(t + 2 * 3600000 + i * 30 * S);
-    assert.equal(c.dhw().state, 'HEATING');
-    assert.match(c.dhw().why, /blocked: the last cycle was aborted/);
+    const readyAt = t + 6 * 3600000;
+    for (let i = 1; i <= 8; i++) restarted.tick(readyAt + i * 30 * S);
+    assert.equal(restarted.dhw().run, null);
+    assert.match(restarted.dhw().why, /blocked: the last cycle was aborted/);
 
-    c.node.run({ topic: 'ui', payload: { action: 'dhwResume' } }, { now: t + 2 * 3600000 + 5 * MIN });
-    assert.equal(c.node.context.get('settings').dhwBlock, null);
-    c.tick(t + 2 * 3600000 + 6 * MIN);
-    assert.doesNotMatch(c.dhw().why, /blocked/);
+    restarted.node.run({ topic: 'ui', payload: { action: 'dhwResume' } }, { now: readyAt + 5 * MIN });
+    assert.equal(restarted.node.context.get('settings').dhwBlock, null);
+    restarted.tick(readyAt + 6 * MIN);
+    const unblocked = restarted.node.flow.get('dhwView');
+    assert.equal(unblocked.state, enabled ? 'ABORTED' : 'HEATING');
+    if (enabled) {
+        assert.equal(unblocked.since, t);
+        assert.equal(unblocked.why, block.why);
+    }
+    if (switchOffForRun) setFlag(restarted, false);
+    let next = until(restarted, readyAt + 6 * MIN, 'STOP');
+    assert.ok(restarted.dhw().run);
+    assert.equal(restarted.node.context.get('settings').dhwAbortOutcome, undefined);
+    next = until(restarted, next, 'VALVE', { 115: 0, 133: 0 }, false);
+    next = until(restarted, next, 'DHW', { 115: 0, 133: 0 }, true);
+    restarted.tick(next + 30 * S, { 108: 50 }, true);
+    assert.equal(restarted.dhw().run, null);
+    assert.equal(restarted.node.context.get('settings').dhwLastDone, next + 30 * S);
+    if (switchOffForRun) setFlag(restarted, true);
+    restarted.tick(next + MIN, { 108: 50 });
+    assert.equal(restarted.node.flow.get('dhwView').state, enabled ? 'IDLE' : 'HEATING');
+    assert.ok(commands.some(command => command.at > readyAt && command.port === 1), 'the post-restart run issued pump commands');
+    return commands;
+}
+
+test('Er03 leaves no active DHW run; the flag changes the dashboard but not writes', () => {
+    assert.deepEqual(replayEr03(true), replayEr03(false));
+});
+
+test('a successful run with the flag off clears the previous abort outcome', () => {
+    replayEr03(true, true);
 });
