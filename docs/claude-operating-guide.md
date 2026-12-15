@@ -146,6 +146,18 @@ with a reason. The owner or Claude may toggle flags without further approval; ot
 Only the owner dashboard can override the 24-hour gate, via its explicit checkbox and a reason; MCP cannot.
 Remove the flag and old path in a later cleanup PR once stable.
 
+### Feature flag contract in CI
+
+Register each flag in `lib/feature-flags.js` with `id`, `title`, `description`, `default: false`, `createdAt`,
+and a nonempty `checks` array of `{ metric, criterion }` entries. Call `featureEnabled` directly with a registered
+string literal or a template literal without substitutions. `node tools/flags-check.js` rejects indirect references,
+nonliteral IDs, and unregistered IDs in flow function sources and their libraries. Outside the registry source, it
+also rejects literals equal to `featureEnabled`, including when stored in a variable. This lint catches accidental
+misuse; it is not a security boundary.
+For each gated behavior, use `assertFlagOffMatchesMaster` from `tests/flag-contract.js` with a deterministic replay
+and a checked-in golden from a named master commit before the gated change. Compare observable outputs and writes,
+not internal state alone. The journal tests preload flags ON and verify that missing or invalid journal data leaves them OFF.
+
 ## 4. Self-improvement rule
 
 When something in the process costs time or goes wrong (a blocked agent, a wrong model id, a stuck deploy, a manual

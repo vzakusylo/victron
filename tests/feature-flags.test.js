@@ -3,6 +3,8 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { loadNode, readSource } = require('./harness');
+const { registry, preloadFlagsOn, assertAllFlagsOff } = require('./flag-contract');
+const { unknownFlagCalls } = require('../tools/flags-check');
 
 const id = 'perf-output-stage-reuse';
 const now = Date.parse('2026-12-15T00:00:00Z');
@@ -11,6 +13,105 @@ const deployment = { id, deployedAt: now, enabled: false };
 const change = { ...deployment, enabled: true, changedAt: now + day, changedBy: 'owner', reason: 'Checks passed' };
 const line = entry => JSON.stringify(entry) + '\n';
 const ioError = code => Object.assign(new Error(code), { code });
+
+test('every registry entry has default-OFF metadata and structured checks', () => {
+    const nonBlank = value => typeof value === 'string' && value.trim().length > 0;
+    for (const [id, flag] of Object.entries(registry)) {
+        assert.ok(nonBlank(id));
+        assert.equal(flag.id, id);
+        assert.ok(nonBlank(flag.title), `${id}: missing title`);
+        assert.ok(nonBlank(flag.description), `${id}: missing description`);
+        assert.equal(flag.default, false, `${id}: default must be false`);
+        assert.ok(nonBlank(flag.createdAt) && Number.isFinite(Date.parse(flag.createdAt)), `${id}: invalid createdAt`);
+        assert.ok(Array.isArray(flag.checks) && flag.checks.length > 0, `${id}: missing structured checks`);
+        for (const check of flag.checks) {
+            assert.ok(nonBlank(check?.metric) && nonBlank(check?.criterion), `${id}: invalid check`);
+        }
+    }
+});
+
+test('flag checker accepts registered literals and ignores comments and strings', () => {
+    const source = [
+        "// featureEnabled('ignored')",
+        `const example = "featureEnabled('ignored')";`,
+        `featureEnabled('${id}'); featureEnabled(\`${id}\`);`,
+        `feature\\u0045nabled('${id}');`
+    ].join('\n');
+    assert.deepEqual(unknownFlagCalls(source, registry), []);
+});
+
+test('flag checker rejects unknown literal IDs, including escaped callee names', () => {
+    const source = [
+        'if (featureEnabled /* rollout */ (',
+        '    "typo")) {}',
+        'featureEnabled(`another-typo`);',
+        'feature\\u0045nabled("escaped-typo");'
+    ].join('\n');
+    assert.deepEqual(unknownFlagCalls(source, registry), [
+        '1: unregistered feature flag "typo"',
+        '3: unregistered feature flag "another-typo"',
+        '4: unregistered feature flag "escaped-typo"'
+    ]);
+});
+
+test('flag checker rejects missing and nonliteral IDs', () => {
+    for (const arg of ['', 'dynamicId', '"perf-" + "output-stage-reuse"', '`perf-${suffix}`', 'false', '...ids']) {
+        assert.deepEqual(unknownFlagCalls(`featureEnabled(${arg});`, registry), [
+            '1: featureEnabled requires a string literal as its first argument'
+        ], arg);
+    }
+});
+
+test('flag checker rejects indirect references, even with a registered ID', () => {
+    for (const source of [
+        `featureEnabled.call(null, '${id}');`,
+        `featureEnabled.apply(null, ['${id}']);`,
+        `featureEnabled.bind(null, '${id}');`,
+        'const gate = featureEnabled;',
+        'runGate(featureEnabled);',
+        'const gate = feature\\u0045nabled;',
+        `globalThis.featureEnabled('${id}');`
+    ]) {
+        assert.deepEqual(unknownFlagCalls(source, registry), [
+            '1: featureEnabled may only be used as a direct call'
+        ], source);
+    }
+});
+
+test('flag checker rejects property keys and module renames that expose the gate', () => {
+    for (const source of [
+        "const { 'featureEnabled': gate } = globalThis; gate(dynamicId);",
+        'const { [`featureEnabled`]: gate } = globalThis;',
+        "globalThis['featureEnabled'](dynamicId);",
+        'globalThis[`featureEnabled`](dynamicId);',
+        "import { featureEnabled as gate } from './flags.js';",
+        "import { 'featureEnabled' as gate } from './flags.js';",
+        "export { featureEnabled as gate } from './flags.js';",
+        "export { gate as 'featureEnabled' } from './flags.js';"
+    ]) {
+        assert.deepEqual(unknownFlagCalls(source, registry), [
+            '1: featureEnabled may only be used as a direct call'
+        ], source);
+    }
+});
+
+test('only the registry source can declare featureEnabled', () => {
+    const source = 'function featureEnabled(id) {}';
+    assert.deepEqual(unknownFlagCalls(source, registry, 'lib/feature-flags.js'), []);
+    assert.deepEqual(unknownFlagCalls(source, registry, 'lib/other.js'), [
+        '1: featureEnabled may only be used as a direct call'
+    ]);
+});
+
+test('flag checker rejects the gate name stored in a string or template constant', () => {
+    for (const literal of ["'featureEnabled'", '`featureEnabled`']) {
+        const source = `const gateKey = ${literal}; globalThis[gateKey]('${id}');`;
+        assert.deepEqual(unknownFlagCalls(source, registry), [
+            '1: featureEnabled may only be used as a direct call'
+        ]);
+        assert.deepEqual(unknownFlagCalls(source, registry, 'lib/feature-flags.js'), []);
+    }
+});
 
 function fixture(initial = '', platform = 'linux') {
     let journal = initial;
@@ -145,7 +246,7 @@ test('only the owner can override early enables; MCP writes have exact arguments
 });
 
 for (const [label, invalid, prefix = line(deployment)] of [
-    ['a torn append', '{"id":'],
+    ['a torn append after a valid enable', '{"id":', line(deployment) + line(change)],
     ['malformed JSON', '{bad}\n'],
     ['an enabled deployment record', line({ ...deployment, enabled: true }), ''],
     ['an unaudited enable', line({ ...deployment, enabled: true })],
@@ -156,12 +257,12 @@ for (const [label, invalid, prefix = line(deployment)] of [
 ]) {
     test(`restore fails closed on ${label}, even with a preloaded ON flag`, async () => {
         const f = fixture(prefix + invalid);
-        f.global.set('featureFlags', { [id]: change });
+        preloadFlagsOn(f.global);
         f.global.set('featureFlagJournalHealth', 'healthy');
         assert.equal((await f.boot()).length, 1);
         const report = await f.read();
         assert.equal(report.journalHealth, 'unhealthy');
-        assert.equal(report.flags[0].state.enabled, false);
+        assertAllFlagsOff(f.global, report);
         const before = f.journal();
         assert.match((await f.write({ id, enabled: false, reason: 'Disable' })).content[0].text, /not healthy/);
         assert.equal(f.journal(), before);
@@ -321,8 +422,10 @@ test('a failure syncing marker removal blocks restore of the rejected enable', a
 test('only startup can create a missing journal; a toggle after deletion fails closed', async () => {
     const f = fixture();
     f.replaceJournal(undefined);
+    preloadFlagsOn(f.global);
     assert.deepEqual(await f.boot(), []);
-    assert.equal(f.journal(), line(deployment) + line({ ...deployment, id: 'dhw-blocked-state' }));
+    assertAllFlagsOff(f.global, await f.read());
+    assert.equal(f.journal(), Object.keys(registry).map(id => line({ ...deployment, id })).join(''));
     assert.equal((await f.write({ id, enabled: true, reason: 'Enable' }, now + day)).isError, false);
     f.replaceJournal(undefined);
     const result = await f.write({ id, enabled: false, reason: 'Disable' }, now + day + 1);
@@ -331,7 +434,7 @@ test('only startup can create a missing journal; a toggle after deletion fails c
     assert.equal(f.journal(), undefined);
     const reported = await f.read();
     assert.equal(reported.journalHealth, 'unhealthy');
-    assert.equal(reported.flags[0].state.enabled, false);
+    assertAllFlagsOff(f.global, reported);
 });
 
 for (const [label, initial, replacement, expectedError] of [
@@ -354,7 +457,7 @@ for (const [label, initial, replacement, expectedError] of [
         assert.equal(f.staged(), undefined);
         const report = await f.read();
         assert.equal(report.journalHealth, 'unhealthy');
-        assert.equal(report.flags[0].state.enabled, false);
+        assertAllFlagsOff(f.global, report);
     });
 }
 

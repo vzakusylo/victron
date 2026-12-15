@@ -20,6 +20,7 @@ jobs:
         with:
           node-version: 22
       - run: node tools/flows.js check
+      - run: node tools/flags-check.js
       - name: Check infrastructure version
         env:
           EVENT: ${{ github.event_name }}

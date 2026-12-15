@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const test = require('node:test');
 const { loadNode, readSource } = require('./harness');
+const { assertFlagOffMatchesMaster } = require('./flag-contract');
 
 const file = '01 Battery + Grid Controller.js';
 const cadence = 'grid-control-tick';
@@ -475,12 +476,13 @@ test('dashboard reasons prefer waiting text, then ordered limits, then the sched
     assert.equal(gridDashboardSnapshot(decision).reason, 'Tariff and charge schedule');
 });
 
-async function replayDashboardFormatting(source, transition = false) {
+async function replayDashboardFormatting(source, transition = false, initialFlags) {
     const writes = [];
     const hardware = new Map();
     const pacedAt = new Map();
     const bus = readingBus(({ path }, cb) => cb(null, ['d', [hardware.get(path) ?? 0]]));
     const control = controller(bus, true, source);
+    if (initialFlags) control.global.set('featureFlags', initialFlags);
     const messages = [];
     // Slots 0/1 reach the same writers as 10/11, through independent dropping 10 s gates.
     const routes = [[0, settings, dvccPath], [1, settings, essPath], [2, 'com.victronenergy.vebus/276', veBusPath],
@@ -537,8 +539,8 @@ test('flag OFF and ON-to-OFF replays match master messages and bus writes', asyn
     }
     const golden = require('./fixtures/grid-output-master-60dca29f.json');
     assert.ok(golden.writes.length > 0);
-    for (const transition of [false, true]) {
-        const replay = await replayDashboardFormatting(undefined, transition);
-        assert.equal(JSON.stringify(replay), JSON.stringify(golden), transition ? 'ON-to-OFF' : 'OFF');
-    }
+    await assertFlagOffMatchesMaster('perf-output-stage-reuse', golden,
+        flags => replayDashboardFormatting(undefined, false, flags));
+    const replay = await replayDashboardFormatting(undefined, true);
+    assert.equal(JSON.stringify(replay), JSON.stringify(golden), 'ON-to-OFF');
 });
