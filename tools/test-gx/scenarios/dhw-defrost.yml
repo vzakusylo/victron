@@ -59,3 +59,35 @@
       expect:
         writes: []
         view: [{"path":"state","equals":"HEATING"}]
+
+- name: Er03 during DHW restores heating under high house load with default flags
+  faketime: '@2026-11-16 20:00:00 x18'
+  settings: {"master":true,"modes":{"dhw":"live","heat":"off","df_exchange_off":"off","df_exchange_on":"off","hp_er03_restart":"off"},"heatCurve":{"p23":38,"p24":4},"dhw":{"gapRamp":false,"minIntervalH":0,"afterDefrost":false}}
+  initial:
+    inputs: {"tuya.pump.dps.2":"mute","tuya.pump.dps.15":0,"tuya.pump.dps.101":31,"tuya.pump.dps.102":36,"tuya.pump.dps.103":-2,"tuya.pump.dps.108":55,"tuya.pump.dps.115":0,"tuya.pump.dps.116":596,"tuya.pump.dps.132":"1","tuya.pump.dps.133":38,"tuya.pump.dps.134":4}
+  steps:
+    - when: 16m
+      settle: 210s
+      inputs: {"tuya.pump.dps.108":25}
+      expect:
+        ticks: ["hpa-tick-01"]
+        writes: [{"device":"pump","dps":"133","value":0},{"device":"valve","dps":"1","value":true},{"device":"pump","dps":"134","value":12},{"device":"pump","dps":"133","value":25}]
+        view: [{"path":"state","equals":"DHW"}]
+    - when: 21m
+      settle: 4m
+      inputs:
+        grid_w: 4300
+        load_w: 6500
+        tuya.pump.dps.2: smart
+        tuya.pump.dps.15: 1
+      expect:
+        ticks: ["hpa-tick-01"]
+        writes: [{"device":"valve","operation":"SET","dps":"1","value":false,"applied":true},{"device":"pump","operation":"SET","dps":"2","value":"mute","applied":true},{"device":"pump","operation":"SET","dps":"134","value":4,"applied":true},{"device":"pump","operation":"SET","dps":"133","value":38,"applied":true}]
+        view: [{"path":"state","equals":"HEATING"},{"path":"blocked.why","contains":"fault Er03 (water flow)"}]
+    - when: 26m
+      settle: 3m
+      inputs: {"tuya.pump.dps.15":0}
+      expect:
+        ticks: ["hpa-tick-01"]
+        writes: []
+        view: [{"path":"state","equals":"HEATING"},{"path":"blocked.why","contains":"fault Er03"}]

@@ -1,6 +1,6 @@
 - name: Recorded-style defrost switches bypass on and off and holds heating and outdoor until recovery
   faketime: '@2026-11-16 20:00:00 x30'
-  settings: {"master":true,"modes":{"dhw":"off","heat":"live","df_exchange_off":"live","df_exchange_on":"live"},"heat":{"kickMin":3,"kickSec":60},"heatCurve":{"p23":38,"p24":4},"dhw":{"supplyReady":5}}
+  settings: {"master":true,"modes":{"dhw":"off","heat":"live","df_exchange_off":"live","df_exchange_on":"live"},"heat":{"kickMin":0,"maxBoost":1,"allowPowerful":false},"heatCurve":{"p23":38,"p24":4},"dhw":{"supplyReady":5}}
   initial:
     inputs:
       tuya.pump.dps.1: true
@@ -93,6 +93,7 @@
         tuya.pump.dps.102: 31
       settle: 4m
       expect:
+        ticks: ["hpa-tick-01"]
         writes: []
         view:
           - path: "outHeld"
@@ -116,3 +117,16 @@
             equals: -4.5
           - path: "heat.lastStep"
             equals: 0
+    # Keep supply above the recovery floor but below the curve's lower band.
+    - when: 49m
+      inputs: {"tuya.pump.dps.102":33}
+      settle: 25m
+      expect:
+        ticks: ["hpa-tick-01"]
+        writes: [{"device":"pump","operation":"SET","dps":"2","value":"smart","applied":true},{"device":"pump","operation":"SET","dps":"133","value":40,"applied":true}]
+    - when: 76m
+      heating: {"action":"mode","id":"heat","mode":"off"}
+      settle: 3m
+      expect:
+        ticks: ["hpa-tick-01"]
+        writes: [{"device":"pump","operation":"SET","dps":"133","value":38,"applied":true}]
