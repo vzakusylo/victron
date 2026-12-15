@@ -134,7 +134,7 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 | DHW fix | Priority 2 scope |
 |---|---|
 | B5-DHW-STUCK-STATE | On 3 Dec the UI showed HEATING after Er03 although DHW had no active run. In progress (`dhw-blocked-state`, d#322 · i#170): default-off run-aware dashboard status. Abort history survives restart independently of the start block and clears on the next run, even with the flag off. The replay compares all device commands through abort, restart, unblock and successful recovery. Before enabling, verify no write changes and UI/run agreement over 24 h. |
-| DHW-STOP-DIAGNOSTICS | The [d#210 incident](docs/backlog-pending.md#2026-11-22-d210-dhw-forced-cycle-safety-stop-at-1616-gx-d210) stopped at 49 °C. Log the first bad tick's run ID, phase, device state/age and invalid fields. Preserve stop behavior; cover reconnect, stale data, invalid fields and valid fan-zero defrost. |
+| DHW-STOP-DIAGNOSTICS | Implemented locally on `dhw-stop-diagnostics` (no PR yet). H16(3)/#222 already logged first-tick device state/age and raw DP values; the same warning now includes run ID, phase and explicit missing DP IDs, with a 1 KiB line cap. The d#210 stop at 49 °C had an unknown trigger; regression coverage exercises the plausible unavailable/stale and invalid-reading paths plus valid fan-zero defrost. Logging only; no flag or command changes. |
 | DHW-RESTORE-STATUS | In progress (`dhw-restore-status`): show independent valve/curve/DP 2 read-back status behind default-OFF `dhw-restore-status`. Before enabling, verify unchanged writes and match restore states to device feedback over 24 h. |
 
 | ID | Phase | Task | State |
