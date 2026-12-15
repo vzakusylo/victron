@@ -1,5 +1,5 @@
 {
-  "i": 177,
+  "i": 178,
   "changes": [
     {
       "i": 1,
@@ -1062,6 +1062,12 @@
       "date": "2026-12-15",
       "pr": null,
       "what": "Mutation-check remaining T1 grid decisions"
+    },
+    {
+      "i": 178,
+      "date": "2026-12-15",
+      "pr": null,
+      "what": "Add G2-SAFE freshness replay coverage"
     }
   ]
 }
