@@ -213,7 +213,7 @@ test('only the owner can override early enables; MCP writes have exact arguments
     const f = fixture(line({ id: 'removed-flag', enabled: true }));
     assert.deepEqual(await f.boot(), []);
     assert.deepEqual((await f.read()).flags.map(flag => [flag.id, flag.state.enabled]),
-        [[id, false], ['dhw-blocked-state', false]]);
+        [[id, false], ['dhw-blocked-state', false], ['dhw-restore-status', false]]);
     const initial = f.journal();
     assert.deepEqual((await f.call('tools/list', {}, now)).payload.result.tools
         .filter(tool => !tool.annotations.readOnlyHint).map(tool => tool.name), ['set_feature_flag']);

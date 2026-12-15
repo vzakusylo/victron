@@ -105,6 +105,8 @@ const CLOUD_STALE_MS = 24 * 3600 * 1000;
 
 // #include lib/heat-pump/write-attribution.js
 // #include lib/heat-pump/curve-change-log.js
+// #include lib/feature-flags.js
+// #include lib/heat-pump/dhw-restore-feedback.js
 
 // ---------------------------------------------------------------------------
 const now = Date.now();
@@ -168,6 +170,12 @@ if (typeof p.state === 'string' && !p.data) {
         dev.dps[k] = dps[k];
         observed[k] = at;
     });
+    if (role === 'hp' || role === 'valve') {
+        const restore = flow.get('dhwRestore');
+        if (restore && featureEnabled('dhw-restore-status') && observeDhwRestore(restore, role, dps, at)) {
+            flow.set('dhwRestore', restore);
+        }
+    }
     dev.lastData = at;
     dev.state = 'CONNECTED';
     if (CLOUD_ROLES.includes(role)) {
