@@ -56,7 +56,7 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 | FLAG-LIVE-LEDGER | Implemented with DEPLOY-VERIFY-24H: deployment/flag state, evidence paths, thresholds and acceptance results. Actual enable and rollback decisions remain owner/Claude actions. |
 | VERIFY-24H-HARDENING | Follow-up: cover further evidence edge cases and install a fixed GX-side read-only collector with a command-restricted Omarchy SSH key. The current transport runs the Omarchy collector source via `node -`. |
 | OMARCHY-HISTORY-PILOT | Pending: move one expensive read-only history job behind a default-OFF flag and verify parity, GX CPU and LAN-outage isolation. |
-| SX-CLOSED-LOOP | Pending: simulate delivered power, CT feedback and ESS response; assert no double counting, bounded tier excursion and safe lease expiry. Tests only. |
+| SX-CLOSED-LOOP | In progress (`sx-closed-loop`): `solax-closed-loop.yml` compares the same ESS-limited load step with and without support, checks tier and shaving candidates, and verifies at least 30 real seconds of quiet after each Off/Test release plus natural expiry timed from the last accepted refresh. Tests only; Test GX CI pending. |
 
 | Order | ID | Next work |
 |---:|---|---|

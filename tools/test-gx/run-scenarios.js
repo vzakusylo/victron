@@ -1344,8 +1344,16 @@ async function runScenario(scenario, options = {}) {
                 for (const sample of step.anenji || []) await api.post('/mqtt', sample);
             }
             if (step.anenjiUi) await admin.anenjiUi(step.anenjiUi);
-            if (step.solaxFixture) await api.post('/solax', step.solaxFixture);
-            if (step.solaxMode) await admin.solaxMode(step.solaxMode);
+            const solaxFixtureResult = step.solaxFixture ? await api.post('/solax', step.solaxFixture) : null;
+            const offlineBaseline = solaxFixtureResult?.offlineBaseline;
+            if (step.solaxFixture?.offline === true && !offlineBaseline) {
+                throw new ScenarioFixtureError('SolaX fixture did not return an atomic offline write baseline');
+            }
+            const solaxBeforeMode = step.solaxMode ? await api.getSolax() : null;
+            if (solaxBeforeMode) {
+                captureSolaxTrace(solaxBeforeMode);
+                await admin.solaxMode(step.solaxMode);
+            }
             if (step.solaxRestart) {
                 const restartBaseline = await api.getSolax();
                 captureSolaxTrace(restartBaseline);
@@ -1417,22 +1425,37 @@ async function runScenario(scenario, options = {}) {
             }
             if (step.expect.solax) {
                 const fixture = solaxSnapshot;
+                const modeTransition = step.solaxMode === 'Off' || step.solaxMode === 'Test';
+                const writeBaseline = offlineBaseline ?? (modeTransition ? solaxBeforeMode : solaxBefore);
+                const writeHistory = solaxWriteHistorySince(fixture, writeBaseline,
+                    step.expect.solax.some(item => item.path === 'releaseQuietS' ||
+                        item.path === 'writeHistory' || item.path.startsWith('writeHistory.')));
+                const transitionEvents = modeTransition ? solaxEventHistorySince(fixture, solaxBeforeMode, true) : [];
+                const releases = transitionEvents.filter(event => event.kind === 'write' && event.release === true);
+                const release = releases.at(-1);
+                const writesAfterRelease = release && transitionEvents.filter(event =>
+                    event.eventSequence > release.eventSequence &&
+                    (event.kind === 'write' || event.kind === 'rejected-write')).length;
                 const restartStepWrites = solaxRestartTraceStart
                     ? solaxTraceWrites.filter(write => write.sequence > solaxRestartTraceStart.writeSequence) : [];
                 const runtime = await admin.readContext('node', 'solax-model', 'solaxRuntime');
                 assertView({
                     status: await admin.readContext('flow', AUTOMATIONS_FLOW, 'solaxStatus'),
-                    writes: fixture.count - solaxBaseline, stepWrites: fixture.count - solaxBefore.count,
+                    writes: fixture.count - solaxBaseline, stepWrites: fixture.count - writeBaseline.count,
+                    rejectedStepWrites: solaxRejectedWritesSince(fixture, writeBaseline, true).length,
                     restartStepWritesCount: solaxRestartTraceStart ? fixture.count - solaxRestartTraceStart.count : 0,
-                    writeHistory: solaxWriteHistorySince(fixture, {
-                        writeSequence: solaxBefore.writeSequence, writeEpoch: solaxBefore.writeEpoch
-                    }, step.expect.solax.some(item => item.path === 'writeHistory' || item.path.startsWith('writeHistory.'))),
+                    writeHistory,
+                    releaseWrites: releases.length, writesAfterRelease,
+                    releaseQuietS: release ? fixture.leaseClockS - release.at : undefined,
                     ioHistory: solaxTraceEvents,
                     holdAfterNormalObserved: solaxHoldAfterNormalRead(solaxTraceEvents),
                     runMode2BeforeHold: solaxRunMode2BeforeHold(solaxTraceEvents),
                     restartStepWriteHistory: restartStepWrites,
                     fc06Writes: solaxTraceWrites.filter(write => write.fc === 6),
-                    last: fixture.last, target: fixture.target,
+                    last: fixture.last, target: fixture.target, deliveredW: fixture.deliveredW, peakGridW: fixture.peakGridW,
+                    leaseRemainingBeforeModeS: solaxBeforeMode?.leaseRemainingS,
+                    leaseRemainingAtOfflineS: offlineBaseline?.leaseRemainingS,
+                    leaseRemainingS: fixture.leaseRemainingS, leaseEndElapsedS: fixture.leaseEndElapsedS,
                     ...solaxHistoryMetrics(fixture.history),
                     decision: runtime?.decision
                 }, step.expect.solax, scenario.name, index + 1);
