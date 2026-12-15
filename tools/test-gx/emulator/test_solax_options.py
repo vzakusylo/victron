@@ -16,14 +16,22 @@ with patch.dict(sys.modules, {name: MagicMock() for name in (
 from solax import fixture
 
 
-def post(options, path='/solax'):
+LEASE_500W = struct.pack('>BHHB13H', 16, 0x7c, 13, 26, 1, 1, 65036, 65535,
+                         0, 0, 30, 0, 0, 0, 0, 0, 30)
+
+
+def post_response(options, path='/solax'):
     body = json.dumps(options).encode()
     responses = []
     request = SimpleNamespace(path=path, headers={'Content-Length': str(len(body))},
-                              rfile=io.BytesIO(body), _send=lambda status, _: responses.append(status))
+                              rfile=io.BytesIO(body), _send=lambda status, result: responses.append((status, result)))
     Api.do_POST(request)
-    status, = responses
-    return status
+    response, = responses
+    return response
+
+
+def post(options, path='/solax'):
+    return post_response(options, path)[0]
 
 
 class SolaxOptionsTest(unittest.TestCase):
@@ -35,6 +43,103 @@ class SolaxOptionsTest(unittest.TestCase):
         pdu = fixture.exchange(struct.pack('>BHH', 4, 0, 0x26))
         registers = struct.unpack('>38H', pdu[2:])
         self.assertEqual((registers[0x1c], registers[0x14]), (60, 3700))
+
+    def test_delivery_unloads_ess_then_reduces_grid_when_ess_is_limited(self):
+        command = LEASE_500W
+        with patch('solax.time.monotonic', return_value=100) as clock, \
+                patch.object(emulator, 'state', {**emulator.DEFAULTS, 'load_w': 7000}), \
+                patch.object(emulator, 'computed', {}), patch.object(emulator, 'forced', {}), \
+                patch.object(emulator, 'settings_value', side_effect=[4850, -1] * 5):
+            self.assertEqual(fixture.exchange(command), command[:5])
+            emulator.physics(0)
+            self.assertEqual((emulator.computed['grid_w'], emulator.computed['batt_w']), (4850, -2150))
+
+            self.assertEqual(post({'feedback': True}), 200)
+            emulator.physics(0)
+            self.assertEqual((emulator.computed['grid_w'], emulator.computed['batt_w']), (4850, -1650))
+            telemetry = fixture.exchange(struct.pack('>BHH', 4, 0, 0x26))
+            self.assertEqual(struct.unpack_from('>h', telemetry, 2 + 2 * 2)[0], 500)
+
+            emulator.state['bms_max_discharge_a'] = 30  # 1500 W at 50 V
+            emulator.physics(0)
+            self.assertEqual((emulator.computed['grid_w'], emulator.computed['batt_w']), (5000, -1500))
+            clock.return_value = 129.5
+            self.assertEqual(post({'offline': True}), 200)
+            self.assertIsNone(fixture.exchange(command))
+            emulator.physics(0)
+            self.assertEqual(emulator.computed['grid_w'], 5000)
+            self.assertEqual(fixture.snapshot()['leaseRemainingS'], 0.5)
+
+            clock.return_value = 130.25
+            emulator.physics(0)
+            self.assertEqual((emulator.computed['grid_w'], emulator.computed['batt_w']), (5500, -1500))
+            snapshot = fixture.snapshot()
+            self.assertEqual((snapshot['target'], snapshot['deliveredW'], snapshot['count']), (0, 0, 1))
+            self.assertEqual((snapshot['leaseEndElapsedS'], snapshot['expiryObservedElapsedS']), (30, 30.25))
+
+    def test_release_timing_uses_latest_accepted_refresh(self):
+        command = LEASE_500W
+        release = command[:6] + bytes(26)
+        with patch('solax.time.monotonic', return_value=100) as clock:
+            fixture.exchange(command)
+            clock.return_value = 110
+            fixture.exchange(command)
+            clock.return_value = 117
+            self.assertEqual(fixture.snapshot()['leaseRemainingS'], 23)
+            fixture.exchange(release)
+            clock.return_value = 150
+            snapshot = fixture.snapshot()
+            self.assertEqual((snapshot['leaseEndElapsedS'], snapshot['leaseRemainingS']), (7, 0))
+            self.assertIsNone(snapshot['expiryObservedElapsedS'])
+
+    def test_feedback_currents_match_delivered_power(self):
+        self.assertEqual(post({'feedback': True, 'batteryDecivolts': 3787}), 200)
+        telemetry = struct.pack('>BHH', 4, 0, 0x26)
+        with patch('solax.time.monotonic', return_value=100) as clock:
+            fixture.exchange(LEASE_500W)
+            registers = struct.unpack('>38h', fixture.exchange(telemetry)[2:])
+            self.assertEqual(registers[:3], (2312, 22, 500))
+            self.assertEqual(registers[0x14:0x17], (3787, -13, -500))
+
+            clock.return_value = 130
+            registers = struct.unpack('>38h', fixture.exchange(telemetry)[2:])
+            self.assertEqual(registers[:3], (2312, 0, 0))
+            self.assertEqual(registers[0x14:0x17], (3787, 0, 0))
+
+    def test_offline_post_captures_last_accepted_and_rejected_writes(self):
+        invalid = struct.pack('>BHH', 6, 0x1c, 2)
+        with patch('solax.time.monotonic', return_value=100) as clock:
+            fixture.exchange(LEASE_500W)
+            before = fixture.snapshot()
+            clock.return_value = 110
+            fixture.exchange(LEASE_500W)
+            fixture.exchange(invalid)
+            clock.return_value = 112
+            lock = fixture.lock
+            lock_probe = MagicMock()
+            lock_probe.__enter__.side_effect = lock.acquire
+
+            def after_offline_unlock(*_):
+                lock.release()
+                lock_probe.__exit__.side_effect = lambda *_: lock.release()
+                with patch.object(fixture, 'lock', lock):
+                    self.assertIsNone(fixture.exchange(LEASE_500W))
+                    self.assertIsNone(fixture.exchange(invalid))
+                    fixture.configure({'offline': False})
+                    fixture.exchange(LEASE_500W)
+                    fixture.exchange(invalid)
+
+            lock_probe.__exit__.side_effect = after_offline_unlock
+            with patch.object(fixture, 'lock', lock_probe):
+                status, response = post_response({'offline': True})
+            self.assertEqual(status, 200)
+            baseline = response['offlineBaseline']
+            self.assertEqual(baseline['writeSequence'], before['writeSequence'] + 1)
+            self.assertEqual(baseline['rejectedWriteSequence'], before['rejectedWriteSequence'] + 1)
+            self.assertEqual(baseline['leaseRemainingS'], 28)
+            after = fixture.snapshot()
+            self.assertEqual(after['writeSequence'], baseline['writeSequence'] + 1)
+            self.assertEqual(after['rejectedWriteSequence'], baseline['rejectedWriteSequence'] + 1)
 
     def test_fc06_system_off_and_on_writes_are_modeled(self):
         unlock = struct.pack('>BHH', 6, 0x00, 2014)

@@ -1,0 +1,74 @@
+- name: SolaX limits a repeatable load step and stops through Off, Test and lease expiry
+  faketime: '@2026-11-16 13:00:00 x2'
+  controller: {"hourBudget":false,"protection":{"exportGuardEnabled":false,"forceChargeEnabled":false}}
+  observe: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint"}]
+  initial:
+    # 30 A at 53 V caps ESS discharge at 1590 W. Dither keeps CT samples fresh
+    # without crossing the setpoint from below and resetting the shaving candidate.
+    inputs: {"load_w":6200,"pv_w":0,"batt_v":53,"bms_max_discharge_a":30,"grid_sample_dither_w":1,"grid_sample_bias_w":-1}
+  steps:
+    - when: 0s
+      settle: 75s
+      solaxMode: Off
+      solaxFixture: {"feedback":true}
+      expect:
+        grid: [{"path":"gridLiveView.gridW","lessThan":5000}]
+        solax: [{"path":"deliveredW","equals":0},{"path":"writeHistory.length","equals":0}]
+    - when: 80s
+      settle: 45s
+      inputs: {"load_w":6800}
+      expect:
+        # Without SolaX: 6800 - 1590 = 5210 W before CT dither.
+        outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","value":4850}]
+        grid: [{"path":"gridLiveView.gridW","greaterThan":5205},{"path":"gridLiveView.gridW","lessThan":5212}]
+        solax: [{"path":"peakGridW","greaterThan":5000},{"path":"deliveredW","equals":0},{"path":"writeHistory.length","equals":0}]
+    - when: 130s
+      settle: 75s
+      inputs: {"load_w":6200}
+      solaxMode: On
+      solaxFixture: {"feedback":true}
+      expect:
+        solax: [{"path":"deliveredW","equals":500},{"path":"status.deliveredW","equals":500}]
+    - when: 210s
+      settle: 45s
+      inputs: {"load_w":6800}
+      expect:
+        # Same step: ESS now only needs 1450 W. Shaving = (1450 + 500) / 2;
+        # tier = (4850 + 500) - 5000 + 300, within the CT dither tolerance.
+        outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","value":4850}]
+        grid: [{"path":"gridLiveView.gridW","greaterThan":4846},{"path":"gridLiveView.gridW","lessThan":4852},{"path":"gridLiveView.batteryW","greaterThan":1445},{"path":"gridLiveView.batteryW","lessThan":1455},{"path":"gridLiveView.latestPeakShaving","equals":true}]
+        solax: [{"path":"deliveredW","equals":500},{"path":"peakGridW","lessThan":5000},{"path":"decision.candidates.tier","greaterThan":647},{"path":"decision.candidates.tier","lessThan":652},{"path":"decision.candidates.shaving","greaterThan":972},{"path":"decision.candidates.shaving","lessThan":978}]
+    - when: 260s
+      settle: 95s
+      solaxMode: Off
+      expect:
+        # A refresh can race the mode request before release; the post-release trace must stay quiet.
+        outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","value":4850}]
+        grid: [{"path":"gridLiveView.gridW","greaterThan":5205},{"path":"gridLiveView.gridW","lessThan":5212}]
+        solax: [{"path":"leaseRemainingBeforeModeS","greaterThan":10},{"path":"leaseRemainingBeforeModeS","lessThan":30},{"path":"leaseEndElapsedS","greaterThan":0},{"path":"leaseEndElapsedS","lessThan":30},{"path":"deliveredW","equals":0},{"path":"status.remoteMode","equals":0},{"path":"releaseWrites","equals":1},{"path":"writesAfterRelease","equals":0},{"path":"releaseQuietS","greaterThan":30}]
+    - when: 360s
+      settle: 65s
+      solaxMode: On
+      expect:
+        solax: [{"path":"deliveredW","equals":500}]
+    - when: 430s
+      settle: 95s
+      solaxMode: Test
+      expect:
+        outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","value":4850}]
+        grid: [{"path":"gridLiveView.gridW","greaterThan":5205},{"path":"gridLiveView.gridW","lessThan":5212}]
+        solax: [{"path":"leaseRemainingBeforeModeS","greaterThan":10},{"path":"leaseEndElapsedS","lessThan":30},{"path":"deliveredW","equals":0},{"path":"status.remoteMode","equals":0},{"path":"status.previewW","equals":-500},{"path":"releaseWrites","equals":1},{"path":"writesAfterRelease","equals":0},{"path":"releaseQuietS","greaterThan":30}]
+    - when: 530s
+      settle: 65s
+      solaxMode: On
+      expect:
+        solax: [{"path":"deliveredW","equals":500}]
+    - when: 600s
+      settle: 90s
+      solaxFixture: {"offline":true}
+      expect:
+        # Drop Modbus without issuing Off/Test: delivery must end naturally, 30 real
+        # seconds after the last accepted refresh. Check the restored plant at the endpoint.
+        outputs: [{"service":"settings","path":"/Settings/CGwacs/AcPowerSetPoint","value":4850}]
+        grid: [{"path":"gridLiveView.gridW","greaterThan":5205},{"path":"gridLiveView.gridW","lessThan":5212}]
+        solax: [{"path":"leaseRemainingAtOfflineS","greaterThan":10},{"path":"leaseEndElapsedS","equals":30},{"path":"leaseRemainingS","equals":0},{"path":"deliveredW","equals":0},{"path":"target","equals":0},{"path":"writeHistory.length","equals":0},{"path":"rejectedStepWrites","equals":0}]

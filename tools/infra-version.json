@@ -1,5 +1,5 @@
 {
-  "i": 175,
+  "i": 176,
   "changes": [
     {
       "i": 1,
@@ -1050,6 +1050,12 @@
       "date": "2026-12-15",
       "pr": null,
       "what": "Extend Test GX heat pump and DHW scenarios"
+    },
+    {
+      "i": 176,
+      "date": "2026-12-15",
+      "pr": null,
+      "what": "Add SolaX closed-loop Test GX coverage"
     }
   ]
 }

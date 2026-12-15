@@ -39,7 +39,8 @@ threads_init()
 DBusGMainLoop(set_as_default=True)
 
 DEFAULTS = dict(pv_w=0.0, load_w=800.0, soc=60.0, cap_ah=280.0, bms_max_charge_a=100.0, bms_max_discharge_a=200.0,
-                grid_max_w=20000.0, time_scale=1.0, grid_sample_dither_w=0.0, load_sample_dither_w=0.0)
+                grid_max_w=20000.0, time_scale=1.0, grid_sample_dither_w=0.0, grid_sample_bias_w=0.0,
+                load_sample_dither_w=0.0)
 FORCEABLE = ('grid_w', 'batt_v', 'batt_a', 'consumed_ah')
 SERVICES = ('system', 'vebus', 'battery')
 BMS_DEFAULTS = dict(present=False, connected=False, active=False, instance=-1, passthru=False)
@@ -227,20 +228,22 @@ def reset_outputs():
 
 
 def physics(dt):
-    """Battery power = PV - loads + grid. The ESS setpoint decides the grid; the input current limit and the BMS clip it."""
+    """The ESS meets the remaining AC demand after PV and SolaX, subject to input and BMS limits."""
+    from solax import fixture
     s = state
+    net_load = s['load_w'] - s['pv_w'] - fixture.delivered_w()
     setpoint = settings_value('/Settings/CGwacs/AcPowerSetPoint', 0.0)
     max_charge = settings_value('/Settings/SystemSetup/MaxChargeCurrent', -1.0)
     volts = forced.get('batt_v', 44.0 + 0.1 * s['soc'])
     charge_a = s['bms_max_charge_a'] if max_charge < 0 else min(s['bms_max_charge_a'], max_charge)
     grid_cap = min(vebus_limit_a() * 230.0, s['grid_max_w'])
     grid = max(-s['grid_max_w'], min(setpoint, grid_cap))
-    batt_w = s['pv_w'] - s['load_w'] + grid
+    batt_w = grid - net_load
     batt_w = min(batt_w, charge_a * volts)
     batt_w = max(batt_w, -s['bms_max_discharge_a'] * volts)
     if (s['soc'] >= 100 and batt_w > 0) or (s['soc'] <= 0 and batt_w < 0):
         batt_w = 0
-    grid = min(s['load_w'] - s['pv_w'] + batt_w, grid_cap)
+    grid = min(net_load + batt_w, grid_cap)
     amps = batt_w / volts
     s['soc'] = max(0.0, min(100.0, s['soc'] + amps * dt * s['time_scale'] / 3600.0 / s['cap_ah'] * 100.0))
     computed.update(grid_w=grid, batt_w=batt_w, batt_a=amps, batt_v=volts, consumed_ah=-(100.0 - s['soc']) / 100.0 * s['cap_ah'])
@@ -296,6 +299,7 @@ grid_sample_sign = 1
 
 
 def tick():
+    from solax import fixture
     global grid_sample_sign
     now = time.monotonic()
     dt, last[0] = (now - last[0]) * clock_rate, now
@@ -304,7 +308,8 @@ def tick():
             physics(dt)
             # D-Bus only signals changes; optionally dither both system and VE.Bus grid-power outputs.
             grid_sample_sign *= -1
-            computed['grid_w'] += grid_sample_sign * state['grid_sample_dither_w']
+            computed['grid_w'] += state['grid_sample_bias_w'] + grid_sample_sign * state['grid_sample_dither_w']
+            fixture.observe_grid(computed['grid_w'])
             computed['load_w'] = state['load_w'] + grid_sample_sign * state['load_sample_dither_w']
             for name in SERVICES:
                 if failed.get(name) == 'offline':
@@ -455,8 +460,8 @@ class Api(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(length) or b'{}')
             if self.path == '/solax':
                 from solax import fixture
-                fixture.configure(body)
-                return self._send(200, dict(ok=True))
+                baseline = fixture.configure(body)
+                return self._send(200, dict(ok=True, offlineBaseline=baseline))
             if self.path == '/clock':
                 rate = body.get('rate') if isinstance(body, dict) else None
                 if type(rate) not in (int, float) or not math.isfinite(rate) or not 1 <= rate <= 60:
