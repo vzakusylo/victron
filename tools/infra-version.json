@@ -1,5 +1,5 @@
 {
-  "i": 185,
+  "i": 186,
   "changes": [
     {
       "i": 1,
@@ -1110,6 +1110,12 @@
       "date": "2026-12-16",
       "pr": 324,
       "what": "SolarAssistant config evidence: node 69 publishes a non-secret configured flag read by the verifier"
+    },
+    {
+      "i": 186,
+      "date": "2026-12-16",
+      "pr": 327,
+      "what": "Warn on empty Tuya connect wrappers in Omarchy"
     }
   ]
 }

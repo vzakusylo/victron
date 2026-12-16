@@ -10,7 +10,7 @@ function tuyaConnectivity(message) {
     let error;
     try { error = JSON.parse(wrapper[2]); } catch { return false; }
     const keys = Object.keys(error);
-    return keys.length === 0 && Boolean(wrapper[1]) || ['EHOSTUNREACH', 'ETIMEDOUT'].includes(error.code) &&
+    return keys.length === 0 || ['EHOSTUNREACH', 'ETIMEDOUT'].includes(error.code) &&
         error.syscall === 'connect' && keys.every(key => ['code', 'syscall', 'errno', 'address', 'port'].includes(key));
 }
 

@@ -244,6 +244,10 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
   connectivity errors warn or are ignored. The `EHOSTUNREACH` neighbor rule is deferred from HEALTH-D297.
   On 15 Dec the Omarchy daily verifier counted 7 errors and 22 warnings in the Node-RED log on `d#328`,
   most likely connection timeouts from the SA1 heat-pump power meter; the log window coverage was not verified.
+- **SA1-VERIFIER-CONNECT-WRAPPER** — In progress on `sa1-verifier-connect-wrapper` / #327. Following the
+  owner decision in #325, the Omarchy verifier warns for an empty Tuya connect wrapper while preserving strict
+  source matching and the non-empty socket-object allow-list. Unknown codes (including `ERR_OUT_OF_RANGE` and
+  `EACCES`), extra keys, malformed JSON, mixed errors and the same wrapper on non-Tuya sources remain failures.
 - Remaining open items below and under Needs owner decision. **PIN-REVIEW-ACTION** still needs an owner-admin
   merge for the pin-only review workflow change, because Claude requires that workflow to match the default branch.
 
