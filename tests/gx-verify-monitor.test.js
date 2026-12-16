@@ -666,10 +666,15 @@ test('verified logs warn on SA1 connectivity errors but fail on unrelated errors
     assert.match(result().detail, /invalid session key/);
     for (const [source, message, configured, expected] of [
         [meter, 'Error: connection timed out; invalid session key', false, 'FAIL'],
+        [meter, 'Error from tuyaDevice. shouldTryReconnect = true, error = {}', false, 'WARN'],
         [meter, 'Error from tuyaDevice. shouldTryReconnect = true, error = {"code":"EACCES","text":"ETIMEDOUT"}', false, 'FAIL'],
+        [meter, 'Error from tuyaDevice. shouldTryReconnect = true, error = {"code":"ERR_OUT_OF_RANGE"}', false, 'FAIL'],
+        [meter, 'connectDevice(): An error had occurred with tuya API on connect method : {"code":"EACCES","syscall":"connect"}', false, 'FAIL'],
         [meter, 'connectDevice(): An error had occurred with tuya API on connect method : {"errno":-113,"code":"EHOSTUNREACH","syscall":"connect"}', false, 'WARN'],
-        [meter, 'connectDevice(): An error had occurred with tuya API on connect method : {}', false, 'FAIL'],
+        [meter, 'connectDevice(): An error had occurred with tuya API on connect method : {}', false, 'WARN'],
+        [meter, 'connectDevice(): An error had occurred with tuya API on connect method : {not-json}', false, 'FAIL'],
         [meter, 'connectDevice(): An error had occurred with tuya API on connect method : {"code":"ETIMEDOUT","syscall":"connect","message":"invalid key"}', false, 'FAIL'],
+        ['[error] [function:Heat pump automations]', 'connectDevice(): An error had occurred with tuya API on connect method : {}', false, 'FAIL'],
         ['[error] [mqtt-broker:SolarAssistant]', 'Error: connect ECONNREFUSED', false, 'WARN'],
         ['[error] [mqtt-broker:SolarAssistant]', 'Error: connect ECONNREFUSED', true, 'WARN'],
         ['[error] [mqtt-broker:SolarAssistant]', 'Error: connect ECONNREFUSED', null, 'WARN'],
