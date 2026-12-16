@@ -395,9 +395,9 @@ scenarios to the CI job.
 
 ## 6. Done (for reference)
 
-**SOLARASSISTANT-CONFIG-EVIDENCE (`sa-config-evidence`):** Node 69 publishes non-secret effective host
-configuration evidence separately from telemetry. The Omarchy collector distinguishes configured,
-confirmed absent and unknown. Read-only diagnostic; no control behavior change and no feature flag.
+- **SOLARASSISTANT-CONFIG-EVIDENCE** — Done in #324 (d#329, i#185). Node 69 publishes non-secret effective host
+  configuration evidence separately from telemetry. The Omarchy collector distinguishes configured,
+  confirmed absent and unknown. This read-only diagnostic leaves control behavior unchanged and needs no feature flag.
 
 - **OMARCHY-VERIFIER-FIXES** — Done in this PR (`omarchy-verifier-fixes`, `d#328` unchanged): verify log
   coverage before failing and warn on known Tuya connectivity errors; distinguish failed captures from GX
