@@ -62,6 +62,9 @@ test('24 h collection rejects gaps, resets, partial coverage and stale OFF count
     assert.equal(summarize([...rows, sample(3)]).seconds, 86400);
     assert.equal(summarize(rows).collected24h, true);
     assert.equal(summarize(rows.slice(1)).collected24h, false);
+    const partial = sample(2);
+    partial.gridBlocks.gridAdmission.calls--;
+    assert.deepEqual(summarize([sample(1), partial, sample(5)]).reasons, { stageCoverage: 1, gap: 1 });
     for (const last of [sample(4), { ...sample(2), pid: 1 }, { ...sample(2), since: 1 },
         { ...sample(2), gridBlocks: sample(1).gridBlocks }, { ...sample(2), gridBlocks: sample(0).gridBlocks }]) {
         assert.equal(summarize([sample(1), last]).seconds, 0);
