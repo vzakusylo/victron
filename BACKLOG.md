@@ -31,7 +31,6 @@ Updated 2026-12-16.
 
 | PR | Branch | Task | State / next step |
 |---|---|---|---|
-| [#326](https://github.com/vzakusylo/victron/pull/326) | `codex/astra-grid-critical` | P0 node 01 plan and offline baseline | Documentation only. P0-03 still needs matched live evidence after merge. |
 
 ## 2. Deploy
 
@@ -39,23 +38,23 @@ Updated 2026-12-16.
 |---|---|
 | GX version | [GitHub apply report 49797270503](https://github.com/vzakusylo/victron/actions/runs/49797270503) recorded success for `b4f0e9a9` (d#328 · i#184). The live revision and flags remain unverified. |
 | master | `d#329 · i#185` (`8af89d53`, #324). |
-| Next | After #326 merges, start [P0-01](#p0--node-01-performance-and-control-timing). Verify applied revision and flags; stage MONITOR-24H on Omarchy; check PERF-BLOCK-TIMING and PERF-GRIDLIVE-ENCODE acceptance; design G2-SAFE freshness; extend TESTGX-HEAVY-LOAD; commission SX7 dead-man; extend HP/DHW scenarios; clean up TUYA-PRIVATE-IDS; prove INFLUX-BACKUP restore; then decide PERF-OUTPUT-STAGE enablement. |
+| Next | Collect matched live evidence for [P0-03](#p0--node-01-performance-and-control-timing). Verify applied revision and flags; stage MONITOR-24H on Omarchy; check PERF-BLOCK-TIMING and PERF-GRIDLIVE-ENCODE acceptance; design G2-SAFE freshness; extend TESTGX-HEAVY-LOAD; commission SX7 dead-man; extend HP/DHW scenarios; clean up TUYA-PRIVATE-IDS; prove INFLUX-BACKUP restore; then decide PERF-OUTPUT-STAGE enablement. |
 
 ## 3. Production backlog
 
 ### P0 — Node 01 performance and control timing
 
 **Highest priority · 2026-12-16 · [Offline evidence](#node-01-baseline-evidence-2026-12-16).**
-After #326 merges, start P0-01 first. Collect sanitized exports for P0-03 alongside offline work. Keep one PR
+P0-01 and P0-02 passed locally. Collect sanitized exports for P0-03 alongside offline work. Keep one PR
 open at a time. P0 applies to diagnosing and resolving the performance risk. It does not imply a proven
 live regression. Do not change device subscriptions, write timing or control thresholds to improve a score.
 
 | Order | Task | Status | Depends on |
 |---|---|---|---|
-| P0-01 | Repair the chart benchmark | Ready | None |
-| P0-02 | Make the mixed-load replay repeatable | Ready | None |
-| P0-03 | Verify the live baseline and #298 result | In progress (#326), matched exports missing | Live identity, flags and Omarchy evidence |
-| P0-04 | Account for the unmeasured controller time | Pending | P0-02 |
+| P0-01 | Repair the chart benchmark | Verified locally on `codex/grid-perf-bench` | None |
+| P0-02 | Make the mixed-load replay repeatable | Verified locally on `codex/grid-perf-bench` | None |
+| P0-03 | Verify the live baseline and #298 result | Live hour measured, matched d#312 evidence missing | Live identity, flags and Omarchy evidence |
+| P0-04 | Account for the unmeasured controller time | Default-OFF timers tested on `codex/grid-perf-bench`. OFF baseline and 24 h ON collection pending | P0-02 |
 | P0-05 | Fix the largest confirmed source of avoidable work | Pending evidence | P0-01 through P0-04 |
 | P0-06 | Prove control and dashboard parity | Pending candidate | P0-05 |
 | P0-07 | Decide rollout and record the result | Pending verification | P0-06 |
@@ -67,12 +66,37 @@ leave the full-node path intact. Add a regression test covering encoders before 
 compares identical plot bytes for both hours and reports helper and publication timings. Keep timing
 thresholds out of unit tests.
 
+**Local verification on 2026-12-16** — `codex/grid-perf-bench` from `356e3716`, Windows, Node 24.11.1,
+d#329 · i#186. The CLI and regression test reproduced the missing `gridBlockStart` before the fix.
+The fixture supplies timing helpers to the instrumented encoder. Both hours matched byte for byte against
+`c1eb268b`. Mean ms/publication over 200 iterations fell from 4.4833 to 0.7122 for the helper and from
+8.6244 to 1.6640 for the full node. This historical comparison spans multiple changes.
+
 **P0-02 · PERF-GRID-REPLAY.** Turn the five-run fixture below into a repeatable benchmark using
 `tests/harness.js` and the built node. Retain the original fixed-input case. Add a separate case with
 refreshed battery telemetry, 250 ms CT bursts, 2 s decisions, over-tier load steps, stale inputs and hour
 rollover. Report input counts, block calls, sync ms per simulated second and residual time per run.
 **Done when** the original case yields 3,900 measured calls per run, repeated runs produce identical
 commands and state transitions, and a test fails if the rollover case misses its hour-close path.
+
+**Local verification on 2026-12-16** — Run `node tools/perf/bench-grid-replay.js` from the source root.
+Append `fixed` or `mixed` to select one workload. Each JSON line covers one 600 s measurement after
+600 s of warm-up. The five runs per case matched on a SHA-256 trace of ordered output commands and
+selected control state transitions, including feedback phases and budget flags. The timing columns below
+are medians in ms per simulated second. Calculate residuals before taking the median.
+
+| Case | Calls/run | Commands/run | State changes/run | Sync | Residual |
+|---|---:|---:|---:|---:|---:|
+| Fixed | 3,900 | 0 | 0 | 0.23071 | 0.16656 |
+| Mixed | 2,560 | 101 | 163 | 0.27326 | 0.15056 |
+
+The original fixed case has no simulated device replies after warm-up. Use mixed to exercise writes.
+It starts at 18:45 Oslo time, refreshes battery inputs every 10 s and echoes each channel's last write on
+read-back. Each run had 120 over-tier seconds, 15 stale seconds from a 20 s CT gap and one hour close.
+The mixed sync range was 0.22980–0.48583 ms/s. These synthetic values cannot establish live savings.
+The regression test rejects a missing hour close. Flow and infrastructure checks passed. Full local suite
+(`node --test --test-concurrency=4 "tests/*.test.js"`) passed 1,486 with seven skipped and no failures.
+See P0-04 for paired timing results. P0-03 remains open pending matched live exports.
 
 **P0-03 · PERF-GRIDLIVE-ENCODE acceptance.** Link the existing live identity and MONITOR-24H work below.
 Use sanitized exports to pair comparable windows before and after #298. Record revision, flags, duration,
@@ -81,6 +105,15 @@ node 01 sync ms per real second, control interval p95 and RSS trend. **Done when
 PASS or FAIL against the existing 10% target. If data is missing, list the gaps and keep this task open
 as INCONCLUSIVE. Do not deploy an older version to manufacture a baseline.
 
+**P0-03 evidence, 2026-12-16.** Seven live GX snapshots from 18:21:54 to 19:21:55 UTC shared one PID
+and counter epoch. Across 3,600.845 s, node 01 handled 13,767 calls (3.823/s), with 60.922 sync ms/s
+and 15.935 ms/call. Exclusive ms/s by block were output 8.631, tracking 8.409, hour planning 4.683,
+append 1.415, encoding 0.105 and hour close below 0.001. P0-04 should investigate the residual
+37.680 ms/s (61.8%). The Omarchy archive's last hour on 15 December (06:20–07:20 UTC) measured
+60.47 ms/s at 3.79 calls/s. These windows are descriptive only. The latest inspected Omarchy quick
+and daily reports failed at read-only capture. No matched d#312 baseline, verified flag history,
+over-tier matching, cadence p95 or long-term RSS verdict was established. #298 remains INCONCLUSIVE.
+
 **P0-04 · PERF-BLOCK-TIMING follow-up.** Use `lib/grid/perf-blocks.js` to measure admission and early
 returns in `lib/grid/inputs.js` and the decision in `lib/grid/decision-stage.js`. Start in the replay.
 Count each interval once, including nested tracking and hour planning. Test enabled and disabled tracing
@@ -88,6 +121,58 @@ in `tests/perf-nodes.test.js` and early returns in `tests/grid-input-coverage.te
 the report reconciles each run's total with exclusive blocks plus residual, shows instrumentation overhead
 and ranks measured costs for steady and burst traffic. The current residual is not evidence against any
 one function.
+
+**P0-04 verification, 2026-12-16.** Run `node tools/perf/bench-grid-replay.js --attribute` on
+`codex/grid-perf-bench` (base `356e3716`, Node 24.11.1, d#329 · i#186). Five pairs per workload alternated
+the built node and a replay-only copy with extra timers. All ten pairs matched command and selected state
+traces. Each JSON record ranks exclusive blocks and reports the total, residual and paired overhead.
+Early returns include cached and rejected messages. Admission includes configuration for second ticks.
+The second and decision timers subtract nested work. Output already excludes tracking.
+
+| Median sync ms per simulated second | Fixed | Mixed |
+|---|---:|---:|
+| Original total | 0.25842 | 0.22778 |
+| Timed total | 0.34261 | 0.21628 |
+| Paired difference | +0.08419 | -0.00627 |
+| Hour planning | 0.06462 | 0.03108 |
+| Admission | 0.04023 | 0.02697 |
+| Early returns | 0.03720 | 0.01836 |
+| Output excluding tracking | 0.02152 | 0.03511 |
+| Second tick excluding children | 0.02092 | 0.01837 |
+| Decision stage excluding children | 0.01543 | 0.01246 |
+| Remaining unmeasured time | 0.11630 | 0.05854 |
+
+Selected medians do not add up to a run total. Each run reconciled all blocks before aggregation.
+Paired differences ranged from -0.0133 to +0.1802 fixed and -0.0213 to +0.0316 mixed. Noise prevents
+a reliable overhead estimate. The mixed negative median does not establish a speedup. Do not extrapolate
+to the GX residual or select P0-05 from these results alone. Confirm on matched live evidence first.
+All 22 focused tests passed. Full suite passed 1,489 with seven skipped and zero failures. Flow and
+infrastructure checks passed. Production sources, flags and timing remain unchanged.
+
+**P0-04 live cross-check, 2026-12-16 — INCONCLUSIVE for stage attribution.** Omarchy held 51 distinct
+snapshots with all six existing counters, 14 Dec 23:00:15 to 15 Dec 07:20:27 UTC. Deduplicating by
+timestamp and checking PID, epoch, gaps and monotonic deltas left 50 intervals (8.34 h). Node 01 ran
+3.816 calls/s at 57.622 sync ms/s. Output excluding tracking used 8.173, tracking 7.907, planning 4.361,
+append 1.318, encoding 0.158 and close 0.002 ms/s. The residual was 35.704 ms/s (62.0%), consistent
+with 61.8% in the separate 16 Dec GX hour above. Neither window measures admission, early returns,
+second-tick orchestration or decision time separately. The 19:30 UTC Omarchy quick check passed revision
+(d#329), flags, cadence and perf-log, but supplied no newer block series. Fresh direct GX reads timed out.
+No live changes made. A controlled instrumented capture is needed before attributing the residual or
+choosing a P0-05 change. Keep offline timing results separate.
+
+**Live collection · grid-stage-timing** — 2026-12-16, queued for CI after #327 merged at `a5fd5e6c`. 0 verified ON hours.
+Local build d#330 · i#187 after rebasing on #327 passed 1,492 tests with seven skips, zero failures, plus flow, flag and
+infrastructure checks. The built node now supplies the replay timers directly. OFF and ON runs matched
+command and state traces. The JSONL writer and interval reader passed an integration test. The collector
+rejects counter resets, gaps over 15 minutes and intervals where admission plus early returns do not
+match all calls. These are local results. No ON time can be inferred from historical samples.
+
+Use the existing 10-minute GX performance snapshots. After verified deployment, review approximately
+24 hours OFF for revision/flag consistency, healthy logs, cadence, feedback and memory. Enable through
+the standard flag gate only if these checks pass. Record the UTC change time and revision. Feed only
+that verified trial's JSONL to `node tools/perf/grid-replay-timing.js` on the analysis host. Count 86,400
+valid seconds, extending across excluded gaps and daily epoch resets. Stop on degraded cadence, feedback
+failure or sustained memory growth. Record the final flag state, rejected intervals and ranked costs.
 
 **P0-05 · Select one fix.** Use the ranking and live evidence to choose one branch below. Compare it with
 its merge base using the same workloads. **Done when** whole-node improvement repeats across runs,
@@ -120,7 +205,7 @@ Move completed work to Done with PR and versions. Leave insufficient evidence op
 
 The [P0 table](#p0--node-01-performance-and-control-timing) tracks progress. The December capture
 attributed 69.6% of measured handler time to node 01. The offline replay on `b4f0e9a9` ranks the
-existing counters only. P0-04 still needs to measure the residual. Live acceptance remains inconclusive.
+existing counters only. P0-04 measures additional stages offline. Live acceptance remains inconclusive.
 
 - [Deploy run 49797270503](https://github.com/vzakusylo/victron/actions/runs/49797270503) reports successful
   apply of `b4f0e9a9` (d#328, i#184). Post-deploy health ended WARN. The ignored hp-meter warning is expected. See OMARCHY-NODE-ERRORS for node-errors. No causal
@@ -139,9 +224,9 @@ existing counters only. P0-04 still needs to measure the residual. Live acceptan
 - **Encoder comparison.** Pre-#298 `c1eb268b` versus `b4f0e9a9`, 50 warmups and 200 measured publications
   per path, 3,600 previous rows and 3,570 current plus 30 appended. Chart helper mean 4.3556 to 0.7216 ms,
   full node publication 6.6134 to 1.3395 ms. Plot equality and byte-count checks passed. This spans multiple
-  changes. Stock `node tools/perf/bench-gx-cpu.js c1eb268b --grid-live` failed because the extracted helper lacks
-  `gridBlockStart`. For this run only, prepend `lib/grid/perf-blocks.js` to the isolated encoder in memory
-  for both versions, with tracing disabled. Fix the fixture separately. The controller-only self-comparison
+  changes. Stock `node tools/perf/bench-gx-cpu.js c1eb268b --grid-live` failed because the extracted helper lacked
+  `gridBlockStart`. For that run we prepended `lib/grid/perf-blocks.js` to the isolated encoder in memory
+  for both versions, with tracing disabled. P0-01 now fixes the fixture. The controller-only self-comparison
   and `node tools/flows.js check` passed.
 - **Next evidence needed.** Compare sanitized pre/post #298 windows on Omarchy with persisted flags,
   viewer activity, over-tier coverage, calls/s, sync ms per real second, cadence p95 and RSS trend.

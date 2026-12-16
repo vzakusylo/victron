@@ -260,3 +260,47 @@ test('Health bounds memory and context sampling and only accepts allowlisted com
     assert.deepEqual(subject.run({ topic: 'perf-reset' }).result.payload.perf.rows, []);
     assert.equal(clock.perfNodes, undefined);
 });
+
+test('replay attribution excludes nested hour planning and respects disabled tracing', () => {
+    const name = 'Battery + Grid Controller';
+    const body = require('../flows.json').find(n => n.name === name && n.type === 'function').func;
+    for (const enabled of [false, true]) {
+        const proc = { hrtime: process.hrtime };
+        let clock = 0;
+        const node = loadNode(name, body, undefined, {
+            __perfProcess: proc, gridPerfHooks: { performance: { now: () => ++clock } }
+        });
+        node.global.set('featureFlags', { 'grid-stage-timing': { enabled: true } });
+        node.run({ topic: 'grid-live-second' }, { now: 1796405700000,
+            env: { PERF_NODES_ENABLED: String(enabled), TEST_GX_HOUR_BUDGET: '1' } });
+        if (!enabled) {
+            assert.equal(clock, 0);
+            assert.equal(proc.perfNodes, undefined);
+            continue;
+        }
+        const blocks = proc.perfNodes.gridBlocks;
+        assert.equal(blocks.planGridHour.syncMs, 1);
+        assert.equal(blocks.gridDecisionStage.syncMs, 2); // three ticks minus one in the planner
+        assert.equal(blocks.gridAdmission.calls, 1);
+        assert.equal(blocks.gridEarlyReturn, undefined);
+    }
+});
+
+test('grid-stage-timing is opt-in, stops immediately and never changes outputs', () => {
+    const name = 'Battery + Grid Controller';
+    const body = require('../flows.json').find(n => n.name === name && n.type === 'function').func;
+    const proc = { hrtime: process.hrtime };
+    const node = loadNode(name, body, undefined, { __perfProcess: proc, gridPerfHooks: { performance } });
+    const reference = loadNode(name, body, undefined, { __perfProcess: { hrtime: process.hrtime }, gridPerfHooks: { performance } });
+    for (const [i, enabled] of [undefined, false, true, false].entries()) {
+        if (enabled !== undefined) node.global.set('featureFlags', { 'grid-stage-timing': { enabled } });
+        for (const [topic, payload] of [['battery-voltage', 53], ['battery-consumed-ah', -105],
+            ['grid-power', 4600], ['grid-live-second'], ['grid-control-tick']]) {
+            const opts = { now: 1796405700000 + i * 2000 };
+            assert.deepEqual(node.run({ topic, payload }, opts).result, reference.run({ topic, payload }, opts).result);
+        }
+        const blocks = proc.perfNodes.gridBlocks;
+        assert.equal(blocks.gridEarlyReturn?.calls ?? 0, i < 2 ? 0 : 3);
+        assert.equal(blocks.gridDecisionStage?.calls ?? 0, i < 2 ? 0 : 1);
+    }
+});

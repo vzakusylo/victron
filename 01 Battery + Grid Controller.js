@@ -21,6 +21,7 @@
 //   d#264: log sustained physical grid tracking divergence without alerting or changing writes.
 //   d#286: plan and verify measured hourly import; keep the fixed controller as an opt-out.
 //   d#310: abort ended D-Bus read-back connections and handle asynchronous driver errors.
+//   d#330: optional exclusive controller stage timing in existing performance snapshots.
 //
 // Logic:
 // - Restoration: the BMS consumed Ah is the deficit to refill, less the Ah today's solar forecast is
@@ -74,6 +75,9 @@
 // #include lib/grid/hour-budget.js
 // #include lib/grid/hour-budget-stage.js
 
+if (typeof __perfTrace !== 'undefined' && __perfTrace && featureEnabled('grid-stage-timing')) {
+    gridStageStart = gridBlockStart();
+}
 const now = new Date();
 const nowTs = now.getTime();
 if (msg.topic === "grid-live-select") {
@@ -81,6 +85,7 @@ if (msg.topic === "grid-live-select") {
         payload => node.send(gridLiveSelectionOutput(payload)),
         error => node.send(gridLiveSelectionOutput({ error: error.message }))
     ).finally(() => node.done());
+    gridFinishStage('gridEarlyReturn');
     return;
 }
 function gridLiveSelectionOutput(payload) {
@@ -89,7 +94,7 @@ function gridLiveSelectionOutput(payload) {
 }
 if (msg.topic === "Grid L1 voltage") {
     gridLineVoltageSample(msg.payload, nowTs);
-    return null;
+    return gridEarlyReturn();
 }
 function controllerConfiguration() {
     const overrides = flow.get("controllerConstantsOverrides");
@@ -101,15 +106,19 @@ const secondConfig = msg.topic === "grid-live-second" ? controllerConfiguration(
 const secondConstants = secondConfig?.constants;
 const budgetTick = Boolean(secondConstants?.HOUR_BUDGET_ENABLED);
 if (msg.topic === "grid-live-second" && !budgetTick) {
+    gridFinishStage('gridAdmission', true);
     if (secondConfig.scenarioBudget !== "0") gridBudgetSampleFromInputs(now, nowTs, secondConstants);
     gridLiveSecondsTick(now, nowTs);
+    gridFinishStage('gridSecondStage');
     return null;
 }
 // The input stage may return early; otherwise it binds C, the stored readings, and manual-discharge state.
 // #include lib/grid/inputs.js
+gridFinishStage('gridAdmission', true);
 
 // G6: bind the decision and persist loop state before publishing outputs.
 // #include lib/grid/decision-stage.js
+gridFinishStage('gridDecisionStage');
 
 const legacy = budgetTick ? undefined : gridBookkeepingSeed();
 try {

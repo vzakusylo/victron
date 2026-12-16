@@ -94,3 +94,27 @@ test('a manual stop voltage only persists within the inclusive 50–60 V range',
     assert.equal(set('invalid'), 60);
     assert.equal(control.context.get('manualDischargeStopVoltage'), 60);
 });
+
+test('replay times rejected and cached inputs once and separates second ticks from decisions', () => {
+    const name = 'Battery + Grid Controller';
+    const body = require('../flows.json').find(n => n.name === name && n.type === 'function').func;
+    const proc = { hrtime: process.hrtime };
+    const node = loadNode(name, body, undefined, { __perfProcess: proc, gridPerfHooks: { performance } });
+    node.global.set('featureFlags', { 'grid-stage-timing': { enabled: true } });
+    for (const [topic, value] of [['grid-power', ''], ['unrelated', 4], ['grid-power', 4000],
+        ['battery-voltage', 53], ['battery-consumed-ah', -105], ['Grid L1 voltage', 230]]) {
+        assert.equal(send(node, topic, value).result, null);
+    }
+    const blocks = proc.perfNodes.gridBlocks;
+    assert.equal(blocks.gridEarlyReturn.calls, 6);
+    assert.equal(blocks.gridDecisionStage, undefined);
+    send(node, 'grid-live-second');
+    assert.equal(blocks.gridSecondStage.calls, 1);
+    assert.equal(blocks.gridEarlyReturn.calls, 6);
+    send(node, 'grid-control-tick');
+    send(node, 'grid-power', 4000);
+    send(node, 'grid-power', 6700);
+    assert.equal(blocks.gridEarlyReturn.calls, 7);
+    assert.equal(blocks.gridAdmission.calls, 3); // second tick, scheduled decision and CT step
+    assert.equal(blocks.gridDecisionStage.calls, 2);
+});

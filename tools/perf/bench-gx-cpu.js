@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const { performance } = require('node:perf_hooks');
 const { loadNode, ROOT } = require('../../tests/harness');
+const { loadChartEncoder } = require('./grid-live-encoder');
 const current = require('../../flows.json');
 
 const ref = process.argv[2];
@@ -110,9 +111,7 @@ function benchmarkGridLive() {
     for (const helper of [true, false]) {
         function prepare(flows) {
             const body = flows.find(n => n.name === file && n.type === 'function')?.func;
-            const encoder = body?.match(/^function gridLiveHighResolution\(model\) \{[\s\S]*?^\}/m)?.[0];
-            assert.ok(encoder, 'Missing grid-live chart encoder');
-            const node = helper ? loadNode(file, encoder + '\nreturn gridLiveHighResolution(msg.model);') : from(flows, file);
+            const node = helper ? loadChartEncoder(file, body) : from(flows, file);
             const currentRows = rows.slice(0, -30);
             node.context.set('gridLiveSeconds', {
                 previous: { hour: hour - 3600000, over: true, rows: rows.slice() },

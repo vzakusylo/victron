@@ -1,5 +1,5 @@
 {
-  "i": 186,
+  "i": 187,
   "changes": [
     {
       "i": 1,
@@ -1116,6 +1116,12 @@
       "date": "2026-12-16",
       "pr": 327,
       "what": "Warn on empty Tuya connect wrappers in Omarchy"
+    },
+    {
+      "i": 187,
+      "date": "2026-12-16",
+      "pr": null,
+      "what": "Grid replay, chart benchmark and opt-in controller timing"
     }
   ]
 }
