@@ -350,3 +350,14 @@ test('test-gx workflow: matrix uses the build job artifact without rebuilding im
   assert.match(testGxShard, /"\$\{compose\[@\]\}" up -d --no-build/);
   assert.doesNotMatch(run + testGxShard, /docker build|compose .+ build nodered|up .+ --build/);
 });
+
+test('Test GX public image fallback isolates only rejected runner credentials', () => {
+  const fallback = testGx.split('name: Check public BuildKit access')[1]?.split('\n      - ')[0];
+  assert.ok(fallback);
+  assert.match(fallback, /nodered-cache.outputs.cache-hit != 'true'/);
+  assert.match(fallback, /docker pull moby\/buildkit:buildx-stable-1/);
+  assert.match(fallback, /incorrect username or password/);
+  assert.match(fallback, /DOCKER_CONFIG=.*mktemp -d/);
+  assert.match(fallback, /exit 1/);
+  assert.doesNotMatch(fallback, /docker (login|logout)|continue-on-error/);
+});

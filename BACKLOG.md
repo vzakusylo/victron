@@ -167,6 +167,8 @@ infrastructure checks. The built node now supplies the replay timers directly. O
 command and state traces. The JSONL writer and interval reader passed an integration test. The collector
 rejects counter resets, gaps over 15 minutes and intervals where admission plus early returns do not
 match all calls. These are local results. No ON time can be inferred from historical samples.
+Test GX image setup failed before scenarios on Docker Hub 429 and rejected hosted runner credentials.
+#328 retries the public image with an isolated Docker configuration only for rejected credentials.
 
 Use the existing 10-minute GX performance snapshots. After verified deployment, review approximately
 24 hours OFF for revision/flag consistency, healthy logs, cadence, feedback and memory. Enable through
