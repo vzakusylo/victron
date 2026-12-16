@@ -3,7 +3,7 @@
 **The one file for tasks.** Every task, plan, open PR, deploy state, test plan (unit, Test GX, e2e) and progress note
 lives here. There are no other task or plan files (the former `docs/e2e-backlog.md` is section 7). Design documents
 (`docs/*.md`) explain how things work; they do not track tasks. `camera-ai/PLAN.md` is a separate project.
-Updated 2026-12-15.
+Updated 2026-12-16.
 
 **Rules (owner, Claude, Copilot):**
 1. A new task goes into this file first (an ID, one line, notes), before any branch is made.
@@ -36,8 +36,8 @@ Updated 2026-12-15.
 
 | Item | State |
 |---|---|
-| GX version | Last verified successful apply: [`d#321 · i#169`](https://github.com/vzakusylo/victron/actions/runs/49424627962), `f9401d06a4a3fc82d8e605362e881ec3f0d4c7b6`. Verified from GitHub apply artifacts; the live GX and its flags were not queried. |
-| master | `d#325 · i#173` (`8a921420`, #313); verification branch `d#326 · i#174` (not merged). |
+| GX version | [GitHub apply report 49797270503](https://github.com/vzakusylo/victron/actions/runs/49797270503) recorded success for `b4f0e9a9` (d#328 · i#184). The live revision and flags remain unverified. |
+| master | `d#329 · i#185` (`8af89d53`, #324). |
 | Next | Start [P0 node 01 tasks](#p0--node-01-performance-and-control-timing). Verify applied revision and flags; stage MONITOR-24H on Omarchy; check PERF-BLOCK-TIMING and PERF-GRIDLIVE-ENCODE acceptance; design G2-SAFE freshness; extend TESTGX-HEAVY-LOAD; commission SX7 dead-man; extend HP/DHW scenarios; clean up TUYA-PRIVATE-IDS; prove INFLUX-BACKUP restore; then decide PERF-OUTPUT-STAGE enablement. |
 
 ## 3. Production backlog
