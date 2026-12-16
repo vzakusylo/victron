@@ -104,6 +104,7 @@ function controllerConfiguration() {
 }
 const secondConfig = msg.topic === "grid-live-second" ? controllerConfiguration() : null;
 const secondConstants = secondConfig?.constants;
+// HOUR_BUDGET_ENABLED routes grid-live-second through the decision stage instead of gridSecondStage.
 const budgetTick = Boolean(secondConstants?.HOUR_BUDGET_ENABLED);
 if (msg.topic === "grid-live-second" && !budgetTick) {
     gridFinishStage('gridAdmission', true);
