@@ -1108,7 +1108,7 @@
     {
       "i": 185,
       "date": "2026-12-16",
-      "pr": null,
+      "pr": 324,
       "what": "SolarAssistant config evidence: node 69 publishes a non-secret configured flag read by the verifier"
     }
   ]
