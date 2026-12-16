@@ -140,3 +140,29 @@ test('Health persists bounded, redacted perf snapshots at most once per ten minu
     assert.deepEqual(next.nodes, []);
     assert.equal(Object.hasOwn(next, 'gridBlocks'), false);
 });
+
+test('live stage timers survive the performance JSONL writer and interval reader', () => {
+    const { summarize } = require('../tools/perf/grid-replay-timing');
+    const log = new Function(readSource('lib/perf-snapshot-log.js') + '\nreturn logPerfSnapshot;')();
+    const name = 'Battery + Grid Controller';
+    const body = require('../flows.json').find(n => n.type === 'function' && n.name === name).func;
+    const proc = { pid: 123, hrtime: process.hrtime };
+    const node = loadNode(name, body, undefined, { __perfProcess: proc, gridPerfHooks: { performance } });
+    node.global.set('featureFlags', { 'grid-stage-timing': { enabled: true } });
+    const snapshots = [];
+    const disk = { ...fs, mkdirSync() {}, lstatSync: () => ({ isDirectory: () => true }),
+        readdirSync: () => [], openSync: () => 1, fstatSync: () => ({ isFile: () => true, size: 0 }),
+        writeSync(fd, line) { snapshots.push(JSON.parse(line.toString())); return line.length; }, closeSync() {} };
+    for (const now of [1796405700000, 1796406300000]) {
+        for (const [topic, payload] of [['battery-voltage', 53], ['battery-consumed-ah', -105],
+            ['grid-power', 4600], ['grid-live-second'], ['grid-control-tick']]) {
+            node.run({ topic, payload }, { now });
+        }
+        log(disk, proc, 'perf', now, { enabled: true, since: proc.perfNodes.since, memory: [], sizes: [] },
+            [{ name, ...proc.perfNodes.nodes[name] }], assert.fail);
+    }
+    const report = summarize(snapshots);
+    assert.equal(report.seconds, 600);
+    assert.equal(report.calls, 5);
+    assert.equal(snapshots[1].gridBlocks.gridDecisionStage.calls, 2);
+});

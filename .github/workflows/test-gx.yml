@@ -97,6 +97,10 @@ jobs:
           if (!/^\d+\.\d+\.\d+$/.test(nodeRed)) throw new Error('Invalid synthetic Node-RED version');
           fs.appendFileSync(process.env.GITHUB_ENV, `TEST_GX_NODERED_VERSION=${nodeRed}\n`);
           NODE
+      - name: Isolate public image pulls
+        if: steps.changes.outputs.relevant == 'true'
+        # Avoid inherited Docker Hub credentials on hosted runners. Only public images are used.
+        run: echo "DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/docker-public.XXXXXX")" >> "$GITHUB_ENV"
       - name: Restore Venus simulator cache
         if: steps.changes.outputs.relevant == 'true'
         id: venus-cache
@@ -283,6 +287,10 @@ jobs:
         if: steps.selection.outputs.files != ''
         with:
           node-version: 22
+      - name: Isolate public image pulls
+        if: steps.selection.outputs.files != ''
+        # Avoid inherited Docker Hub credentials on hosted runners. Only public images are used.
+        run: echo "DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/docker-public.XXXXXX")" >> "$GITHUB_ENV"
       - name: Download shared Test GX images
         if: steps.selection.outputs.files != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

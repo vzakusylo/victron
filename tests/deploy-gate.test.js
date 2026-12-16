@@ -350,3 +350,14 @@ test('test-gx workflow: matrix uses the build job artifact without rebuilding im
   assert.match(testGxShard, /"\$\{compose\[@\]\}" up -d --no-build/);
   assert.doesNotMatch(run + testGxShard, /docker build|compose .+ build nodered|up .+ --build/);
 });
+
+test('Test GX isolates public image pulls before building and running scenarios', () => {
+  const [, build, run] = testGx.split(/^  (?:build|run|scenarios):\r?$/m);
+  for (const [job, marker] of [[build, 'docker buildx create'], [run, 'Run selected scenarios']]) {
+    const step = job.split('name: Isolate public image pulls')[1]?.split('\n      - ')[0];
+    assert.ok(step);
+    assert.match(step, /DOCKER_CONFIG=.*mktemp -d.*RUNNER_TEMP.*GITHUB_ENV/);
+    assert.ok(job.indexOf('name: Isolate public image pulls') < job.indexOf(marker));
+    assert.doesNotMatch(step, /docker (login|logout|pull)|continue-on-error/);
+  }
+});
