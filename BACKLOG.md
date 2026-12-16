@@ -55,7 +55,7 @@ live regression. Do not change device subscriptions, write timing or control thr
 | P0-01 | Repair the chart benchmark | Verified locally on `codex/grid-perf-bench` (#328) | None |
 | P0-02 | Make the mixed-load replay repeatable | Verified locally on `codex/grid-perf-bench` (#328) | None |
 | P0-03 | Verify the live baseline and #298 result | Live hour measured, matched d#312 evidence missing | Live identity, flags and Omarchy evidence |
-| P0-04 | Account for the unmeasured controller time | Default-OFF timers tested on `codex/grid-perf-bench`. OFF baseline and 24 h ON collection pending | P0-02 |
+| P0-04 | Account for the unmeasured controller time | Default-OFF timers merged in #328 (d#330). Trial paused before OFF baseline and 24 h ON collection | P0-02 |
 | P0-05 | Fix the largest confirmed source of avoidable work | Pending evidence | P0-01 through P0-04 |
 | P0-06 | Prove control and dashboard parity | Pending candidate | P0-05 |
 | P0-07 | Decide rollout and record the result | Pending verification | P0-06 |
@@ -161,7 +161,7 @@ second-tick orchestration or decision time separately. The 19:30 UTC Omarchy qui
 No live changes made. A controlled instrumented capture is needed before attributing the residual or
 choosing a P0-05 change. Keep offline timing results separate.
 
-**Live collection · grid-stage-timing** — 2026-12-16, PR #328 in CI after #327 merged at `a5fd5e6c`. 0 verified ON hours.
+**Live collection · grid-stage-timing** — 2026-12-16, 21:32 UTC. All five required checks passed on #328 (`c58415b1`). Merged to master as da2defa0. GX scenarios passed. The [GX deployment](https://github.com/vzakusylo/victron/actions/runs/49910276946) apply step passed. Post-deploy health monitoring started. Trial paused before the OFF baseline. 0 verified ON hours.
 Local build d#330 · i#187 after rebasing on #327 passed 1,492 tests with seven skips, zero failures, plus flow, flag and
 infrastructure checks. The built node now supplies the replay timers directly. OFF and ON runs matched
 command and state traces. The JSONL writer and interval reader passed an integration test. The collector
