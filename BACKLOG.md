@@ -38,9 +38,82 @@ Updated 2026-12-15.
 |---|---|
 | GX version | Last verified successful apply: [`d#321 · i#169`](https://github.com/vzakusylo/victron/actions/runs/49424627962), `f9401d06a4a3fc82d8e605362e881ec3f0d4c7b6`. Verified from GitHub apply artifacts; the live GX and its flags were not queried. |
 | master | `d#325 · i#173` (`8a921420`, #313); verification branch `d#326 · i#174` (not merged). |
-| Next | Verify applied revision and flags; stage MONITOR-24H on Omarchy; check PERF-BLOCK-TIMING and PERF-GRIDLIVE-ENCODE acceptance; design G2-SAFE freshness; extend TESTGX-HEAVY-LOAD; commission SX7 dead-man; extend HP/DHW scenarios; clean up TUYA-PRIVATE-IDS; prove INFLUX-BACKUP restore; then decide PERF-OUTPUT-STAGE enablement. |
+| Next | Start [P0 node 01 tasks](#p0--node-01-performance-and-control-timing). Verify applied revision and flags; stage MONITOR-24H on Omarchy; check PERF-BLOCK-TIMING and PERF-GRIDLIVE-ENCODE acceptance; design G2-SAFE freshness; extend TESTGX-HEAVY-LOAD; commission SX7 dead-man; extend HP/DHW scenarios; clean up TUYA-PRIVATE-IDS; prove INFLUX-BACKUP restore; then decide PERF-OUTPUT-STAGE enablement. |
 
 ## 3. Production backlog
+
+#### P0 — Node 01 performance and control timing
+
+**Highest priority · 2026-12-16 · [Evidence and progress](#critical-controller-performance-plan-node-01).**
+Start P0-01 now. Collect existing sanitized evidence for P0-03 while offline work proceeds. Keep one PR
+open at a time. P0 applies to diagnosing and resolving the performance risk. It does not imply a proven
+live regression. Do not change device subscriptions, write timing or control thresholds to improve a score.
+
+| Order | Task | Status | Depends on |
+|---|---|---|---|
+| P0-01 | Repair the chart benchmark | Ready | None |
+| P0-02 | Make the mixed-load replay repeatable | Ready | None |
+| P0-03 | Verify the live baseline and #298 result | In progress, matched exports missing | Live identity, flags and Omarchy evidence |
+| P0-04 | Account for the unmeasured controller time | Pending | P0-02 |
+| P0-05 | Fix the largest confirmed source of avoidable work | Pending evidence | P0-01 through P0-04 |
+| P0-06 | Prove control and dashboard parity | Pending candidate | P0-05 |
+| P0-07 | Decide rollout and record the result | Pending verification | P0-06 |
+
+**P0-01 · PERF-GRIDLIVE-BENCH.** In `tools/perf/bench-gx-cpu.js`, supply the isolated encoder with
+its timing helpers from `lib/grid/perf-blocks.js` when needed. Keep tracing disabled on both sides and
+leave the full-node path intact. Add a regression test covering encoders before and after #308.
+**Done when** `node tools/perf/bench-gx-cpu.js c1eb268b --grid-live` runs without the in-memory workaround,
+compares identical plot bytes for both hours and reports helper and publication timings. Keep timing
+thresholds out of unit tests.
+
+**P0-02 · PERF-GRID-REPLAY.** Turn the five-run fixture below into a repeatable benchmark using
+`tests/harness.js` and the built node. Retain the original fixed-input case. Add a separate case with
+refreshed battery telemetry, 250 ms CT bursts, 2 s decisions, over-tier load steps, stale inputs and hour
+rollover. Report input counts, block calls, sync ms per simulated second and residual time per run.
+**Done when** the original case yields 3,900 measured calls per run, repeated runs produce identical
+commands and state transitions, and a test fails if the rollover case misses its hour-close path.
+
+**P0-03 · PERF-GRIDLIVE-ENCODE acceptance.** Link the existing live identity and MONITOR-24H work below.
+Use sanitized exports to pair comparable windows before and after #298. Record revision, flags, duration,
+viewer activity, hour-budget mode, calls/s and time over tier. Reject counter resets and restarts. Compare
+node 01 sync ms per real second, control interval p95 and RSS trend. **Done when** the evidence supports
+PASS or FAIL against the existing 10% target. If data is missing, list the gaps and keep this task open
+as INCONCLUSIVE. Do not deploy an older version to manufacture a baseline.
+
+**P0-04 · PERF-BLOCK-TIMING follow-up.** Use `lib/grid/perf-blocks.js` to measure admission and early
+returns in `lib/grid/inputs.js` and the decision in `lib/grid/decision-stage.js`. Start in the replay.
+Count each interval once, including nested tracking and hour planning. Test enabled and disabled tracing
+in `tests/perf-nodes.test.js` and early returns in `tests/grid-input-coverage.test.js`. **Done when**
+the report reconciles each run's total with exclusive blocks plus residual, shows instrumentation overhead
+and ranks measured costs for steady and burst traffic. The current residual is not evidence against any
+one function.
+
+**P0-05 · Select one fix.** Use the ranking and live evidence to choose one branch below. Compare it with
+its merge base using the same workloads. **Done when** whole-node improvement repeats across runs,
+normal 2 s cadence does not regress and the before/after data is linked here. If no candidate qualifies,
+record the reason, skip implementation and close the remaining rollout steps as inapplicable.
+
+- **PERF-GRID-HOUR-SAMPLES** — Measure filtering separately from percentile sorting in
+  `lib/grid/hour-budget.js`. Try indexed expiry only if filtering dominates. Preserve stale-sample handling,
+  exact window boundaries, percentile values and hour resets in `tests/grid-hour-budget.test.js`.
+- **PERF-GRID-TRACKING-WINDOW** — Append to the fresh filtered array and combine eligibility with the
+  weighted scan in `lib/grid/tracking.js`. Test gaps, target changes, partial intervals and previous-state
+  immutability in `tests/grid-tracking.test.js`. The 0.36 µs isolated saving alone is insufficient.
+- **Publication or output** — Avoid repeated chart formatting only when inputs are unchanged. Verify
+  new-viewer delivery, selection, rollover and command order in `tests/grid-live-record.test.js` and
+  `tests/grid-output-coverage.test.js`. Keep `perf-output-stage-reuse` OFF pending its separate trial.
+
+**P0-06 · Regression gate.** Add a failing regression test before changing the selected path. Compare old
+and new commands, timing, urgency, alarms, tracking events and chart bytes on identical traces. Run flow
+sync and checks, all unit tests, Test GX heavy-load scenarios and the B6 FORCE-CHARGE reaction check.
+**Done when** both flag states preserve expected outputs and reaction timing, no new failures occur and
+the PR, versions and test runs are linked here. Block rollout on any unexplained difference.
+
+**P0-07 · Rollout decision.** Register behavior changes default OFF. Review about 24 hours of baseline
+evidence before an authorized trial. Record the flag, revision, matched trial windows, acceptance metrics
+and decision. Stop on command divergence, worse p95 or sustained RSS growth. Restore the prior path and
+verify recovery. **Done when** the evidence and final flag state are recorded, including any rollback.
+Move completed work to Done with PR and versions. Leave insufficient evidence open.
 
 ### Plan 2026-12-07
 
@@ -72,7 +145,6 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 | 8 | TUYA-PRIVATE-IDS | Stage private values and test missing config before tracked IDs are removed; history rewriting requires separate approval. |
 | 9 | INFLUX-BACKUP | Prove one verified Omarchy backup and restore before enabling the daily timer. |
 | 10 | PERF-OUTPUT-STAGE enable decision | Keep `perf-output-stage-reuse` OFF pending a clean OFF baseline and an owner-approved measured trial. Synthetic timing improved at 250 ms spacing but regressed at 2 s. |
-| Later | PERF-GRID-HOUR-SAMPLES / PERF-GRID-TRACKING-WINDOW | Measure `planGridHour` sample filtering and `advanceGridTracking` window copying before optimizing. |
 
 #### Critical controller performance plan (node 01)
 
@@ -113,7 +185,7 @@ measurements open as INCONCLUSIVE. Track the separate output-stage trial under i
 - **Encoder comparison.** Pre-#298 `c1eb268b` versus `b4f0e9a9`, 50 warmups and 200 measured publications
   per path, 3,600 previous rows and 3,570 current plus 30 appended. Chart helper mean 4.3556 to 0.7216 ms,
   full node publication 6.6134 to 1.3395 ms. Plot equality and byte-count checks passed. This spans multiple
-  changes. Stock `tools/perf/bench-gx-cpu.js --grid-live` failed because the extracted helper lacks
+  changes. Stock `node tools/perf/bench-gx-cpu.js c1eb268b --grid-live` failed because the extracted helper lacks
   `gridBlockStart`. For this run only, prepend `lib/grid/perf-blocks.js` to the isolated encoder in memory
   for both versions, with tracing disabled. Fix the fixture separately. The controller-only self-comparison
   and `node tools/flows.js check` passed.
@@ -122,33 +194,7 @@ measurements open as INCONCLUSIVE. Track the separate output-stage trial under i
   No matched export was found in the tracked tree or recent GitHub artifact listing. Do not infer the
   10% live target from publication timings. No live access, trial or flag changes.
 
-##### Remaining work and acceptance criteria
-
-1. **Establish a baseline.** Confirm the applied revision and flags from available verification records. Use
-   sanitized Omarchy exports to compare pre/post #298 windows matched for call rate, over-tier duration,
-   viewer activity and hour-budget mode. Record window times, calls/s, node 01 sync ms per wall-second,
-   control interval p95 and RSS trend. Exclude restarts and counter resets. Mark missing or unmatched data
-   INCONCLUSIVE. Continue offline replays without changing subscriptions, timers or live settings.
-2. **Locate the cost.** Rank #308 block deltas in sync ms per wall-second for chart append, hour close,
-   high-resolution encoding, output, tracking and hour planning. Output already excludes nested tracking.
-   Report unmeasured time separately. If the encoder meets the acceptance criteria below, close that item.
-   If a significant cost remains outside the measured blocks, instrument input and decision stages first.
-3. **Change one measured bottleneck per PR.** For chart cost, avoid rebuilding unchanged plot data while
-   preserving new-viewer delivery, selection and hour rollover. For output cost, isolate dashboard formatting
-   from command dispatch. For tracking, test appending to the filtered copy and folding eligibility into
-   the existing loop. For hour planning, benchmark expiry and percentile work separately. Skip changes
-   without a repeatable controller-level gain. Keep `perf-output-stage-reuse` OFF under its own trial plan.
-4. **Prove equivalence.** Compare the candidate with its merge base using `tools/perf/bench-gx-cpu.js`
-   in both `--controllers-only` and `--grid-live` modes. Replay 2 s ticks, 250 ms bursts, stale inputs,
-   load steps, hour rollover and over-tier recovery. Assert identical command values, order, alarms,
-   tracking events and chart bytes. Add regression tests, sync numbered sources, run flow checks,
-   all unit tests and Test GX heavy-load scenarios including B6 FORCE-CHARGE reaction timing.
-5. **Accept or roll back.** For #298 require at least 10% lower node 01 sync ms per wall-second against
-   its matched baseline, no worse cadence p95 and no sustained RSS growth. Measure later fixes separately
-   against their own baseline. Register behavior changes behind default-OFF flags. Review about 24 hours
-   of baseline evidence before an authorized trial. Compare matched trial windows and stop on command
-   divergence, slower control or sustained memory growth. Restore the prior path via the flag or revert
-   the isolated PR through the normal rollout process. Record evidence and PASS, FAIL or INCONCLUSIVE here.
+See the [P0 task list](#p0--node-01-performance-and-control-timing) for implementation and acceptance criteria.
 
 #### Priority 1 questions
 
