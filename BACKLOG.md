@@ -158,7 +158,7 @@ target. Its 69.6% share of measured handler time does not establish a current re
 | Stage | Status | Evidence or completion criteria |
 |---|---|---|
 | 0. Offline review | Done | Astra 6.3 review of `093c6f2e`. Tracking prototype matched 4,200 simulated calls and saved 0.36 µs per call at 2 s spacing. Whole-controller benefit remains unverified. |
-| 1. Baseline | In progress on `codex/astra-grid-critical` (#326) | Apply verified and offline replay complete. Live flags and matched windows still missing. |
+| 1. Baseline | In progress on `codex/astra-grid-critical` (#326) | Apply reported by GitHub deploy run 49797270503. Offline replay complete. Live flags and matched windows still missing. |
 | 2. Attribution | Offline ranking complete | Live #298 verdict INCONCLUSIVE. Identify a remaining bottleneck or document why no fix is needed. |
 | 3. Targeted fix | Pending attribution | Link the branch, PR and benchmark for one measured change. Mark skipped with rationale if none qualifies. |
 | 4. Regression checks | Pending candidate | Link unit and Test GX results, command parity and before/after timings for both workloads. |
