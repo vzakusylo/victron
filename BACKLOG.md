@@ -31,13 +31,14 @@ Updated 2026-12-16.
 
 | PR | Branch | Task | State / next step |
 |---|---|---|---|
+| [#328](https://github.com/vzakusylo/victron/pull/328) | `codex/grid-perf-bench` | P0-01, P0-02 and P0-04 | Review and CI. Keep grid-stage-timing OFF pending baseline checks. |
 
 ## 2. Deploy
 
 | Item | State |
 |---|---|
 | GX version | [GitHub apply report 49797270503](https://github.com/vzakusylo/victron/actions/runs/49797270503) recorded success for `b4f0e9a9` (d#328 · i#184). The live revision and flags remain unverified. |
-| master | `d#329 · i#185` (`8af89d53`, #324). |
+| master | `d#329 · i#186` (`a5fd5e6c`, #327). |
 | Next | Collect matched live evidence for [P0-03](#p0--node-01-performance-and-control-timing). Verify applied revision and flags; stage MONITOR-24H on Omarchy; check PERF-BLOCK-TIMING and PERF-GRIDLIVE-ENCODE acceptance; design G2-SAFE freshness; extend TESTGX-HEAVY-LOAD; commission SX7 dead-man; extend HP/DHW scenarios; clean up TUYA-PRIVATE-IDS; prove INFLUX-BACKUP restore; then decide PERF-OUTPUT-STAGE enablement. |
 
 ## 3. Production backlog
@@ -51,8 +52,8 @@ live regression. Do not change device subscriptions, write timing or control thr
 
 | Order | Task | Status | Depends on |
 |---|---|---|---|
-| P0-01 | Repair the chart benchmark | Verified locally on `codex/grid-perf-bench` | None |
-| P0-02 | Make the mixed-load replay repeatable | Verified locally on `codex/grid-perf-bench` | None |
+| P0-01 | Repair the chart benchmark | Verified locally on `codex/grid-perf-bench` (#328) | None |
+| P0-02 | Make the mixed-load replay repeatable | Verified locally on `codex/grid-perf-bench` (#328) | None |
 | P0-03 | Verify the live baseline and #298 result | Live hour measured, matched d#312 evidence missing | Live identity, flags and Omarchy evidence |
 | P0-04 | Account for the unmeasured controller time | Default-OFF timers tested on `codex/grid-perf-bench`. OFF baseline and 24 h ON collection pending | P0-02 |
 | P0-05 | Fix the largest confirmed source of avoidable work | Pending evidence | P0-01 through P0-04 |
@@ -160,7 +161,7 @@ second-tick orchestration or decision time separately. The 19:30 UTC Omarchy qui
 No live changes made. A controlled instrumented capture is needed before attributing the residual or
 choosing a P0-05 change. Keep offline timing results separate.
 
-**Live collection · grid-stage-timing** — 2026-12-16, queued for CI after #327 merged at `a5fd5e6c`. 0 verified ON hours.
+**Live collection · grid-stage-timing** — 2026-12-16, PR #328 in CI after #327 merged at `a5fd5e6c`. 0 verified ON hours.
 Local build d#330 · i#187 after rebasing on #327 passed 1,492 tests with seven skips, zero failures, plus flow, flag and
 infrastructure checks. The built node now supplies the replay timers directly. OFF and ON runs matched
 command and state traces. The JSONL writer and interval reader passed an integration test. The collector
