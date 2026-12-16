@@ -116,38 +116,6 @@ and decision. Stop on command divergence, worse p95 or sustained RSS growth. Res
 verify recovery. **Done when** the evidence and final flag state are recorded, including any rollback.
 Move completed work to Done with PR and versions. Leave insufficient evidence open.
 
-### Plan 2026-12-07
-
-Speed up CI, Test GX and deploy feedback. Review the last 24 hours of logs daily; measure GX CPU, memory and slow
-timers; cover real heavy loads and heat-pump faults before refactoring. Prioritize **grid control, then heat pump,
-then the rest**. Keep the [test-first approach](docs/test-first-performance-plan.md) and measure changes before and after.
-
-#### Priority 1 — one PR at a time, in order
-
-| ID | State |
-|---|---|
-| OMARCHY-NODE-ERRORS | Open. Check the [post-deploy warning](https://github.com/vzakusylo/victron/actions/runs/49797270503) for `b4f0e9a9` against the [Omarchy verifier](docs/gx-omarchy-verification.md) `node-log` result for the same UTC window. Confirm coverage and record redacted counts for known, ignored and unexpected errors or fatals. The expected hp-meter warning does not explain node-errors by itself. Link a fix for each unexpected error and verify recovery. Close only with verified coverage and no unexplained errors. Missing coverage stays INCONCLUSIVE. |
-| DEPLOY-VERIFY-24H | Implemented on `deploy-verify-24h` (`d#326 · i#174`, not merged): [Omarchy verification](docs/gx-omarchy-verification.md). The verifier retains aggregate health failures and warnings, validates post-apply evidence, and never enables flags. Live rollout is still pending. |
-| FLAG-LIVE-LEDGER | Implemented with DEPLOY-VERIFY-24H: deployment/flag state, evidence paths, thresholds and acceptance results. The verifier recommends; the Omarchy monitor acts under the documented rollout rules. |
-| DOC-OMARCHY-FLAG-AGENT | Done in this PR (`d#328`): documented the [Omarchy monitor's flag authority and guardrails](docs/gx-omarchy-verification.md#monitor-decisions). |
-| VERIFY-24H-HARDENING | Follow-up: cover further evidence edge cases and install a fixed GX-side read-only collector with a command-restricted Omarchy SSH key. The current transport runs the Omarchy collector source via `node -`. |
-| OMARCHY-HISTORY-PILOT | In progress on `omarchy-payback-history`: local golden, artifact fallback and fixture parity covered. Keep `omarchy-payback-history` OFF pending command-restricted GX helpers/keys (`VERIFY-24H-HARDENING`), a successful artifact open as the Node-RED service user, and 24 h live parity, GX CPU and control cadence evidence. |
-| OMARCHY-PAYBACK-HARDENING | Pending: surface failed or indefinitely pending config writes when the saved write ID never appears on disk. Install the command-restricted GX helper and key (see `VERIFY-24H-HARDENING`). Keep `omarchy-payback-history` OFF until the Node-RED service-user artifact check and 24 h rollout checks pass. |
-| SX-CLOSED-LOOP | In progress (`sx-closed-loop`): `solax-closed-loop.yml` compares the same ESS-limited load step with and without support, checks tier and shaving candidates, and verifies at least 30 real seconds of quiet after each Off/Test release plus natural expiry timed from the last accepted refresh. Tests only; Test GX CI pending. |
-
-| Order | ID | Next work |
-|---:|---|---|
-| 1 | Live identity and flags | Verify applied SHA/versions and persisted flags. Git shows SX12 restart has dashboard confirmation but no independent registry flag; F3-VOKSEN-RULE likewise did not add an independent registry flag. Do not infer live enablement from either merge. |
-| 2 | MONITOR-24H activation | Stage the read-only export on Omarchy and validate the private digest destination before enabling the timers. |
-| 3 | PERF-BLOCK-TIMING / PERF-GRIDLIVE-ENCODE acceptance | Use #308 counters and matched live windows on Omarchy; report INCONCLUSIVE when unavailable. |
-| 4 | G2-SAFE freshness design | See the canonical row under Node-RED refactoring. |
-| 5 | TESTGX-HEAVY-LOAD additional replays | Obtain synchronized CT, load, heat-state and controller traces. Retain the B6 closed-loop FORCE-CHARGE reaction-time check. |
-| 6 | SX7 commissioning | Witness the production 30-second dead-man on GX/LAN loss before unattended use. |
-| 7 | HP-SCENARIOS / DHW-SCENARIOS | In progress (`hp-dhw-scenarios`): Test GX scenarios cover heating defrost, curve follow and restore, kick cooldown, defrost-to-DHW handoff, and Er03 abort and restore under high house load. |
-| 8 | TUYA-PRIVATE-IDS | Stage private values and test missing config before tracked IDs are removed; history rewriting requires separate approval. |
-| 9 | INFLUX-BACKUP | Prove one verified Omarchy backup and restore before enabling the daily timer. |
-| 10 | PERF-OUTPUT-STAGE enable decision | Keep `perf-output-stage-reuse` OFF pending a clean OFF baseline and an owner-approved measured trial. Synthetic timing improved at 250 ms spacing but regressed at 2 s. |
-
 #### Node 01 baseline evidence, 2026-12-16
 
 The [P0 table](#p0--node-01-performance-and-control-timing) tracks progress. The December capture
@@ -179,6 +147,38 @@ existing counters only. P0-04 still needs to measure the residual. Live acceptan
   viewer activity, over-tier coverage, calls/s, sync ms per real second, cadence p95 and RSS trend.
   No matched export was found in the tracked tree or recent GitHub artifact listing. Do not infer the
   10% live target from publication timings. No live access, trial or flag changes.
+
+### Plan 2026-12-07
+
+Speed up CI, Test GX and deploy feedback. Review the last 24 hours of logs daily; measure GX CPU, memory and slow
+timers; cover real heavy loads and heat-pump faults before refactoring. Prioritize **grid control, then heat pump,
+then the rest**. Keep the [test-first approach](docs/test-first-performance-plan.md) and measure changes before and after.
+
+#### Priority 1 — one PR at a time, in order
+
+| ID | State |
+|---|---|
+| OMARCHY-NODE-ERRORS | Open. Check the [post-deploy warning](https://github.com/vzakusylo/victron/actions/runs/49797270503) for `b4f0e9a9` against the [Omarchy verifier](docs/gx-omarchy-verification.md) `node-log` result for the same UTC window. Confirm coverage and record redacted counts for known, ignored and unexpected errors or fatals. The expected hp-meter warning does not explain node-errors by itself. Link a fix for each unexpected error and verify recovery. Close only with verified coverage and no unexplained errors. Missing coverage stays INCONCLUSIVE. |
+| DEPLOY-VERIFY-24H | Implemented on `deploy-verify-24h` (`d#326 · i#174`, not merged): [Omarchy verification](docs/gx-omarchy-verification.md). The verifier retains aggregate health failures and warnings, validates post-apply evidence, and never enables flags. Live rollout is still pending. |
+| FLAG-LIVE-LEDGER | Implemented with DEPLOY-VERIFY-24H: deployment/flag state, evidence paths, thresholds and acceptance results. The verifier recommends; the Omarchy monitor acts under the documented rollout rules. |
+| DOC-OMARCHY-FLAG-AGENT | Done in this PR (`d#328`): documented the [Omarchy monitor's flag authority and guardrails](docs/gx-omarchy-verification.md#monitor-decisions). |
+| VERIFY-24H-HARDENING | Follow-up: cover further evidence edge cases and install a fixed GX-side read-only collector with a command-restricted Omarchy SSH key. The current transport runs the Omarchy collector source via `node -`. |
+| OMARCHY-HISTORY-PILOT | In progress on `omarchy-payback-history`: local golden, artifact fallback and fixture parity covered. Keep `omarchy-payback-history` OFF pending command-restricted GX helpers/keys (`VERIFY-24H-HARDENING`), a successful artifact open as the Node-RED service user, and 24 h live parity, GX CPU and control cadence evidence. |
+| OMARCHY-PAYBACK-HARDENING | Pending: surface failed or indefinitely pending config writes when the saved write ID never appears on disk. Install the command-restricted GX helper and key (see `VERIFY-24H-HARDENING`). Keep `omarchy-payback-history` OFF until the Node-RED service-user artifact check and 24 h rollout checks pass. |
+| SX-CLOSED-LOOP | In progress (`sx-closed-loop`): `solax-closed-loop.yml` compares the same ESS-limited load step with and without support, checks tier and shaving candidates, and verifies at least 30 real seconds of quiet after each Off/Test release plus natural expiry timed from the last accepted refresh. Tests only; Test GX CI pending. |
+
+| Order | ID | Next work |
+|---:|---|---|
+| 1 | Live identity and flags | Verify applied SHA/versions and persisted flags. Git shows SX12 restart has dashboard confirmation but no independent registry flag; F3-VOKSEN-RULE likewise did not add an independent registry flag. Do not infer live enablement from either merge. |
+| 2 | MONITOR-24H activation | Stage the read-only export on Omarchy and validate the private digest destination before enabling the timers. |
+| 3 | PERF-BLOCK-TIMING / PERF-GRIDLIVE-ENCODE acceptance | Use #308 counters and matched live windows on Omarchy; report INCONCLUSIVE when unavailable. |
+| 4 | G2-SAFE freshness design | See the canonical row under Node-RED refactoring. |
+| 5 | TESTGX-HEAVY-LOAD additional replays | Obtain synchronized CT, load, heat-state and controller traces. Retain the B6 closed-loop FORCE-CHARGE reaction-time check. |
+| 6 | SX7 commissioning | Witness the production 30-second dead-man on GX/LAN loss before unattended use. |
+| 7 | HP-SCENARIOS / DHW-SCENARIOS | In progress (`hp-dhw-scenarios`): Test GX scenarios cover heating defrost, curve follow and restore, kick cooldown, defrost-to-DHW handoff, and Er03 abort and restore under high house load. |
+| 8 | TUYA-PRIVATE-IDS | Stage private values and test missing config before tracked IDs are removed; history rewriting requires separate approval. |
+| 9 | INFLUX-BACKUP | Prove one verified Omarchy backup and restore before enabling the daily timer. |
+| 10 | PERF-OUTPUT-STAGE enable decision | Keep `perf-output-stage-reuse` OFF pending a clean OFF baseline and an owner-approved measured trial. Synthetic timing improved at 250 ms spacing but regressed at 2 s. |
 
 #### Priority 1 questions
 
