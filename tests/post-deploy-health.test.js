@@ -110,12 +110,12 @@ test('only new owned-node errors count and meter connectivity errors are WARN', 
     assert.equal(check('node-errors', [stats()]).level, 'FAIL');
     rows.push(event(5, `[error] ${meter} authentication issue`));
     rows.push(event(6, '[error] [function:Heat pump automations] EHOSTUNREACH'));
-    assert.match(check('node-errors', [stats()]).detail, /^3 owned error/);
+    assert.match(check('node-errors', [stats()]).detail, /^2 owned error\(s\), 3 classified/);
     assert.equal(check('node-errors', [stats()]).level, 'FAIL');
     assert.equal(check('node-errors', [logStats(config, rows.slice(2), startedAt, now)]).level, 'FAIL');
 });
 
-test('SA1 timeout and its adjacent reconnect errors warn, but ambiguous or unrelated Tuya errors fail', () => {
+test('every SA1 meter error is a warning, while other Tuya node errors still fail', () => {
     const meter = '[tuya-smart-device:SA1 power meter (heat pump)]';
     const pump = '[tuya-smart-device:Heating pump]';
     const reconnect = 'Error from tuyaDevice. shouldTryReconnect = true, error  = {}';
@@ -123,22 +123,21 @@ test('SA1 timeout and its adjacent reconnect errors warn, but ambiguous or unrel
     const connect = 'connectDevice(): An error had occurred with tuya API on connect method : {}';
     const entry = (ms, text, source = meter) => ({ at: startedAt + MIN + ms, line: `[error] ${source} ${text}` });
     const sample = (...rows) => check('node-errors', [logStats(config, [baseline, ...rows], startedAt, now)]);
-    const failure = (result, count) => {
-        assert.equal(result.level, 'FAIL');
-        assert.equal(result.diagnostics.filter(row => row.kind === 'owned-error').reduce((sum, row) => sum + row.count, 0), count);
+    const warn = (result, count) => {
+        assert.equal(result.level, 'WARN');
+        assert.equal(result.detail, `0 owned error(s), ${count} classified warning(s)`);
     };
     const burst = [entry(62, reconnect), entry(75, timeout), entry(81, connect)];
-    const outage = sample(...burst, ...burst.map(row => ({ ...row, at: row.at + 16 * MIN })));
-    assert.equal(outage.level, 'WARN');
-    assert.equal(outage.detail, '0 owned error(s), 6 classified warning(s)');
-    failure(sample(entry(62, reconnect), entry(81, connect)), 2);
-    failure(sample(entry(62, reconnect), entry(1063, timeout)), 1);
-    failure(sample(entry(62, reconnect), entry(75, timeout, pump)), 2);
-    failure(sample(...burst, entry(82, 'Error: invalid session key')), 1);
+    warn(sample(...burst, ...burst.map(row => ({ ...row, at: row.at + 16 * MIN }))), 6);
+    warn(sample(entry(62, reconnect), entry(81, connect)), 2);
+    warn(sample(...burst, entry(82, 'Error: invalid session key')), 4);
     const unreachable = 'Error: Error from socket: connect EHOSTUNREACH [redacted IP]';
     const failedConnect = 'connectDevice(): An error had occurred with tuya API on connect method : ' +
         '{"errno":-113,"code":"EHOSTUNREACH","syscall":"connect"}';
-    failure(sample(entry(62, reconnect), entry(63, unreachable), entry(66, failedConnect)), 1);
+    warn(sample(entry(62, reconnect), entry(63, unreachable), entry(66, failedConnect)), 3);
+    const pumpFailure = sample(entry(62, reconnect), entry(75, timeout, pump));
+    assert.equal(pumpFailure.level, 'FAIL');
+    assert.equal(pumpFailure.diagnostics.filter(row => row.kind === 'owned-error').reduce((sum, row) => sum + row.count, 0), 1);
 });
 
 test('Device not connected is a warning at any time for every managed Tuya node, not other node types', () => {
