@@ -39,14 +39,14 @@ Updated 2026-12-16.
 |---|---|
 | GX version | [GitHub apply report 49797270503](https://github.com/vzakusylo/victron/actions/runs/49797270503) recorded success for `b4f0e9a9` (d#328 · i#184). The live revision and flags remain unverified. |
 | master | `d#329 · i#185` (`8af89d53`, #324). |
-| Next | Start [P0 node 01 tasks](#p0--node-01-performance-and-control-timing). Verify applied revision and flags; stage MONITOR-24H on Omarchy; check PERF-BLOCK-TIMING and PERF-GRIDLIVE-ENCODE acceptance; design G2-SAFE freshness; extend TESTGX-HEAVY-LOAD; commission SX7 dead-man; extend HP/DHW scenarios; clean up TUYA-PRIVATE-IDS; prove INFLUX-BACKUP restore; then decide PERF-OUTPUT-STAGE enablement. |
+| Next | After #326 merges, start [P0-01](#p0--node-01-performance-and-control-timing). Verify applied revision and flags; stage MONITOR-24H on Omarchy; check PERF-BLOCK-TIMING and PERF-GRIDLIVE-ENCODE acceptance; design G2-SAFE freshness; extend TESTGX-HEAVY-LOAD; commission SX7 dead-man; extend HP/DHW scenarios; clean up TUYA-PRIVATE-IDS; prove INFLUX-BACKUP restore; then decide PERF-OUTPUT-STAGE enablement. |
 
 ## 3. Production backlog
 
-#### P0 — Node 01 performance and control timing
+### P0 — Node 01 performance and control timing
 
-**Highest priority · 2026-12-16 · [Evidence and progress](#critical-controller-performance-plan-node-01).**
-Start P0-01 now. Collect existing sanitized evidence for P0-03 while offline work proceeds. Keep one PR
+**Highest priority · 2026-12-16 · [Offline evidence](#node-01-baseline-evidence-2026-12-16).**
+After #326 merges, start P0-01 first. Collect sanitized exports for P0-03 alongside offline work. Keep one PR
 open at a time. P0 applies to diagnosing and resolving the performance risk. It does not imply a proven
 live regression. Do not change device subscriptions, write timing or control thresholds to improve a score.
 
@@ -54,7 +54,7 @@ live regression. Do not change device subscriptions, write timing or control thr
 |---|---|---|---|
 | P0-01 | Repair the chart benchmark | Ready | None |
 | P0-02 | Make the mixed-load replay repeatable | Ready | None |
-| P0-03 | Verify the live baseline and #298 result | In progress, matched exports missing | Live identity, flags and Omarchy evidence |
+| P0-03 | Verify the live baseline and #298 result | In progress (#326), matched exports missing | Live identity, flags and Omarchy evidence |
 | P0-04 | Account for the unmeasured controller time | Pending | P0-02 |
 | P0-05 | Fix the largest confirmed source of avoidable work | Pending evidence | P0-01 through P0-04 |
 | P0-06 | Prove control and dashboard parity | Pending candidate | P0-05 |
@@ -99,7 +99,7 @@ record the reason, skip implementation and close the remaining rollout steps as 
   exact window boundaries, percentile values and hour resets in `tests/grid-hour-budget.test.js`.
 - **PERF-GRID-TRACKING-WINDOW** — Append to the fresh filtered array and combine eligibility with the
   weighted scan in `lib/grid/tracking.js`. Test gaps, target changes, partial intervals and previous-state
-  immutability in `tests/grid-tracking.test.js`. The 0.36 µs isolated saving alone is insufficient.
+  immutability in `tests/grid-tracking.test.js`. The prototype matched 4,200 simulated calls. Its 0.36 µs isolated saving alone is insufficient.
 - **Publication or output** — Avoid repeated chart formatting only when inputs are unchanged. Verify
   new-viewer delivery, selection, rollover and command order in `tests/grid-live-record.test.js` and
   `tests/grid-output-coverage.test.js`. Keep `perf-output-stage-reuse` OFF pending its separate trial.
@@ -126,6 +126,7 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 
 | ID | State |
 |---|---|
+| OMARCHY-NODE-ERRORS | Open. Check the [post-deploy warning](https://github.com/vzakusylo/victron/actions/runs/49797270503) for `b4f0e9a9` against the [Omarchy verifier](docs/gx-omarchy-verification.md) `node-log` result for the same UTC window. Confirm coverage and record redacted counts for known, ignored and unexpected errors or fatals. The expected hp-meter warning does not explain node-errors by itself. Link a fix for each unexpected error and verify recovery. Close only with verified coverage and no unexplained errors. Missing coverage stays INCONCLUSIVE. |
 | DEPLOY-VERIFY-24H | Implemented on `deploy-verify-24h` (`d#326 · i#174`, not merged): [Omarchy verification](docs/gx-omarchy-verification.md). The verifier retains aggregate health failures and warnings, validates post-apply evidence, and never enables flags. Live rollout is still pending. |
 | FLAG-LIVE-LEDGER | Implemented with DEPLOY-VERIFY-24H: deployment/flag state, evidence paths, thresholds and acceptance results. The verifier recommends; the Omarchy monitor acts under the documented rollout rules. |
 | DOC-OMARCHY-FLAG-AGENT | Done in this PR (`d#328`): documented the [Omarchy monitor's flag authority and guardrails](docs/gx-omarchy-verification.md#monitor-decisions). |
@@ -147,30 +148,14 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 | 9 | INFLUX-BACKUP | Prove one verified Omarchy backup and restore before enabling the daily timer. |
 | 10 | PERF-OUTPUT-STAGE enable decision | Keep `perf-output-stage-reuse` OFF pending a clean OFF baseline and an owner-approved measured trial. Synthetic timing improved at 250 ms spacing but regressed at 2 s. |
 
-#### Critical controller performance plan (node 01)
+#### Node 01 baseline evidence, 2026-12-16
 
-**PERF-BLOCK-TIMING / PERF-GRIDLIVE-ENCODE** — Planned follow-up to #298 and #308. Planning branch
-`codex/astra-grid-critical`, base `b4f0e9a9`. The December capture below makes node 01 the first investigation
-target. Its 69.6% share of measured handler time does not establish a current regression or identify the cause.
-
-**Progress on 2026-12-16** — 1 of 6 stages complete. Offline baseline captured on `b4f0e9a9` (d#328, i#184, Node 24.11.1). Live comparison remains open. No production change or trial has started.
-
-| Stage | Status | Evidence or completion criteria |
-|---|---|---|
-| 0. Offline review | Done | Astra 6.3 review of `093c6f2e`. Tracking prototype matched 4,200 simulated calls and saved 0.36 µs per call at 2 s spacing. Whole-controller benefit remains unverified. |
-| 1. Baseline | In progress on `codex/astra-grid-critical` (#326) | Apply reported by GitHub deploy run 49797270503. Offline replay complete. Live flags and matched windows still missing. |
-| 2. Attribution | Offline ranking complete | Live #298 verdict INCONCLUSIVE. Identify a remaining bottleneck or document why no fix is needed. |
-| 3. Targeted fix | Pending attribution | Link the branch, PR and benchmark for one measured change. Mark skipped with rationale if none qualifies. |
-| 4. Regression checks | Pending candidate | Link unit and Test GX results, command parity and before/after timings for both workloads. |
-| 5. Rollout decision | Pending checks | Record matched trial metrics, flag state, decision and any rollback. Close only with evidence or a documented no-change decision. |
-
-Update the affected row with the date, evidence link and next action after each milestone. Keep missing
-measurements open as INCONCLUSIVE. Track the separate output-stage trial under its existing backlog item.
-
-##### Baseline evidence, 2026-12-16
+The [P0 table](#p0--node-01-performance-and-control-timing) tracks progress. The December capture
+attributed 69.6% of measured handler time to node 01. The offline replay on `b4f0e9a9` ranks the
+existing counters only. P0-04 still needs to measure the residual. Live acceptance remains inconclusive.
 
 - [Deploy run 49797270503](https://github.com/vzakusylo/victron/actions/runs/49797270503) reports successful
-  apply of `b4f0e9a9` (d#328, i#184). Post-deploy health ended WARN (hp-meter and node-errors). No causal
+  apply of `b4f0e9a9` (d#328, i#184). Post-deploy health ended WARN. The ignored hp-meter warning is expected. See OMARCHY-NODE-ERRORS for node-errors. No causal
   link to node 01 established. The report does not verify current flags or provide matched performance windows.
 - **Offline replay.** Windows, Node 24.11.1, built node 01 via `tests/harness.js`, process.hrtime and
   perf_hooks.performance, instrumentation on, default settings. Five fresh runs starting 2026-12-04 18:35
@@ -194,8 +179,6 @@ measurements open as INCONCLUSIVE. Track the separate output-stage trial under i
   viewer activity, over-tier coverage, calls/s, sync ms per real second, cadence p95 and RSS trend.
   No matched export was found in the tracked tree or recent GitHub artifact listing. Do not infer the
   10% live target from publication timings. No live access, trial or flag changes.
-
-See the [P0 task list](#p0--node-01-performance-and-control-timing) for implementation and acceptance criteria.
 
 #### Priority 1 questions
 
