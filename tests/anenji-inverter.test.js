@@ -95,6 +95,19 @@ test('startup uses environment credentials only for the MQTT connect action', ()
 });
 
 const lib = fs.readFileSync(path.join(__dirname, '..', 'lib', 'anenji', 'pv-charge-gate.js'), 'utf8');
+test('startup records only host presence and check time, independent of credentials and telemetry', () => {
+    const node = loadNode('69 Anenji inverter.js');
+    for (const [env, configured] of [
+        [{ VICTRON_SOLAR_ASSISTANT_HOST: 'synthetic-broker' }, true],
+        [{ VICTRON_SOLAR_ASSISTANT_HOST: '' }, false],
+        [{}, false]
+    ]) {
+        node.run({ topic: 'anenji-connect' }, { now: 123, env });
+        assert.equal(JSON.stringify(node.context.get('solarAssistantConfig')), JSON.stringify({ configured, checkedAt: 123 }));
+        assert.equal(node.context.get('telemetry'), undefined);
+    }
+});
+
 const { decidePvGate, pvAverage, GATE_DEFAULTS } =
     new Function(lib + '\nreturn { decidePvGate, pvAverage, GATE_DEFAULTS };')();
 

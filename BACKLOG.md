@@ -108,11 +108,6 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 
 #### Priority 2
 
-- **SOLARASSISTANT-CONFIG-EVIDENCE** — Publish a non-secret boolean for effective SolarAssistant host
-  configuration from node 69 after settings load, readable through the Node-RED admin context API.
-  Keep it distinct from online/offline and telemetry age; never publish the host or credentials.
-  Update the Omarchy collector to consume it once available. Until then, MQTT configuration is indeterminate.
-
 - **DHW-SCENARIOS** — In progress (`hp-dhw-scenarios`): assert the defrost-to-DHW handoff and Er03 abort
   under high house load (valve, curve and DP 2 restore; legacy block with default flags). Valve offline at start and
   recovery after a safety stop remain follow-up coverage. Preserve the existing timing and tier assertions.
@@ -399,6 +394,10 @@ production code unchanged; a found bug is marked `expected_fail` and fixed in it
 scenarios to the CI job.
 
 ## 6. Done (for reference)
+
+- **SOLARASSISTANT-CONFIG-EVIDENCE** — Done in #324 (d#329, i#185). Node 69 publishes non-secret effective host
+  configuration evidence separately from telemetry. The Omarchy collector distinguishes configured,
+  confirmed absent and unknown. This read-only diagnostic leaves control behavior unchanged and needs no feature flag.
 
 - **OMARCHY-VERIFIER-FIXES** — Done in this PR (`omarchy-verifier-fixes`, `d#328` unchanged): verify log
   coverage before failing and warn on known Tuya connectivity errors; distinguish failed captures from GX
