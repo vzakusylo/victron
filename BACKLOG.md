@@ -168,7 +168,7 @@ command and state traces. The JSONL writer and interval reader passed an integra
 rejects counter resets, gaps over 15 minutes and intervals where admission plus early returns do not
 match all calls. These are local results. No ON time can be inferred from historical samples.
 Test GX image setup failed before scenarios on Docker Hub 429 and rejected hosted runner credentials.
-#328 retries the public image with an isolated Docker configuration only for rejected credentials.
+#328 uses a job-local Docker configuration for public Node-RED image builds without changing test selection.
 
 Use the existing 10-minute GX performance snapshots. After verified deployment, review approximately
 24 hours OFF for revision/flag consistency, healthy logs, cadence, feedback and memory. Enable through

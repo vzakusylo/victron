@@ -168,20 +168,10 @@ jobs:
       - name: Load cached synthetic Node-RED image
         if: steps.nodered-cache.outputs.cache-hit == 'true'
         run: docker load --input "$RUNNER_TEMP/test-gx-nodered.tar.zst"
-      - name: Check public BuildKit access
+      - name: Isolate public image pulls
         if: steps.changes.outputs.relevant == 'true' && steps.nodered-cache.outputs.cache-hit != 'true'
-        run: |
-          set -euo pipefail
-          # Hosted runners sometimes supply expired Docker Hub credentials. Only public images
-          # are used here. Keep the runner's config intact and let setup-buildx retry anonymously.
-          if ! docker pull moby/buildkit:buildx-stable-1 2>"$RUNNER_TEMP/buildkit-pull.log"; then
-            if ! grep -Fq 'incorrect username or password' "$RUNNER_TEMP/buildkit-pull.log"; then
-              cat "$RUNNER_TEMP/buildkit-pull.log" >&2
-              exit 1
-            fi
-            echo "::warning::Runner credentials rejected for public BuildKit image"
-            echo "DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/docker-public.XXXXXX")" >> "$GITHUB_ENV"
-          fi
+        # Avoid inherited Docker Hub credentials on hosted runners. Only public images are used.
+        run: echo "DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/docker-public.XXXXXX")" >> "$GITHUB_ENV"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         if: steps.changes.outputs.relevant == 'true' && steps.nodered-cache.outputs.cache-hit != 'true'
       - name: Build synthetic Node-RED image

@@ -351,13 +351,11 @@ test('test-gx workflow: matrix uses the build job artifact without rebuilding im
   assert.doesNotMatch(run + testGxShard, /docker build|compose .+ build nodered|up .+ --build/);
 });
 
-test('Test GX public image fallback isolates only rejected runner credentials', () => {
-  const fallback = testGx.split('name: Check public BuildKit access')[1]?.split('\n      - ')[0];
-  assert.ok(fallback);
-  assert.match(fallback, /nodered-cache.outputs.cache-hit != 'true'/);
-  assert.match(fallback, /docker pull moby\/buildkit:buildx-stable-1/);
-  assert.match(fallback, /incorrect username or password/);
-  assert.match(fallback, /DOCKER_CONFIG=.*mktemp -d/);
-  assert.match(fallback, /exit 1/);
-  assert.doesNotMatch(fallback, /docker (login|logout)|continue-on-error/);
+test('Test GX uses a job-local client config for public image builds', () => {
+  const step = testGx.split('name: Isolate public image pulls')[1]?.split('\n      - ')[0];
+  assert.ok(step);
+  assert.match(step, /nodered-cache.outputs.cache-hit != 'true'/);
+  assert.match(step, /DOCKER_CONFIG=.*mktemp -d.*RUNNER_TEMP.*GITHUB_ENV/);
+  assert.ok(testGx.indexOf('name: Isolate public image pulls') < testGx.indexOf('docker/setup-buildx-action@'));
+  assert.doesNotMatch(step, /docker (login|logout|pull)|continue-on-error/);
 });
