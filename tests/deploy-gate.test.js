@@ -351,11 +351,13 @@ test('test-gx workflow: matrix uses the build job artifact without rebuilding im
   assert.doesNotMatch(run + testGxShard, /docker build|compose .+ build nodered|up .+ --build/);
 });
 
-test('Test GX uses a job-local client config for public image builds', () => {
-  const step = testGx.split('name: Isolate public image pulls')[1]?.split('\n      - ')[0];
-  assert.ok(step);
-  assert.match(step, /nodered-cache.outputs.cache-hit != 'true'/);
-  assert.match(step, /DOCKER_CONFIG=.*mktemp -d.*RUNNER_TEMP.*GITHUB_ENV/);
-  assert.ok(testGx.indexOf('name: Isolate public image pulls') < testGx.indexOf('docker/setup-buildx-action@'));
-  assert.doesNotMatch(step, /docker (login|logout|pull)|continue-on-error/);
+test('Test GX isolates public image pulls before building and running scenarios', () => {
+  const [, build, run] = testGx.split(/^  (?:build|run|scenarios):\r?$/m);
+  for (const [job, marker] of [[build, 'docker buildx create'], [run, 'Run selected scenarios']]) {
+    const step = job.split('name: Isolate public image pulls')[1]?.split('\n      - ')[0];
+    assert.ok(step);
+    assert.match(step, /DOCKER_CONFIG=.*mktemp -d.*RUNNER_TEMP.*GITHUB_ENV/);
+    assert.ok(job.indexOf('name: Isolate public image pulls') < job.indexOf(marker));
+    assert.doesNotMatch(step, /docker (login|logout|pull)|continue-on-error/);
+  }
 });
