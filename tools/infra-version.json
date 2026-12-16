@@ -1,5 +1,5 @@
 {
-  "i": 183,
+  "i": 184,
   "changes": [
     {
       "i": 1,
@@ -1098,6 +1098,12 @@
       "date": "2026-12-15",
       "pr": null,
       "what": "Omarchy verifier fixes from the first live run"
+    },
+    {
+      "i": 184,
+      "date": "2026-12-16",
+      "pr": null,
+      "what": "Deploy health: all SA1 meter errors warn"
     }
   ]
 }

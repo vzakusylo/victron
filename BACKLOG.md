@@ -137,7 +137,9 @@ then the rest**. Keep the [test-first approach](docs/test-first-performance-plan
 
 - **TEMP-SENSOR-HEALTH** — Owner decision 7 Dec: temperature and room sensor errors (Tuya, Stua hun, air monitor,
   virtual temperatures) must not fail deploy health. Keep useful warnings; Stua is already WARN by node ID.
-- **SA1-METER-HEALTH** — Review SA1 timeout, `EHOSTUNREACH` and reconnect-wrapper diagnostics so expected
+- **SA1-METER-HEALTH** — In progress on `sa1-meter-health-warning`. Owner decision 16 Dec: ignore SA1; every
+  `hp-tuya-meter-01` error is a deploy-health warning (like `stua-tuya-01`), so an offline meter cannot fail a deploy.
+  The `hp-meter` check still reports an offline meter as WARN. Background: review SA1 timeout, `EHOSTUNREACH` and reconnect-wrapper diagnostics so expected
   connectivity errors warn or are ignored. The `EHOSTUNREACH` neighbor rule is deferred from HEALTH-D297.
   On 15 Dec the Omarchy daily verifier counted 7 errors and 22 warnings in the Node-RED log on `d#328`,
   most likely connection timeouts from the SA1 heat-pump power meter; the log window coverage was not verified.
