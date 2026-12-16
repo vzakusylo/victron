@@ -321,8 +321,8 @@ test('fake SSH and GitHub artifacts: read-only quick checks, daily archive and s
     assert.equal(staleMqtt.code, 0);
     assert.equal(staleMqtt.report.status, 'PASS');
     assert.deepEqual(staleMqtt.report.checks.filter(row => row.level !== 'PASS'),
-        [{ id: 'mqtt', level: 'INFO', detail: 'configuration unknown: tracked by SOLARASSISTANT-CONFIG-EVIDENCE' }]);
-    assert.match(staleMqtt.text, /^INFO mqtt: configuration unknown: tracked by SOLARASSISTANT-CONFIG-EVIDENCE$/m);
+        [{ id: 'mqtt', level: 'INFO', detail: 'configuration unknown: evidence missing or unreadable' }]);
+    assert.match(staleMqtt.text, /^INFO mqtt: configuration unknown: evidence missing or unreadable$/m);
     for (const [configured, status, level] of [[true, 'INCONCLUSIVE', 'WARN'], [false, 'PASS', 'INFO']]) {
         capture.runtime.mqttConfigured = configured;
         const result = monitor('quick', config, run, at);

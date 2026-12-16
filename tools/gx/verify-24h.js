@@ -166,7 +166,7 @@ function quickReport(capture, deploy, options = {}) {
     if (r.mqttConfigured === false) add('mqtt', 'INFO', 'SolarAssistant not configured; skipped');
     else if (mqttFresh) add('mqtt', 'PASS', 'SolarAssistant telemetry fresh');
     else if (r.mqttConfigured === true) add('mqtt', 'WARN', 'SolarAssistant telemetry missing or stale');
-    else add('mqtt', 'INFO', 'configuration unknown: tracked by SOLARASSISTANT-CONFIG-EVIDENCE');
+    else add('mqtt', 'INFO', 'configuration unknown: evidence missing or unreadable');
     const newestPerf = [...Object.keys(files).filter(name => name.startsWith('perf-')),
         ...capture.unavailable.map(item => /^(perf-\d{4}-\d{2}-\d{2}\.jsonl):/.exec(item)?.[1])
         .filter(Boolean)].sort().at(-1);
