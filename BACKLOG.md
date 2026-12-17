@@ -54,7 +54,7 @@ live regression. Do not change device subscriptions, write timing or control thr
 |---|---|---|---|
 | P0-01 | Repair the chart benchmark | Verified locally on `codex/grid-perf-bench` (#328) | None |
 | P0-02 | Make the mixed-load replay repeatable | Verified locally on `codex/grid-perf-bench` (#328) | None |
-| P0-03 | Verify the live baseline and #298 result | In progress on `codex/p003-live-evidence`. d#312 recovered. #298 INCONCLUSIVE pending workload and cadence evidence | Live identity, flags and Omarchy evidence |
+| P0-03 | Verify the live baseline and #298 result | INCONCLUSIVE. Recovered d#312, but workloads differ and historical cadence is missing | Live identity, flags and Omarchy evidence |
 | P0-04 | Account for the unmeasured controller time | Default-OFF timers merged in #328 (d#330). Trial paused before OFF baseline and 24 h ON collection | P0-02 |
 | P0-05 | Fix the largest confirmed source of avoidable work | Pending evidence | P0-01 through P0-04 |
 | P0-06 | Prove control and dashboard parity | Pending candidate | P0-05 |
@@ -127,9 +127,8 @@ d#312 (c1eb268b) replaced directly by d#314 (0a7b38df) at 10:14:49 UTC. Excluded
 | d#314 10:17:07–10:37:07 | 4,602 | 3.834 | 58.963 | 15.378 | +0.85 MiB |
 
 The observed 9.47% reduction cannot decide the 10% target. d#314 includes #298 and #300.
-Next, match viewer activity, hour-budget mode and over-tier duration against historical telemetry.
-The archived flag journal starts after these windows. Control interval p95 and longer-term RSS
-remain unverified. Both Omarchy verifier reports (quick and daily) returned INCONCLUSIVE.
+See the workload verification below.
+The archived flag journal starts after these windows. Historical cadence and matched RSS remain unavailable. Both Omarchy verifier reports (quick and daily) returned INCONCLUSIVE.
 
 **Live GX · Dec 17, 12:02:40–13:02:41 UTC.** Flow label d#330 · i#187 · 79231026.
 The journal records grid-stage-timing OFF. Seven snapshots in perf-2026-12-17.jsonl shared PID 767
@@ -138,6 +137,30 @@ and 15.349 ms/call. Stall count held at 60. RSS fell 19.76 MiB. P0-04 remains pa
 The [earlier d#330 health report](https://github.com/vzakusylo/victron/actions/runs/49910276946)
 for da2defa0 ended WARN. Of 13 samples, hp-meter warned in 11 and node-errors in 8.
 The final node-errors check counted 0 owned errors and 15 classified warnings.
+
+**P0-03 workload verification · Dec 17.** SHA-256 matched the GX and Omarchy copies of both
+Dec 12 hourly grid CSVs (10+1 and 11+1). At a 5 kW tier, 313 of 766 and 866 of 1,183 recorded
+whole seconds were over tier. Missing seconds prevent exact durations. Using the verifier definition
+(maximum grid or load above tier), 30 of 40 vs 40 of 40 consecutive 30-second summaries exceeded
+the tier. The workloads differ. Both hourly budget rows report a 4,950 Wh allowance and UNVERIFIED
+due to estimated restart gaps. Neither establishes identical runtime modes.
+
+**P0-03 cadence and memory · Dec 17, 00:02:00–09:32:08 UTC, d#330.** The 58 GX performance
+snapshots share a PID and counter epoch. Using the quarter medians in `tools/gx/verify-ledger.js`,
+RSS measured 270.09, 271.61, 275.43 and 275.56 MiB. The lower of the last two medians exceeded
+the first by **5.33 MiB**. This exceeds the zero-growth criterion for this window. Investigate
+on another uninterrupted window before attributing growth to code. Neither 20-minute Dec 12
+window reaches the one-hour minimum for the RSS calculation.
+
+Omarchy recorded decision interval p95 in 28 of 38 quick polls for 79231026. The nearest-rank
+p95 of those readings was **2,127 ms**. Coverage fails the verifier because ten readings are
+missing and the longest gap was 30.3 minutes (limit 20). Archived polls begin Dec 15. Neither
+Dec 12 window has historical decision p95 or verified viewer activity in the inspected exports.
+Do not infer either from grid sample spacing. The 9.47% observation cannot establish #298 acceptance.
+
+**Next for P0-03.** Investigate read-only verifier capture failures, repeat RSS and cadence checks
+with full coverage, and seek contemporaneous viewer, mode, flag and decision records for Dec 12.
+If unavailable, retain INCONCLUSIVE. Keep P0-04 paused and avoid production rollbacks.
 
 **P0-04 · PERF-BLOCK-TIMING follow-up.** Use `lib/grid/perf-blocks.js` to measure admission and early
 returns in `lib/grid/inputs.js` and the decision in `lib/grid/decision-stage.js`. Start in the replay.
