@@ -232,6 +232,8 @@ GX already identified 790dee87 while the latest successful artifact still identi
 post-deploy monitoring. Recheck after completion. CPU load and node logs still warned.
 Do not count this poll as healthy baseline time. No P0-04 activation.
 
+**Dec 17 22:17 UTC · deployment verified.** Run 50158617833 completed at 22:15:55 UTC with health OK. Independent artifact lookup matches GX 790dee87. All five setpoint checks passed since upgrade. The 22:15 poll preceded completion and still failed revision against 7fdfb5d4. Node logs and CPU load warned. Await a fresh passing poll and complete healthy daily coverage. Timing confirmed OFF.
+
 **Current owner · Codex.** Verify fresh capture coverage with a complete daily ledger.
 Keep a continuous stable revision and flag history. Check all setpoint reasons, controller
 timing, load, device logs, RSS and journal integrity. No retroactive passes or overrides.
