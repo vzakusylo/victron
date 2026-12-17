@@ -2100,7 +2100,8 @@ function analyzeCapture(capture) {
         measuredSeconds: seconds,
         callsPerSecond: calls === null ? null : calls / seconds,
         viewerFraction,
-        overTierFraction: data.w.overTierCoverageSeconds ? data.w.overTierSeconds / data.w.overTierCoverageSeconds : null,
+        overTierNumerator: workloadScopeMatchesSamples ? data.w.overTierSeconds : null,
+        overTierDenominator: workloadScopeMatchesSamples ? data.w.overTierCoverageSeconds : null,
         syncMsPerSecond: data.controllerSyncEvidenceConsistent === false || syncMs === null ? null : syncMs / seconds,
         controllerSyncEvidenceConsistent: data.controllerSyncEvidenceConsistent,
         encoderSyncEvidenceConsistent: data.encoderSyncEvidenceConsistent,
@@ -2116,15 +2117,13 @@ function relativeDifference(a, b) {
     return a === 0 ? (b === 0 ? 0 : Infinity) : Math.abs(a - b) / Math.abs(a);
 }
 
-function maximumRelativeDifference(a, b) {
-    if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
-    const maximumValue = Math.max(a, b);
-    return maximumValue === 0 ? 0 : Math.abs(a - b) / maximumValue;
-}
-
-function relativelyComparable(a, b, tolerance) {
-    return Number.isFinite(a) && Number.isFinite(b) &&
-        Math.abs(a - b) <= tolerance * Math.max(a, b);
+function maximumRelativeFractionDifference(aNumerator, aDenominator, bNumerator, bDenominator) {
+    if (![aNumerator, aDenominator, bNumerator, bDenominator].every(Number.isFinite) ||
+        aNumerator < 0 || bNumerator < 0 || aDenominator <= 0 || bDenominator <= 0) return null;
+    if (aNumerator === 0 || bNumerator === 0) return aNumerator === bNumerator ? 0 : 1;
+    const aLog = Math.log(aNumerator) - Math.log(aDenominator);
+    const bLog = Math.log(bNumerator) - Math.log(bDenominator);
+    return -Math.expm1(Math.min(aLog, bLog) - Math.max(aLog, bLog));
 }
 
 function relativeFractionDifference(aNumerator, aDenominator, bNumerator, bDenominator) {
@@ -2216,8 +2215,8 @@ function compareCaptures(beforeCapture, afterCapture) {
         const workloadScopesMatch = beforeRaw.workloadScopeMatchesSamples && afterRaw.workloadScopeMatchesSamples;
         const viewerDiff = !workloadScopesMatch ? null : relativeFractionDifference(a.viewerSeconds, beforeRaw.measuredSeconds,
             b.viewerSeconds, afterRaw.measuredSeconds);
-        const tierDiff = !workloadScopesMatch || beforeRaw.overTierFraction === null || afterRaw.overTierFraction === null
-            ? null : maximumRelativeDifference(beforeRaw.overTierFraction, afterRaw.overTierFraction);
+        const tierDiff = !workloadScopesMatch ? null : maximumRelativeFractionDifference(beforeRaw.overTierNumerator,
+            beforeRaw.overTierDenominator, afterRaw.overTierNumerator, afterRaw.overTierDenominator);
         const endpointRevisions = new Set([a.revision.sha, b.revision.sha]);
         const reportedIntervening = [...(a.interveningRevisions || []), ...(b.interveningRevisions || [])];
         const contradictoryIntervening = [...new Set(reportedIntervening.filter(sha => endpointRevisions.has(sha)))].sort();
@@ -2242,8 +2241,7 @@ function compareCaptures(beforeCapture, afterCapture) {
                 withinTolerance(viewerDiff, match.tolerances.viewerFractionRelative),
             callsPerSecondWithinTolerance: callsA > 0 && callsB > 0 && callDiff !== null &&
                 withinTolerance(callDiff, match.tolerances.callsPerSecondRelative),
-            overTierWithinTolerance: tierDiff === null ? null :
-                relativelyComparable(beforeRaw.overTierFraction, afterRaw.overTierFraction, match.tolerances.overTierFractionRelative),
+            overTierWithinTolerance: tierDiff === null ? null : tierDiff <= match.tolerances.overTierFractionRelative,
             overTierCoverage: atLeastThreshold(beforeRaw.overTierCoverageFraction, match.tolerances.overTierCoverage) &&
                 atLeastThreshold(afterRaw.overTierCoverageFraction, match.tolerances.overTierCoverage) &&
                 atLeastThreshold(beforeRaw.sampleCoverage, match.tolerances.sampleCoverage) &&
@@ -2322,6 +2320,11 @@ function compareCaptures(beforeCapture, afterCapture) {
     }
     if (beforeRaw && afterRaw && (!beforeRaw.rssAcceptanceEvidenceValid || !afterRaw.rssAcceptanceEvidenceValid)) {
         missing.add('At least 60 minutes of process-consistent RSS observations in both windows.');
+    }
+    for (const [label, cadenceP95] of [['before', intervalBefore], ['after', intervalAfter]]) {
+        if (cadenceP95 !== null && cadenceP95 !== undefined && !evidenceSchema.cadence(cadenceP95)) {
+            missing.add(`${label} control interval p95 ${String(cadenceP95)} ms is outside the valid cadence range (0, 10000] ms.`);
+        }
     }
     if (beforeRaw?.syncMs === 0) missing.add('Positive before-window node 01 sync ms/s denominator.');
     return {

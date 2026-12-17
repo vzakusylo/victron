@@ -380,6 +380,10 @@ test('requires valid cadence percentiles in both windows', () => {
     assert.equal(overRange.windows.after.controlInterval.p95Ms, 15000);
     assert.equal(overRange.acceptance.criteria.controlIntervalP95NoWorse, null);
     assert.equal(overRange.verdict, 'INCONCLUSIVE');
+    assert.ok(overRange.missingEvidence.includes(
+        'before control interval p95 15000 ms is outside the valid cadence range (0, 10000] ms.'));
+    assert.ok(overRange.missingEvidence.includes(
+        'after control interval p95 15000 ms is outside the valid cadence range (0, 10000] ms.'));
 
     for (const invalid of [0, -1, Number.NaN]) {
         const before = highCadenceCapture(false);
@@ -2985,6 +2989,12 @@ test('matches over-tier fractions by relative tolerance and treats zero as match
     const zero = capture();
     zero.window.overTierSeconds = 0;
     assert.equal(compare(zero, capture({ after: true })).matching.checks.overTierWithinTolerance, false);
+
+    const subnormal = capture({ after: true });
+    subnormal.window.overTierSeconds = 1e-321;
+    const underflowed = compare(zero, subnormal);
+    assert.equal(underflowed.matching.checks.overTierWithinTolerance, false);
+    assert.equal(underflowed.matching.differences.overTierFractionRelative, 1);
 
     const outside = capture({ after: true });
     outside.window.overTierSeconds = 68;
