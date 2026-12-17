@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { analyzeCapture, compare, validateCapture } = require('../tools/perf/compare-live');
+const { rssEvidence } = require('../tools/gx/verify-ledger');
 
 const start = Date.parse('2026-12-16T20:00:00Z');
 const iso = offset => new Date(start + offset * 1000).toISOString();
@@ -62,11 +63,11 @@ function cropCapture(data, polls) {
 }
 
 function capture({ after = false, callsScale = 1, rss = [], flags, hourBudgetMode,
-    events = true, mutate, extras = {} } = {}) {
+    events = true, mutate, extras = {}, minutes = 10 } = {}) {
     const offset = after ? 3600 : 0;
     const initialCalls = events ? 1 : 0;
     const initialSyncMs = initialCalls * (after ? 9 : 10);
-    const samples = Array.from({ length: 11 }, (_, i) => {
+    const samples = Array.from({ length: minutes + 1 }, (_, i) => {
         const stamp = iso(offset + i * 60);
         return {
             at: stamp, pid: 123, since: iso(offset - 60), rssBytes: rss[i] ?? 1000,
@@ -83,20 +84,20 @@ function capture({ after = false, callsScale = 1, rss = [], flags, hourBudgetMod
     const out = {
         schemaVersion: 1,
         window: {
-            from: iso(offset), to: iso(offset + 600), expectedSampleIntervalSeconds: 60,
-            workloadFrom: iso(offset), workloadTo: iso(offset + 600),
+            from: iso(offset), to: iso(offset + minutes * 60), expectedSampleIntervalSeconds: 60,
+            workloadFrom: iso(offset), workloadTo: iso(offset + minutes * 60),
             revision: { sha: sha(after ? 'b' : 'a'), d: after ? 'd#330' : 'd#312',
                 i: after ? 'i#187' : 'i#170', verified: true,
                 ...(after ? { post298Verified: true, post298EvidenceSha: sha('c') } : {}) },
-            revisionVerified: true, revisionSamples: 11, flagsVerified: true, flagSamples: 11,
+            revisionVerified: true, revisionSamples: samples.length, flagsVerified: true, flagSamples: samples.length,
             flags: flagsState, viewerSeconds: 60, hourBudgetMode: hourBudgetMode || 'enabled',
-            overTierSeconds: 60, overTierCoverageSeconds: 600,
+            overTierSeconds: 60, overTierCoverageSeconds: minutes * 60,
             ...(after ? { interveningRevisions: [sha('c')], confounders: ['known-revision-changes'] } : {})
         },
         samples,
         events: events ? {
             controllerExecutionMs: executionObservations(after ? [9, 10, 11, 12] : [10, 11, 12, 13], 120, offset),
-            controlIntervalMs: controlIntervals(Array(1200).fill(500), offset),
+            controlIntervalMs: controlIntervals(Array(minutes * 120).fill(500), offset),
             eventLoopDelayMs: [10, 20, 30, 40]
         } : undefined,
         ...extras
@@ -201,25 +202,21 @@ test('retries one-short cadence as partial when a later poll disproves the openi
 });
 
 test('uses measured elapsed seconds and unrounded sync cost for the exact 10% acceptance boundary', () => {
-    const before = capture();
-    const after = capture({ after: true });
-    before.window.from = iso(-5);
-    before.window.to = iso(615);
-    after.window.from = iso(3595);
-    after.window.to = iso(4215);
+    const before = capture({ minutes: 60 });
+    const after = capture({ after: true, minutes: 60 });
     const report = compare(before, after);
-    assert.equal(report.windows.before.coverage.measuredSeconds, 600);
+    assert.equal(report.windows.before.coverage.measuredSeconds, 3600);
     assert.equal(report.windows.before.workload.callsPerSecond.value, 2);
     assert.equal(report.acceptance.syncImprovementPct.value, 10);
     assert.equal(report.verdict, 'PASS');
     assert.equal(report.verificationModel, 'exporter-attested');
     assert.equal(report.causalAttribution.startsWith('Not established'), true);
     assert.deepEqual(report.matching.revisions.intervening, { status: 'reported', shas: [sha('c')] });
-    const justUnder = capture({ after: true });
+    const justUnder = capture({ after: true, minutes: 60 });
     for (const [index, sample] of justUnder.samples.entries()) {
         sample.controller.syncMs = sample.controller.calls * 9 + index * 0.000004;
     }
-    const roundedBoundary = compare(capture(), justUnder);
+    const roundedBoundary = compare(capture({ minutes: 60 }), justUnder);
     assert.equal(roundedBoundary.acceptance.syncImprovementPct.value, 10);
     assert.equal(roundedBoundary.verdict, 'FAIL', 'the threshold uses unrounded measurements');
     const zeroViewerBefore = capture();
@@ -239,8 +236,8 @@ test('uses measured elapsed seconds and unrounded sync cost for the exact 10% ac
         'unequal positive viewer activity remains distinguishable when both fractions underflow');
     assert.equal(positiveSubnormalBoundary.matching.checks.viewerActivityWithinTolerance, false);
     assert.equal(positiveSubnormalBoundary.verdict, 'INCONCLUSIVE');
-    const tinyBefore = capture();
-    const tinyAfter = capture({ after: true });
+    const tinyBefore = capture({ minutes: 60 });
+    const tinyAfter = capture({ after: true, minutes: 60 });
     delete tinyBefore.events.controllerExecutionMs;
     delete tinyAfter.events.controllerExecutionMs;
     for (const sample of tinyBefore.samples) sample.controller.syncMs = sample.controller.calls * 1e-20 / 120;
@@ -250,8 +247,8 @@ test('uses measured elapsed seconds and unrounded sync cost for the exact 10% ac
     assert.equal(tinyEqual.acceptance.criteria.syncImprovementAtLeast10Percent, false);
     assert.equal(tinyEqual.verdict, 'FAIL');
 
-    const overflowingBefore = capture({ events: false });
-    const overflowingAfter = capture({ after: true, events: false });
+    const overflowingBefore = capture({ events: false, minutes: 60 });
+    const overflowingAfter = capture({ after: true, events: false, minutes: 60 });
     overflowingBefore.samples.forEach((sample, index) => { sample.controller.syncMs = index * 1e306; });
     overflowingAfter.samples.forEach((sample, index) => { sample.controller.syncMs = index * 8e305; });
     const overflow = compare(overflowingBefore, overflowingAfter);
@@ -259,16 +256,16 @@ test('uses measured elapsed seconds and unrounded sync cost for the exact 10% ac
     assert.equal(overflow.acceptance.syncImprovementPct.value, null);
     assert.equal(overflow.verdict, 'INCONCLUSIVE', 'impossible finite counters cannot produce a numeric FAIL');
 
-    const extremeBefore = capture({ events: false });
-    const extremeAfter = capture({ after: true, events: false });
+    const extremeBefore = capture({ events: false, minutes: 60 });
+    const extremeAfter = capture({ after: true, events: false, minutes: 60 });
     extremeBefore.samples.forEach((sample, index) => { sample.controller.syncMs = index * 1e-321; });
     extremeAfter.samples.forEach((sample, index) => { sample.controller.syncMs = index * 60; });
     const extremeRate = compare(extremeBefore, extremeAfter);
     assert.equal(extremeRate.acceptance.criteria.syncImprovementAtLeast10Percent, false,
         'a finite but overflowing rate ratio is still a definite failure to improve');
 
-    const underflowBefore = capture({ events: false });
-    const underflowAfter = capture({ after: true, events: false });
+    const underflowBefore = capture({ events: false, minutes: 60 });
+    const underflowAfter = capture({ after: true, events: false, minutes: 60 });
     for (const sample of underflowBefore.samples) sample.controller.syncMs = sample.controller.calls ? Number.MIN_VALUE : 0;
     for (const sample of underflowAfter.samples) sample.controller.syncMs = sample.controller.calls ? Number.MIN_VALUE : 0;
     const underflowRate = compare(underflowBefore, underflowAfter);
@@ -285,6 +282,117 @@ test('uses measured elapsed seconds and unrounded sync cost for the exact 10% ac
     const overlong = compare(overlongBefore, capture({ after: true }));
     assert.equal(overlong.windows.before.controller.syncMsPerSecond.status, 'inconsistent');
     assert.equal(overlong.verdict, 'INCONCLUSIVE', 'complete cadence cannot legitimize synchronous work exceeding wall time');
+});
+
+test('requires at least 60 minutes of process-consistent RSS evidence in both windows', () => {
+    const short = compare(capture({ minutes: 50 }), capture({ after: true, minutes: 50 }));
+    assert.equal(short.windows.before.rss.acceptanceCoverage, 'insufficient');
+    assert.equal(short.windows.after.rss.acceptanceCoverage, 'insufficient');
+    assert.equal(short.acceptance.criteria.noSustainedRssGrowth, null);
+    assert.equal(short.verdict, 'INCONCLUSIVE');
+
+    const exact = compare(capture({ minutes: 60 }), capture({ after: true, minutes: 60 }));
+    assert.equal(exact.windows.before.rss.acceptanceCoverage, 'complete');
+    assert.equal(exact.windows.after.rss.acceptanceCoverage, 'complete');
+    assert.equal(exact.verdict, 'PASS');
+
+    const oneShort = compare(capture({ minutes: 60 }), capture({ after: true, minutes: 50 }));
+    assert.equal(oneShort.windows.before.rss.acceptanceCoverage, 'complete');
+    assert.equal(oneShort.windows.after.rss.acceptanceCoverage, 'insufficient');
+    assert.equal(oneShort.acceptance.criteria.noSustainedRssGrowth, null);
+    assert.equal(oneShort.verdict, 'INCONCLUSIVE');
+});
+
+test('uses the verifier RSS quarter medians and sustained-growth decision', () => {
+    const rss = Array.from({ length: 61 }, (_, index) => index < 15 ? 1000 : index < 30 ? 1100 :
+        index < 45 ? 1200 : 1300);
+    const data = capture({ minutes: 60, rss });
+    const report = analyzeCapture(data).rss;
+    const rows = data.samples.map(sample => ({ at: Date.parse(sample.at), pid: sample.pid,
+        since: Date.parse(sample.since), memoryUsage: { rss: sample.rssBytes } }));
+    const verifier = rssEvidence(rows, rows[0].at, rows.at(-1).at);
+    assert.equal(verifier.valid, true);
+    assert.equal(report.acceptanceCoverage, 'complete');
+    assert.equal(report.sustainedGrowth, verifier.growth > 0);
+    assert.equal(report.sustainedGrowth, true);
+});
+
+test('requires every acceptance metric while diagnostic-only omissions stay unavailable', () => {
+    const missingSync = [capture({ minutes: 60 }), capture({ after: true, minutes: 60 })];
+    missingSync.forEach(data => data.samples.forEach(sample => { delete sample.controller.syncMs; }));
+    const missingSyncReport = compare(...missingSync);
+    assert.equal(missingSyncReport.acceptance.criteria.syncImprovementAtLeast10Percent, null);
+    assert.equal(missingSyncReport.verdict, 'INCONCLUSIVE');
+
+    const missingCadence = [capture({ minutes: 60 }), capture({ after: true, minutes: 60 })];
+    missingCadence.forEach(data => { delete data.events.controlIntervalMs; });
+    const missingCadenceReport = compare(...missingCadence);
+    assert.equal(missingCadenceReport.acceptance.criteria.controlIntervalP95NoWorse, null);
+    assert.equal(missingCadenceReport.verdict, 'INCONCLUSIVE');
+
+    const withoutDiagnostics = [capture({ minutes: 60 }), capture({ after: true, minutes: 60 })];
+    withoutDiagnostics.forEach(data => {
+        delete data.events.controllerExecutionMs;
+        delete data.events.eventLoopDelayMs;
+        for (const sample of data.samples) {
+            delete sample.encoder;
+            delete sample.cpu;
+            delete sample.nodeErrors;
+            delete sample.fatalErrors;
+            delete sample.stallCount;
+            delete sample.stalls;
+        }
+    });
+    const diagnosticReport = compare(...withoutDiagnostics);
+    assert.equal(diagnosticReport.verdict, 'PASS');
+    assert.deepEqual(diagnosticReport.acceptance.metricClasses.required, [
+        'syncImprovementAtLeast10Percent', 'controlIntervalP95NoWorse', 'noSustainedRssGrowth'
+    ]);
+    assert.equal(diagnosticReport.windows.before.controller.executionMs.status, 'unavailable');
+    assert.equal(diagnosticReport.windows.before.controller.executionMs.value, null);
+    assert.equal(diagnosticReport.windows.before.eventLoop.delay.status, 'unavailable');
+    assert.equal(diagnosticReport.windows.before.eventLoop.delay.value, null);
+    assert.equal(diagnosticReport.windows.before.cpu.status, 'unavailable');
+    assert.equal(diagnosticReport.windows.before.cpu.value, null);
+    assert.equal(diagnosticReport.windows.before.encoder.status, 'unavailable');
+    assert.equal(diagnosticReport.windows.before.encoder.publications.value, null);
+    assert.equal(diagnosticReport.windows.before.nodeErrors.status, 'unavailable');
+    assert.equal(diagnosticReport.windows.before.nodeErrors.errors.value, null);
+    assert.equal(diagnosticReport.windows.before.eventLoop.stalls.status, 'unavailable');
+    assert.equal(diagnosticReport.windows.before.eventLoop.stalls.value, null);
+});
+
+test('requires valid cadence percentiles in both windows', () => {
+    function highCadenceCapture(after) {
+        const data = capture({ after, minutes: 60 });
+        const offset = after ? 3600 : 0;
+        data.events.controlIntervalMs = controlIntervals(Array(240).fill(15000), offset);
+        delete data.events.controllerExecutionMs;
+        data.samples.forEach((sample, index) => {
+            sample.controller.calls = 1 + index * 4;
+            sample.controller.syncMs = 10 + index * 40;
+        });
+        return data;
+    }
+    const overRange = compare(highCadenceCapture(false), highCadenceCapture(true));
+    assert.equal(overRange.matching.status, 'MATCHED');
+    assert.equal(overRange.windows.before.controlInterval.p95Ms, 15000);
+    assert.equal(overRange.windows.after.controlInterval.p95Ms, 15000);
+    assert.equal(overRange.acceptance.criteria.controlIntervalP95NoWorse, null);
+    assert.equal(overRange.verdict, 'INCONCLUSIVE');
+
+    for (const invalid of [0, -1, Number.NaN]) {
+        const before = highCadenceCapture(false);
+        const after = highCadenceCapture(true);
+        if (invalid === 0) {
+            before.events.controlIntervalMs.forEach(observation => { observation.durationMs = 0; });
+            after.events.controlIntervalMs.forEach(observation => { observation.durationMs = 0; });
+        } else {
+            before.events.controlIntervalMs[0].durationMs = invalid;
+            after.events.controlIntervalMs[0].durationMs = invalid;
+        }
+        assert.equal(compare(before, after).verdict, 'INCONCLUSIVE', `invalid cadence ${invalid}`);
+    }
 });
 
 test('requires ordered non-overlapping windows and complete polling coverage', () => {
@@ -2079,15 +2187,15 @@ test('bounds metadata cardinality and requires safely representable revision lab
 });
 
 test('partial cadence evidence cannot hide a regression in omitted intervals', () => {
-    const completeAfter = capture({ after: true });
-    const perMinuteIntervals = Array.from({ length: 10 }, () => [
+    const completeAfter = capture({ after: true, minutes: 60 });
+    const perMinuteIntervals = Array.from({ length: 60 }, () => [
         ...Array(4).fill(200), ...Array(108).fill(500), ...Array(8).fill(650)
     ]).flat();
     completeAfter.events.controlIntervalMs = controlIntervals(perMinuteIntervals, 3600);
     completeAfter.events.controllerExecutionMs = executionObservations([9, 10, 11, 12], 120, 3600)
         .map((observation, index) => ({ ...observation,
             at: completeAfter.events.controlIntervalMs[index].at }));
-    const full = compare(capture(), completeAfter);
+    const full = compare(capture({ minutes: 60 }), completeAfter);
     assert.equal(full.windows.after.controlInterval.p95Ms, 650);
     assert.equal(full.verdict, 'FAIL');
     const droppedFinal = capture({ after: true });
@@ -2188,7 +2296,7 @@ test('requires workload totals to cover the exact performance sample span', () =
     unscoped.window.overTierCoverageSeconds = 598;
     const unscopedReport = compare(unscoped, capture({ after: true }));
     assert.equal(unscopedReport.matching.differences.viewerFractionRelative, null);
-    assert.equal(unscopedReport.matching.differences.overTierFractionAbsolute, null);
+    assert.equal(unscopedReport.matching.differences.overTierFractionRelative, null);
     assert.equal(unscopedReport.matching.checks.viewerActivityWithinTolerance, null);
     assert.equal(unscopedReport.matching.checks.overTierWithinTolerance, null);
     assert.equal(unscopedReport.verdict, 'INCONCLUSIVE');
@@ -2441,20 +2549,22 @@ test('rejects malformed supplied optional counter containers', () => {
 });
 
 test('FAIL only when valid matched evidence breaks the sync, cadence or RSS criterion', () => {
-    const slowerIntervals = capture({ after: true });
-    const slowerPerMinute = Array.from({ length: 10 }, () => [
+    const slowerIntervals = capture({ after: true, minutes: 60 });
+    const slowerPerMinute = Array.from({ length: 60 }, () => [
         ...Array(4).fill(200), ...Array(108).fill(54400 / 108), ...Array(8).fill(600)
     ]).flat();
     slowerIntervals.events.controlIntervalMs = controlIntervals(slowerPerMinute, 3600);
-    slowerIntervals.events.controllerExecutionMs = executionObservations([9, 10, 11, 12])
+    slowerIntervals.events.controllerExecutionMs = executionObservations([9, 10, 11, 12], 120, 3600)
         .map((observation, index) => ({ ...observation,
             at: slowerIntervals.events.controlIntervalMs[index].at }));
-    assert.equal(compare(capture(), slowerIntervals).verdict, 'FAIL');
-    const growing = [1000, 1000, 1000, 1100, 1100, 1100, 1200, 1200, 1200, 1300, 1300];
-    const report = compare(capture(), capture({ after: true, rss: growing }));
+    assert.equal(compare(capture({ minutes: 60 }), slowerIntervals).verdict, 'FAIL');
+    const growing = Array.from({ length: 61 }, (_, index) => index < 15 ? 1000 : index < 30 ? 1100 :
+        index < 45 ? 1200 : 1300);
+    const report = compare(capture({ minutes: 60 }), capture({ after: true, minutes: 60, rss: growing }));
     assert.equal(report.windows.after.rss.sustainedGrowth, true);
     assert.equal(report.verdict, 'FAIL');
-    assert.equal(compare(capture(), capture({ after: true, callsScale: 1 })).acceptance.syncImprovementPct.value, 10);
+    assert.equal(compare(capture({ minutes: 60 }), capture({ after: true, minutes: 60, callsScale: 1 }))
+        .acceptance.syncImprovementPct.value, 10);
 });
 
 test('extra snapshots in one slot cannot reweight the RSS trend', () => {
@@ -2660,7 +2770,9 @@ test('keeps cumulative stall rate but marks absent rolling-event samples unavail
     assert.equal(report.ratePerHour, 12);
     assert.equal(report.rollingEvents.status, 'unavailable');
     assert.equal(report.rollingEvents.value, null);
-    const comparison = compare(absent, capture({ after: true }));
+    const absentLong = capture({ minutes: 60 });
+    for (const sample of absentLong.samples) delete sample.stalls;
+    const comparison = compare(absentLong, capture({ after: true, minutes: 60 }));
     assert.ok(comparison.missingEvidence.some(item => item.includes('Rolling stall-event arrays')));
     assert.equal(comparison.verdict, 'PASS', 'absent optional rolling events do not make otherwise valid evidence inconsistent');
 
@@ -2674,7 +2786,7 @@ test('keeps cumulative stall rate but marks absent rolling-event samples unavail
     assert.equal(rolling.rollingEvents.recentEventsAreCapped, null);
 });
 
-test('uses exact quarter boundaries and arithmetic medians for RSS trend', () => {
+test('uses inclusive quarter boundaries and nearest-rank medians for RSS trend', () => {
     const data = capture();
     data.samples = data.samples.slice(0, 9);
     data.window.to = iso(480);
@@ -2686,12 +2798,12 @@ test('uses exact quarter boundaries and arithmetic medians for RSS trend', () =>
     [100, 200, 1000, 300, 400, 500, 600, 700, 800].forEach((value, i) => {
         data.samples[i].rssBytes = value;
     });
-    assert.deepEqual(analyzeCapture(data).rss.quarterMediansBytes, [150, 650, 450, 700]);
+    assert.deepEqual(analyzeCapture(data).rss.quarterMediansBytes, [200, 400, 500, 700]);
     [100, 300, 150, 150, 150, 150, 150, 150, 150].forEach((value, i) => {
         data.samples[i].rssBytes = value;
     });
     const evenMedian = analyzeCapture(data).rss;
-    assert.deepEqual(evenMedian.quarterMediansBytes, [200, 150, 150, 150]);
+    assert.deepEqual(evenMedian.quarterMediansBytes, [150, 150, 150, 150]);
     assert.equal(evenMedian.sustainedGrowth, false);
 });
 
@@ -2861,13 +2973,20 @@ test('exported capture validation returns no raw window or sample metadata', () 
     assert.doesNotMatch(JSON.stringify(result), /window-secret|sample-secret/);
 });
 
-test('accepts an exact 10-percentage-point over-tier boundary but not a value outside tolerance', () => {
-    const before = capture();
-    before.window.overTierSeconds = 240;
-    const onBoundary = capture({ after: true });
-    onBoundary.window.overTierSeconds = 180;
-    assert.equal(compare(before, onBoundary).matching.checks.overTierWithinTolerance, true);
+test('matches over-tier fractions by relative tolerance and treats zero as matching only zero', () => {
+    const equal = compare(capture(), capture({ after: true }));
+    assert.equal(equal.matching.checks.overTierWithinTolerance, true);
+    assert.equal(equal.matching.differences.overTierFractionRelative, 0);
+
+    const within = capture({ after: true });
+    within.window.overTierSeconds = 63;
+    assert.equal(compare(capture(), within).matching.checks.overTierWithinTolerance, true);
+
+    const zero = capture();
+    zero.window.overTierSeconds = 0;
+    assert.equal(compare(zero, capture({ after: true })).matching.checks.overTierWithinTolerance, false);
+
     const outside = capture({ after: true });
-    outside.window.overTierSeconds = 179.999;
-    assert.equal(compare(before, outside).matching.checks.overTierWithinTolerance, false);
+    outside.window.overTierSeconds = 68;
+    assert.equal(compare(capture(), outside).matching.checks.overTierWithinTolerance, false);
 });

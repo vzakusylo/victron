@@ -2,6 +2,8 @@
 
 const fs = require('node:fs');
 const { TextDecoder } = require('node:util');
+const evidenceSchema = require('../gx/evidence-schema');
+const { rssEvidence } = require('../gx/verify-ledger');
 
 const MAX_CAPTURE_BYTES = 16 * 1024 * 1024;
 const MAX_GAP_SECONDS = 15 * 60;
@@ -15,6 +17,13 @@ const MAX_JSON_DEPTH = 64;
 const MAX_JSON_TOKENS = 4000000;
 const MAX_JSON_CONTAINERS = 200000;
 const REQUIRED_FLAGS = ['grid-stage-timing', 'perf-output-stage-reuse'];
+const ACCEPTANCE_REQUIRED_CRITERIA = Object.freeze([
+    'syncImprovementAtLeast10Percent', 'controlIntervalP95NoWorse', 'noSustainedRssGrowth'
+]);
+const DIAGNOSTIC_ONLY_METRICS = Object.freeze([
+    'controller.executionMs', 'controller.meanSyncMsPerCall', 'eventLoop.delay',
+    'eventLoop.stalls', 'cpu', 'nodeErrors', 'encoder'
+]);
 const reportInternals = new WeakMap();
 const DELTA_COUNTERS = [
     ['controller.calls', sample => sample.controller?.calls],
@@ -248,12 +257,6 @@ function percentiles(values, probabilities) {
 
 function percentile(values, p) {
     return percentiles(values, [p])?.[0] ?? null;
-}
-
-function median(values) {
-    const sorted = [...values].sort((a, b) => a - b);
-    const middle = Math.floor(sorted.length / 2);
-    return sorted.length % 2 ? sorted[middle] : sorted[middle - 1] / 2 + sorted[middle] / 2;
 }
 
 function maximum(values) {
@@ -1889,17 +1892,17 @@ function delta(counters, name) {
 }
 
 function rssTrend(samples, first, last) {
-    if (samples.length < 4) return null;
+    if (samples.length < 4 || last <= first) return null;
     const span = last - first;
-    const medians = [[], [], [], []];
-    for (const sample of samples) {
-        const section = Math.min(3, Math.floor(4 * (sample.at - first) / span));
-        medians[section].push(sample.rssBytes);
-    }
-    if (medians.some(rows => !rows.length)) return null;
-    const quarterMedians = medians.map(median);
-    return { quarterMediansBytes: quarterMedians, sustainedGrowth: quarterMedians[2] > quarterMedians[0] &&
-        quarterMedians[3] > quarterMedians[0] };
+    const quarterMedians = Array.from({ length: 4 }, (_, quarter) => {
+        const start = first + quarter * span / 4;
+        const end = first + (quarter + 1) * span / 4;
+        return percentile(samples.filter(sample => sample.at >= start && sample.at <= end)
+            .map(sample => sample.rssBytes), 0.5);
+    });
+    if (quarterMedians.some(value => value === null)) return null;
+    return { quarterMediansBytes: quarterMedians, sustainedGrowth: Math.min(quarterMedians[2], quarterMedians[3]) >
+        quarterMedians[0] };
 }
 
 function rollingStallDelayMs(stalls) {
@@ -1932,6 +1935,9 @@ function analyzeCapture(capture) {
     const loopSamples = events.eventLoopDelayMs;
     const controllerPercentiles = ctrlSamples?.length ? percentiles(ctrlSamples, [0.5, 0.95, 0.99]) : null;
     const cpuReady = cpuTotal > 0 && cpuIdle !== null && cpuIdle <= cpuTotal;
+    const rssRows = data.pollSamples.map(sample => ({ at: sample.at, pid: sample.pid, since: sample.since,
+        memoryUsage: { rss: sample.rssBytes } }));
+    const rssAcceptanceEvidence = rssEvidence(rssRows, data.pollSamples[0].at, data.pollSamples.at(-1).at);
     const rss = rssTrend(data.pollSamples, data.pollSamples[0].at, data.pollSamples.at(-1).at);
     const initialControllerCalls = data.samples[0].controller?.calls ?? null;
     const controlIntervalSamplesExpected = calls === null || calls === 0 ? null :
@@ -2034,7 +2040,8 @@ function analyzeCapture(capture) {
         cpu: cpuReady ? metric(round(100 * (cpuTotal - cpuIdle) / cpuTotal)) :
             metric(null, 'Cumulative host CPU totalTicks and idleTicks deltas over the same window.'),
         rss: rss ? { status: 'available', quarterMediansBytes: rss.quarterMediansBytes,
-            sustainedGrowth: rss.sustainedGrowth, samples: data.pollSamples.length } :
+            sustainedGrowth: rss.sustainedGrowth, acceptanceCoverage: rssAcceptanceEvidence.valid ? 'complete' : 'insufficient',
+            samples: data.pollSamples.length } :
             metric(null, 'At least four process-consistent RSS samples spanning all four quarters.'),
         nodeErrors: {
             status: nodeErrorsAvailable ? nodeErrors !== null && fatalErrors !== null ? 'available' : 'partially-available' : 'unavailable',
@@ -2098,6 +2105,7 @@ function analyzeCapture(capture) {
         controllerSyncEvidenceConsistent: data.controllerSyncEvidenceConsistent,
         encoderSyncEvidenceConsistent: data.encoderSyncEvidenceConsistent,
         controlIntervalP95Ms,
+        rssAcceptanceEvidenceValid: rssAcceptanceEvidence.valid,
         workloadScopeMatchesSamples
     });
     return report;
@@ -2106,6 +2114,17 @@ function analyzeCapture(capture) {
 function relativeDifference(a, b) {
     if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
     return a === 0 ? (b === 0 ? 0 : Infinity) : Math.abs(a - b) / Math.abs(a);
+}
+
+function maximumRelativeDifference(a, b) {
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+    const maximumValue = Math.max(a, b);
+    return maximumValue === 0 ? 0 : Math.abs(a - b) / maximumValue;
+}
+
+function relativelyComparable(a, b, tolerance) {
+    return Number.isFinite(a) && Number.isFinite(b) &&
+        Math.abs(a - b) <= tolerance * Math.max(a, b);
 }
 
 function relativeFractionDifference(aNumerator, aDenominator, bNumerator, bDenominator) {
@@ -2184,7 +2203,7 @@ function compareCaptures(beforeCapture, afterCapture) {
     beforeRaw = before && reportInternals.get(before);
     afterRaw = after && reportInternals.get(after);
     const match = { status: 'INCONCLUSIVE', checks: {}, tolerances: {
-        durationRelative: 0.10, callsPerSecondRelative: 0.10, overTierFractionAbsolute: 0.10,
+        durationRelative: 0.10, callsPerSecondRelative: 0.10, overTierFractionRelative: 0.10,
         viewerFractionRelative: 0.10, overTierCoverage: 0.90, sampleCoverage: 0.90
     } };
     if (before && after) {
@@ -2198,7 +2217,7 @@ function compareCaptures(beforeCapture, afterCapture) {
         const viewerDiff = !workloadScopesMatch ? null : relativeFractionDifference(a.viewerSeconds, beforeRaw.measuredSeconds,
             b.viewerSeconds, afterRaw.measuredSeconds);
         const tierDiff = !workloadScopesMatch || beforeRaw.overTierFraction === null || afterRaw.overTierFraction === null
-            ? null : Math.abs(beforeRaw.overTierFraction - afterRaw.overTierFraction);
+            ? null : maximumRelativeDifference(beforeRaw.overTierFraction, afterRaw.overTierFraction);
         const endpointRevisions = new Set([a.revision.sha, b.revision.sha]);
         const reportedIntervening = [...(a.interveningRevisions || []), ...(b.interveningRevisions || [])];
         const contradictoryIntervening = [...new Set(reportedIntervening.filter(sha => endpointRevisions.has(sha)))].sort();
@@ -2224,7 +2243,7 @@ function compareCaptures(beforeCapture, afterCapture) {
             callsPerSecondWithinTolerance: callsA > 0 && callsB > 0 && callDiff !== null &&
                 withinTolerance(callDiff, match.tolerances.callsPerSecondRelative),
             overTierWithinTolerance: tierDiff === null ? null :
-                withinTolerance(tierDiff, match.tolerances.overTierFractionAbsolute),
+                relativelyComparable(beforeRaw.overTierFraction, afterRaw.overTierFraction, match.tolerances.overTierFractionRelative),
             overTierCoverage: atLeastThreshold(beforeRaw.overTierCoverageFraction, match.tolerances.overTierCoverage) &&
                 atLeastThreshold(afterRaw.overTierCoverageFraction, match.tolerances.overTierCoverage) &&
                 atLeastThreshold(beforeRaw.sampleCoverage, match.tolerances.sampleCoverage) &&
@@ -2246,7 +2265,7 @@ function compareCaptures(beforeCapture, afterCapture) {
         match.differences = {
             durationRelative: round(durationDiff), measuredDurationRelative: round(measuredDurationDiff),
             callsPerSecondRelative: round(callDiff),
-            viewerFractionRelative: round(viewerDiff), overTierFractionAbsolute: round(tierDiff)
+            viewerFractionRelative: round(viewerDiff), overTierFractionRelative: round(tierDiff)
         };
         const hasInterveningList = Array.isArray(a.interveningRevisions) || Array.isArray(b.interveningRevisions);
         const explicitlyIntervening = [...new Set(reportedIntervening)].sort();
@@ -2272,11 +2291,12 @@ function compareCaptures(beforeCapture, afterCapture) {
         syncImprovementAtLeast10Percent: beforeRaw?.syncMs !== null && beforeRaw?.syncMs !== undefined &&
             afterRaw?.syncMs !== null && afterRaw?.syncMs !== undefined ? improvesByAtLeastTenPercent(beforeRaw.syncMs,
                 afterRaw.syncMs, beforeRaw.measuredSeconds, afterRaw.measuredSeconds) : null,
-        controlIntervalP95NoWorse: typeof intervalBefore === 'number' && typeof intervalAfter === 'number'
+        controlIntervalP95NoWorse: evidenceSchema.cadence(intervalBefore) && evidenceSchema.cadence(intervalAfter)
             ? intervalAfter <= intervalBefore : null,
-        noSustainedRssGrowth: typeof rssAfter === 'boolean' ? !rssAfter : null
+        noSustainedRssGrowth: beforeRaw?.rssAcceptanceEvidenceValid === true &&
+            afterRaw?.rssAcceptanceEvidenceValid === true && typeof rssAfter === 'boolean' ? !rssAfter : null
     };
-    const complete = Object.values(criteria).every(value => value !== null);
+    const complete = ACCEPTANCE_REQUIRED_CRITERIA.every(name => criteria[name] !== null);
     const verdict = match.status === 'MATCHED' && complete
         ? Object.values(criteria).every(Boolean) ? 'PASS' : 'FAIL' : 'INCONCLUSIVE';
     const missing = new Set();
@@ -2300,6 +2320,9 @@ function compareCaptures(beforeCapture, afterCapture) {
     if (before && after && !match.checks.workloadScopeMatchesMeasuredSamples) {
         missing.add('Viewer and over-tier totals measured over the first-to-last performance sample interval.');
     }
+    if (beforeRaw && afterRaw && (!beforeRaw.rssAcceptanceEvidenceValid || !afterRaw.rssAcceptanceEvidenceValid)) {
+        missing.add('At least 60 minutes of process-consistent RSS observations in both windows.');
+    }
     if (beforeRaw?.syncMs === 0) missing.add('Positive before-window node 01 sync ms/s denominator.');
     return {
         schemaVersion: 1,
@@ -2309,6 +2332,7 @@ function compareCaptures(beforeCapture, afterCapture) {
         windows: { before: before || null, after: after || null },
         acceptance: { syncImprovementPct: metric(improvement === null ? null : round(improvement),
             'Valid matched node 01 sync measurements whose relative improvement is representable as a finite percentage.'),
+        metricClasses: { required: ACCEPTANCE_REQUIRED_CRITERIA, diagnosticOnly: DIAGNOSTIC_ONLY_METRICS },
         criteria, status: verdict },
         causalAttribution: 'Not established by this comparison. Different revisions and listed or unknown intervening changes prevent attributing any difference solely to #298.',
         missingEvidence: [...missing].sort()

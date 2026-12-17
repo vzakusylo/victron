@@ -156,9 +156,10 @@ All rates use actual elapsed seconds between the first and last valid performanc
 duration or a nominal sampling interval. Calls/s and sync ms/s use cumulative endpoint deltas; mean sync ms/call is
 the sync-ms delta divided by call delta. Encoder ms/publication and encoder ms/s are separate from Node 01 totals.
 CPU busy percentage is `100 × (delta total ticks − delta idle ticks) / delta total ticks`; each adjacent CPU counter
-interval must also have idle ticks no greater than total ticks. RSS trend uses the arithmetic median RSS in each
-quarter of the span between the first and last poll representatives and is sustained when both final-quarter medians
-exceed the first-quarter median. Error and stall rates use cumulative deltas; available error and fatal counters are
+interval must also have idle ticks no greater than total ticks. RSS trend uses nearest-rank medians in each inclusive
+quarter of the span between the first and last poll representatives. RSS growth is `min(Q3, Q4) - Q1`; acceptance
+requires at least 60 minutes of process-consistent RSS observations in both windows. Error and stall rates use
+cumulative deltas; available error and fatal counters are
 reported independently. Rolling stall events are deduplicated and counted only when their delay exceeds one second;
 if their distinct in-window count exceeds the `stallCount` delta in any adjacent-snapshot interval, the stall metric
 is marked inconsistent.
@@ -189,9 +190,9 @@ sample timestamps; otherwise workload matching is INCONCLUSIVE because activity 
 performance span, and workload differences/tolerance checks are unavailable. Both windows need verified flag history
 with `grid-stage-timing` OFF, identical complete flag maps and hour-budget mode, declared durations and measured
 elapsed spans within 10% relative, controller calls/s within 10% relative, viewer-active fractions within 10% relative,
-over-tier fractions within 10 percentage
-points, and at least 90% over-tier coverage. Zero viewer activity must match zero exactly; positive viewer fractions
-are compared without first dividing them into potentially underflowing fractions. The
+over-tier fractions within 10% relative, and at least 90% over-tier coverage. Over-tier fractions use the relative tolerance
+`abs(before - after) <= 0.1 × max(before, after)`; zero matches only zero. Zero viewer activity must match zero
+exactly; positive viewer fractions are compared without first dividing them into potentially underflowing fractions. The
 pre-#298 baseline is compared with a later revision; this cannot establish causal attribution to #298. The output
 lists known intervening revisions reported by either window and confounders rather than assuming they had no effect.
 The report's `verificationModel: "exporter-attested"` label is explicit: the comparator checks declared attestation
@@ -200,11 +201,20 @@ individual performance poll. That source-level association remains the exporter'
 Full flag maps are compared internally, but output includes only the two allowlisted flag IDs to avoid leaking
 arbitrary input keys.
 
-Acceptance is **PASS** only when the windows match, Node 01 sync ms per actual wall-second improves by at least 10%,
-control interval p95 is no worse, and after-window RSS has no sustained growth. Improvement is calculated from
+Acceptance-required metrics are Node 01 sync ms per actual wall-second, control interval p95, and sustained RSS
+growth. The p95 in each window must satisfy the verifier's cadence range `(0, 10,000]` ms. RSS must be valid and
+span at least 60 minutes in both windows; its acceptance decision uses the same process-consistent evidence and
+quarter calculation as `tools/gx/verify-ledger.js`. **PASS** requires matched windows, at least 10% sync-cost
+improvement, no worse control interval p95, and no after-window RSS growth. Improvement is calculated from
 unrounded measurements as `100 × (before − after) / before`; the inclusive threshold uses cross-products with a
-machine-precision-only margin. RSS samples exactly on quarter boundaries belong to the following quarter, and
-even-sized quarter medians average their two middle values. Encoder publication count and ms/s remain available
+machine-precision-only margin. RSS observations on a quarter boundary belong to both adjacent quarters, and
+nearest-rank median is `sorted[ceil(0.5 × n) − 1]`.
+
+Controller execution distributions, raw call counts and mean sync per call, event-loop delay and stall diagnostics, CPU,
+node-error/fatal counts, and encoder metrics are diagnostic-only; their absence does not block an otherwise supported
+acceptance decision. Controller calls/s remains required workload-matching evidence. Missing required evidence is
+**INCONCLUSIVE**. Missing diagnostic-only evidence remains
+`unavailable` with a null value and never counts as a pass or zero. Encoder publication count and ms/s remain available
 when both deltas are known to be zero; ms/publication is then unavailable because its denominator is zero.
 **FAIL** requires complete, matched evidence for a
 failed criterion; missing or incomparable evidence is **INCONCLUSIVE**. A zero/nonpositive before sync rate cannot
