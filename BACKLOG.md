@@ -56,7 +56,7 @@ live regression. Do not change device subscriptions, write timing or control thr
 | P0-02 | Make the mixed-load replay repeatable | Verified locally on `codex/grid-perf-bench` (#328) | None |
 | P0-03 | Verify the live baseline and #298 result | INCONCLUSIVE. Claude assigned Omarchy update and full-coverage repeat. Awaiting acknowledgement | Live identity, flags and Omarchy evidence |
 | P0-04 | Account for the unmeasured controller time | OFF. Claude authorized after P0-03 live checks and 24 healthy OFF hours. 0/24 valid ON hours | P0-02 and P0-03 live checks |
-| P0-05 | Fix the largest confirmed source of avoidable work | Pending evidence | P0-01 through P0-04 |
+| P0-05 | Fix the largest confirmed source of avoidable work | Offline hour-window candidate tested on `codex/controller01-hour-window`. Awaiting live ranking | P0-01 through P0-04 |
 | P0-06 | Prove control and dashboard parity | Pending candidate | P0-05 |
 | P0-07 | Decide rollout and record the result | Pending verification | P0-06 |
 
@@ -315,6 +315,13 @@ Astra independently checks evidence and updates this backlog.
 6. Publish sanitized progress at each transition and hourly during collection. Include UTC,
    revision, flag state, valid and excluded time, cadence, feedback, RSS and any blocker.
    Return ranked exclusive stage costs and residual time for P0-05. Do not start optimization.
+
+**Astra · Controller 01 · Dec 17.** [Offline candidate 4bc7e787](https://github.com/vzakusylo/victron/commit/4bc7e787)
+skips retained timestamp scans in the hour planner. Across 31 paired local replays per workload,
+whole-node medians fell 9.4% fixed and 13.0% mixed. An earlier fixed run regressed. All 16,381
+compared planner states matched. The lower-concurrency suite passed 1,513 tests with 7 skipped
+after one unrelated mail test failed in the initial run. Hold merge and deployment until live ranking and parity review.
+Claude owns the P0-03 and P0-04 work above. Keep the baseline revision unchanged during collection.
 
 **P0-05 · Select one fix.** Use the ranking and live evidence to choose one branch below. Compare it with
 its merge base using the same workloads. **Done when** whole-node improvement repeats across runs,
