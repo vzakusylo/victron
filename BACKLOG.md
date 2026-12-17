@@ -54,7 +54,7 @@ live regression. Do not change device subscriptions, write timing or control thr
 |---|---|---|---|
 | P0-01 | Repair the chart benchmark | Verified locally on `codex/grid-perf-bench` (#328) | None |
 | P0-02 | Make the mixed-load replay repeatable | Verified locally on `codex/grid-perf-bench` (#328) | None |
-| P0-03 | Verify the live baseline and #298 result | INCONCLUSIVE. Recovered d#312, but workloads differ and historical cadence is missing | Live identity, flags and Omarchy evidence |
+| P0-03 | Verify the live baseline and #298 result | INCONCLUSIVE. 8/8 captures, 5/8 setpoint checks passed. Historical workloads differ | Live identity, flags and Omarchy evidence |
 | P0-04 | Account for the unmeasured controller time | Default-OFF timers merged in #328 (d#330). Trial paused before OFF baseline and 24 h ON collection | P0-02 |
 | P0-05 | Fix the largest confirmed source of avoidable work | Pending evidence | P0-01 through P0-04 |
 | P0-06 | Prove control and dashboard parity | Pending candidate | P0-05 |
@@ -162,7 +162,7 @@ Do not infer either from grid sample spacing. The 9.47% observation cannot estab
 with full coverage, and seek contemporaneous viewer, mode, flag and decision records for Dec 12.
 If unavailable, retain INCONCLUSIVE. Keep P0-04 paused and avoid production rollbacks.
 
-**P0-03 follow-up · Dec 17 · in progress on `codex/p003-verifier`.** Codex owns transport
+**P0-03 follow-up · Dec 17 · verified on `codex/p003-verifier`.** Codex owns transport
 diagnostics, bounded recovery, fresh GX measurements and this PR. Omarchy had intermittent
 read-only capture failures followed by successful reads. At 13:45 UTC the live stamp was
 e3cff116 while the verifier still referenced 79231026. Keep the revision check strict.
@@ -190,30 +190,34 @@ For the longer 00:02–09:32 UTC window, first-to-last quarter medians rose 3.76
 2.13 MiB for external memory and 2.19 MiB for array buffers (part of external). These measures
 overlap and cannot establish a leak. The fresh Omarchy repeat started at 14:01 UTC with P0-04 OFF.
 
-**P0-03 checkpoint · Dec 17, 15:01 UTC.** Seven of eight scheduled polls completed on
-the isolated Omarchy verifier. All seven returned cadence readings without retries or missing
-capture inputs. Setpoint checks warned at 14:21 and 15:01 UTC. Feedback coverage is incomplete.
-Await the final archive for controller timing and RSS. The separate scheduled verifier reported
-INCONCLUSIVE at 15:00 UTC. The RSS worker branch remains at 721bc867 with six tests passing
-and no published follow-up or PR. Verifier parity and the i#188 conflict remain open.
+**Final P0-03 repeat · Dec 17, 14:01:10–15:11:18 UTC · e3cff116 · d#330 · i#187.**
+The isolated i#188 verifier completed all eight polls without transport retries or missing
+capture inputs. Revision, flags and cadence passed at each poll. Seven performance snapshots
+covered 3,600.774 seconds of counter deltas. The ledger accepted timing, cadence and RSS
+coverage and reported no malformed inputs.
 
-**Herdr implementation brief · Astra 6.3 review · Dec 17 · changes requested.**
-Astra coordinates and reviews. The RSS worker owns `p003-rss-investigation` and the following
-implementation. All six tests at `721bc867` passed independently. No worker PR was open at review.
+| Measurement | Result |
+|---|---:|
+| Node 01 synchronous time | 61.460 ms/s |
+| Node 01 calls | 3.778/s |
+| Output stage | 5.713 ms/call |
+| Decision interval p95 across polls | 2,987 ms |
+| Over-tier summary fraction | 4.38% |
+| Sustained RSS growth in this window | 0 MiB |
 
-1. Preserve exploratory component trends. Add a separately named verifier-compatible sustained
-   RSS result in `tools/gx/memory-components.js`. Match `rssEvidence` in `tools/gx/verify-ledger.js`
-   on identical windows. Use its inclusive quarter boundaries, nearest-rank medians and
-   max(0, min(Q3, Q4) − Q1). The current averaged median and Q4 − Q1 describe a different quantity.
-2. Test even sample counts, exact quarter boundaries, a Q4-only spike, missing quarters,
-   short segments, PID reuse and gaps. Compare against `observe` on the same synthetic inputs.
-   Missing coverage must stay inconclusive. Avoid double counting array buffers within external memory.
-3. Return the command, sanitized aggregate output and coverage for Dec 17 00:02:00.042–09:32:08.062 UTC
-   (5.33 MiB sustained growth) and 04:00–06:00 UTC (zero). Report uncertainty and any differences.
-   Keep raw evidence private. Do not change production, services, flags or verifier thresholds.
-4. Push the worker branch for Astra review. Both branches currently claim i#188. After the verifier
-   PR merges, rebase on master, preserve its ledger and regenerate one infrastructure bump.
-   Open the worker PR only after the preceding PR closes. Report commit, tests and remaining blockers.
+**Setpoint coverage remains incomplete.** Five checks passed. Warnings at 14:21, 15:01 and
+15:11 UTC invalidate feedback coverage despite zero recorded failures. The repeat retained
+levels only. This short window cannot rule out longer-term growth or establish #298 acceptance.
+
+**Herdr review · Dec 17.** Worker commit bdcfd12f on `p003-rss-investigation` aligns RSS
+quarter boundaries and median selection. All nine worker tests passed independently. Before
+opening a separate PR, rebase after the verifier merge, preserve i#188, regenerate the next
+infrastructure bump and show agreement on sanitized long and short windows.
+
+**Claude next · setpoint evidence.** Reproduce the warnings using sanitized fixtures.
+Capture safe reason codes for pending, superseded, unavailable, stale and mismatched reads.
+Test changed writes, read failures and controller faults. Preserve WARN and FAIL semantics.
+Require a continuous repeat with full feedback coverage before claiming success. Keep P0-04 OFF.
 
 **P0-04 · PERF-BLOCK-TIMING follow-up.** Use `lib/grid/perf-blocks.js` to measure admission and early
 returns in `lib/grid/inputs.js` and the decision in `lib/grid/decision-stage.js`. Start in the replay.
