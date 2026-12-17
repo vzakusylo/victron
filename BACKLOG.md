@@ -162,6 +162,19 @@ Do not infer either from grid sample spacing. The 9.47% observation cannot estab
 with full coverage, and seek contemporaneous viewer, mode, flag and decision records for Dec 12.
 If unavailable, retain INCONCLUSIVE. Keep P0-04 paused and avoid production rollbacks.
 
+**P0-03 follow-up · Dec 17 · in progress on `codex/p003-verifier`.** Codex owns transport
+diagnostics, bounded recovery, fresh GX measurements and this PR. Omarchy had intermittent
+read-only capture failures followed by successful reads. At 13:45 UTC the live stamp was
+e3cff116 while the verifier still referenced 79231026. Keep the revision check strict.
+
+**Claude brief · P0-03 RSS investigation.** Work offline in a separate branch. Inspect
+`tools/gx/memory-trend.js` and `tools/gx/verify-ledger.js` against sanitized performance data.
+Compare RSS, heap used, external and array buffer minima per process epoch. Separate deploy
+and restart boundaries, exclude warm-up, and report which component tracks the 5.33 MiB rise.
+Return a reproducible analysis, tests for resets and gaps, and a recommendation. Leave live GX,
+Omarchy services, feature flags, verifier transport and this backlog to Codex. Wait for this PR
+to merge before opening another.
+
 **P0-04 · PERF-BLOCK-TIMING follow-up.** Use `lib/grid/perf-blocks.js` to measure admission and early
 returns in `lib/grid/inputs.js` and the decision in `lib/grid/decision-stage.js`. Start in the replay.
 Count each interval once, including nested tracking and hour planning. Test enabled and disabled tracing
