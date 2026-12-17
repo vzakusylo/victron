@@ -280,6 +280,15 @@ second-tick orchestration or decision time separately. The 19:30 UTC Omarchy qui
 No live changes made. A controlled instrumented capture is needed before attributing the residual or
 choosing a P0-05 change. Keep offline timing results separate.
 
+**Live collection · grid-stage-timing** — 2026-12-16, 21:32 UTC. All five required checks passed on #328 (`c58415b1`). Merged to master as da2defa0. GX scenarios passed. The [GX deployment](https://github.com/vzakusylo/victron/actions/runs/49910276946) apply step passed. Post-deploy health monitoring started. Trial paused before the OFF baseline. 0 verified ON hours.
+Local build d#330 · i#187 after rebasing on #327 passed 1,492 tests with seven skips, zero failures, plus flow, flag and
+infrastructure checks. The built node now supplies the replay timers directly. OFF and ON runs matched
+command and state traces. The JSONL writer and interval reader passed an integration test. The collector
+rejects counter resets, gaps over 15 minutes and intervals where admission plus early returns do not
+match all calls. These are local results. No ON time can be inferred from historical samples.
+Test GX image setup failed before scenarios on Docker Hub 429 and rejected hosted runner credentials.
+#328 uses a job-local Docker configuration for public image builds and scenario pulls without changing test selection.
+
 **Claude handoff · P0-03 then P0-04 · Dec 17, 19:43 UTC.** Awaiting acknowledgement.
 Omarchy still runs e3cff116. The 19:30 UTC quick report identifies GX 7fdfb5d4, timing OFF
 and a setpoint WARN without a reason. No ON time credited. Claude owns live operations.
