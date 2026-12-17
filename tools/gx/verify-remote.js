@@ -136,22 +136,30 @@ print(json.dumps([float(bus.get_object(n, '/Connected', introspect=False).GetVal
             await get('write', readWrite);
             // Allow an in-flight ESS read-back to settle. Never substitute a later command.
             const initial = runtime.write;
-            if (initial?.phase === 'pending' && Number.isFinite(initial.sent) && Number.isFinite(initial.value) &&
+            if ((initial?.phase === 'pending' || initial?.phase === 'reading') && Number.isFinite(initial.sent) && Number.isFinite(initial.value) &&
                 (initial.fault === undefined || initial.fault === false)) {
-                for (let i = 0; i < 4; i++) {
+                // The read is requested after 4 s, then consumed on a later controller tick.
+                for (let i = 0; i < 8; i++) {
                     await wait(1000);
                     const next = await readWrite().catch(() => null);
                     if (next?.phase === 'failed' || next?.fault) {
                         runtime.write = next;
                         break;
                     }
-                    if (!next || next.sent !== initial.sent || next.value !== initial.value) break;
+                    if (!next || !Number.isFinite(next.sent) || !Number.isFinite(next.value)) {
+                        runtime.writeRecheckUnavailable = true;
+                        break;
+                    }
+                    if (next.sent !== initial.sent || next.value !== initial.value) {
+                        runtime.writeChanged = true;
+                        break;
+                    }
                     if (next.phase === 'verified') {
                         runtime.write = next;
                         runtime.sampledAt.write = Date.now();
                         break;
                     }
-                    if (next.phase !== 'pending') break;
+                    if (next.phase !== 'pending' && next.phase !== 'reading') break;
                 }
             }
             await get('setpoint', () => JSON.parse(execFileSync('python3', ['-c', `
@@ -191,7 +199,12 @@ print(json.dumps(float(item.GetValue(dbus_interface='com.victronenergy.BusItem',
 
 if (typeof createAdminApi === 'function') {
     capture(process.argv[2] === 'archive', createAdminApi({ getTimeoutMs: 3000 }))
-        .then(result => process.stdout.write(JSON.stringify(result)))
+        .then(result => {
+            // Compress before SSH, including on GX builds without SSH compression.
+            const gzip = require('node:zlib').createGzip({ level: 1 });
+            gzip.pipe(process.stdout);
+            gzip.end(JSON.stringify(result));
+        })
         .catch(() => { console.error('GX read-only capture failed'); process.exitCode = 1; });
 }
 

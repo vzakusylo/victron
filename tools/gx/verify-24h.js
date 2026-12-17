@@ -49,17 +49,18 @@ function captureFailure(error) {
 function captureGX(host, archive, run = execFileSync) {
     if (!/^(?:[\w.-]+@)?[\w.:%[\]-]+$/.test(host || '') || host.startsWith('-')) throw new Error('Invalid GX SSH alias');
     const script = source('admin-api.js') + '\n' + source('verify-remote.js');
-    const args = ['-T', '-C', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+    const args = ['-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
         '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=4',
         '--', host, archive ? 'node - archive' : 'node -'];
     // A failed stream is discarded. Keep both attempts inside the monitor's capture budget.
-    const deadline = performance.now() + 90000;
+    // A daily capture transfers several days of evidence. Stay below the 180 s clock check.
+    const deadline = performance.now() + (archive ? 165000 : 90000);
     let retry;
     for (;;) {
         let output;
         try {
             output = run('ssh', args, {
-                input: script, encoding: 'utf8', timeout: Math.max(1, Math.floor(deadline - performance.now())),
+                input: Buffer.from(script), timeout: Math.max(1, Math.floor(deadline - performance.now())),
                 maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe']
             });
         } catch (error) {
@@ -71,7 +72,7 @@ function captureGX(host, archive, run = execFileSync) {
             // Never forward the SSH command, stderr or partial telemetry into reports.
             throw Object.assign(new Error('GX capture failed'), { code });
         }
-        const capture = JSON.parse(output);
+        const capture = JSON.parse(gunzipSync(output, { maxOutputLength: 64 * 1024 * 1024 }).toString('utf8'));
         if (retry) capture.transportRetry = retry;
         return capture;
     }

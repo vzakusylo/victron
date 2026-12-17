@@ -1,5 +1,5 @@
 {
-  "i": 190,
+  "i": 191,
   "changes": [
     {
       "i": 1,
@@ -1140,6 +1140,12 @@
       "date": "2026-12-17",
       "pr": null,
       "what": "Persist sanitized setpoint reason codes in verifier reports and ledger"
+    },
+    {
+      "i": 191,
+      "date": "2026-12-17",
+      "pr": null,
+      "what": "Bound ESS confirmation and compress GX verification snapshots"
     }
   ]
 }

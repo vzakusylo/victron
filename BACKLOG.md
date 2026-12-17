@@ -219,6 +219,20 @@ Capture safe reason codes for pending, superseded, unavailable, stale and mismat
 Test changed writes, read failures and controller faults. Preserve WARN and FAIL semantics.
 Require a continuous repeat with full feedback coverage before claiming success. Keep P0-04 OFF.
 
+**P0-03 · Dec 17, 20:55 UTC · verifier i#191 on `codex/p003-feedback-window`.**
+Updated Omarchy from e3cff116 to 7fdfb5d4 under the service lock. Both timers active.
+Live ESS feedback was pending at 4.67 s, reading at 5.80 s and verified at 6.86 s.
+The verifier waited only four seconds and stopped on reading. Follow the same command
+for up to eight one-second rechecks. A changed write is superseded, never a confirmation.
+Retain failed, missing and stale evidence. Use gzip for the SSH payload. Quick timeout
+remains 90 s. A daily transfer needed 149 s, so allow 165 s within the 180 s clock check.
+
+46 focused tests passed. Isolated quick and daily captures recorded superseded commands.
+A separate quick check verified its command (2,088 ms cadence p95). Device connectivity
+errors, incomplete log coverage, load warnings and feedback gaps still block readiness.
+Keep grid-stage-timing OFF until a healthy daily ledger and fresh quick PASS. Historical
+#298 remains INCONCLUSIVE. No baseline or trial credit for missing evidence.
+
 **P0-04 · PERF-BLOCK-TIMING follow-up.** Use `lib/grid/perf-blocks.js` to measure admission and early
 returns in `lib/grid/inputs.js` and the decision in `lib/grid/decision-stage.js`. Start in the replay.
 Count each interval once, including nested tracking and hour planning. Test enabled and disabled tracing
