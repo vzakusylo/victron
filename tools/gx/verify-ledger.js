@@ -8,6 +8,8 @@ const { parsePerf } = require('./verify-24h');
 const DAY = 86400000;
 const MIN = 60000;
 const valid = schema.nonnegative;
+const SETPOINT_REASONS = new Set(['pending', 'superseded', 'stale', 'unavailable', 'mismatched',
+    'controller-fault', 'pre-apply', 'predates-write', 'apply-time-unknown', 'invalid-feedback']);
 const quantile = (values, p) => values.length ? [...values].sort((a, b) => a - b)[Math.ceil(p * values.length) - 1] : null;
 const sampled = (rows, start, end, gap) => rows.length > 0 &&
     [start, ...rows.map(row => row.at), end].every((at, i, all) => !i || (at >= all[i - 1] && at - all[i - 1] <= gap));
@@ -151,6 +153,18 @@ function makeLedger({ files, report, quick, registry, baselines, evidence, end }
         row.at >= feedbackStart && row.at <= report.at && row.rule === 'grid_feedback').length;
     const failureEvidence = feedbackFailures ? { metrics: { setpointFeedbackFailures: feedbackFailures } } : null;
     const polls = windowValid ? quick.filter(row => row.at >= start && row.at <= end) : [];
+    const diagnosticPolls = quick.filter(row => valid(row?.at) && row.at >= feedbackStart && row.at <= end);
+    const setpointPolls = diagnosticPolls.flatMap(row => {
+        const check = row.checks.find(item => item.id === 'setpoint');
+        if (!check) return [];
+        const reason = SETPOINT_REASONS.has(check.reason) ? check.reason :
+            check.reason === null && check.level === 'PASS' ? null : 'unknown';
+        return [{ at: row.at, level: check.level, reason }];
+    });
+    const setpointWarningsByReason = Object.fromEntries([...setpointPolls.reduce((counts, poll) => {
+        if (poll.level === 'WARN') counts.set(poll.reason, (counts.get(poll.reason) ?? 0) + 1);
+        return counts;
+    }, new Map())].sort(([a], [b]) => a.localeCompare(b)));
     const evidenceError = window?.malformed.length ? `Malformed archived evidence: ${window.malformed.join(', ')}` : null;
     const flagRows = Object.values(registry).map(flag => {
         const state = journalHealthy && confirmed ? report.flags[flag.id] : null;
@@ -208,7 +222,8 @@ function makeLedger({ files, report, quick, registry, baselines, evidence, end }
     const candidate = /^d#\d+$/.test(deploy?.d) && Number(deploy.d.slice(2)) >= 313 && encodeFlagEvidence(window) ? window : null;
     const base = stampedBaseline(encode, end) && encode.d === 'd#312' && encode.sha !== deploy?.sha &&
         encodeFlagEvidence(encode) ? encode : null;
-    return { deploy, applied: report.applied, observation: { start, end }, feedbackFailures, flagRows, gridLiveEncode: {
+    return { deploy, applied: report.applied, observation: { start, end }, feedbackFailures,
+        setpointPolls, setpointWarningsByReason, flagRows, gridLiveEncode: {
         id: 'PERF-GRIDLIVE-ENCODE', window, evidence: { ...evidence, baseline: base?.evidence ?? null }, thresholds: gridLiveChecks,
         checks: evaluateChecks(gridLiveChecks, candidate ?? (window && { ...window, sampleTimes: [] }), base),
         reason: evidenceError ?? (!candidate || !base ?

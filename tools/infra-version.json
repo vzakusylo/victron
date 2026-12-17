@@ -1,5 +1,5 @@
 {
-  "i": 189,
+  "i": 190,
   "changes": [
     {
       "i": 1,
@@ -1134,6 +1134,12 @@
       "date": "2026-12-17",
       "pr": null,
       "what": "Add RSS memory component analysis"
+    },
+    {
+      "i": 190,
+      "date": "2026-12-17",
+      "pr": null,
+      "what": "Persist sanitized setpoint reason codes in verifier reports and ledger"
     }
   ]
 }
