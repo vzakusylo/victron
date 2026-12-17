@@ -59,7 +59,7 @@ function captureGX(host, archive, run = execFileSync) {
         let output;
         try {
             output = run('ssh', args, {
-                input: script, encoding: 'buffer', timeout: Math.max(1, Math.floor(deadline - performance.now())),
+                input: Buffer.from(script), timeout: Math.max(1, Math.floor(deadline - performance.now())),
                 maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe']
             });
         } catch (error) {

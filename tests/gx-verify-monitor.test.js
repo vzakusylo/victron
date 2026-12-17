@@ -122,8 +122,8 @@ test('fake SSH and GitHub artifacts: read-only quick checks, daily archive and s
             if (sshUnavailable) throw new Error('fake SSH outage');
             assert.ok(args.includes('StrictHostKeyChecking=yes'));
             assert.match(args.at(-1), /^node -(?: archive)?$/);
-            assert.match(options.input, /api\('GET', '\/flows'\)/);
-            assert.doesNotMatch(options.input, /writeFile|renameSync|unlinkSync/);
+            assert.match(options.input.toString(), /api\('GET', '\/flows'\)/);
+            assert.doesNotMatch(options.input.toString(), /writeFile|renameSync|unlinkSync/);
             return gzipSync(JSON.stringify(capture));
         }
         if (tool === process.execPath) {
@@ -1013,8 +1013,8 @@ test('GX capture retries a lost stream once with a fresh compressed read and rec
     const lost = Object.assign(new Error('private'), { status: 255, stderr: 'Connection reset by peer', stdout: '{' });
     const result = captureGX('gx-test', true, (tool, args, options) => {
         assert.equal(tool, 'ssh');
-        assert.equal(options.encoding, 'buffer');
-        assert.match(options.input, /createGzip/);
+        assert.equal(options.encoding, undefined);
+        assert.match(options.input.toString(), /createGzip/);
         assert.ok(args.includes('StrictHostKeyChecking=yes'));
         assert.equal(args.at(-1), 'node - archive');
         assert.ok(options.timeout > 0 && options.timeout <= 90000);
