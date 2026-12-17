@@ -190,6 +190,13 @@ For the longer 00:02–09:32 UTC window, first-to-last quarter medians rose 3.76
 2.13 MiB for external memory and 2.19 MiB for array buffers (part of external). These measures
 overlap and cannot establish a leak. The fresh Omarchy repeat started at 14:01 UTC with P0-04 OFF.
 
+**P0-03 checkpoint · Dec 17, 15:01 UTC.** Seven of eight scheduled polls completed on
+the isolated Omarchy verifier. All seven returned cadence readings without retries or missing
+capture inputs. Setpoint checks warned at 14:21 and 15:01 UTC. Feedback coverage is incomplete.
+Await the final archive for controller timing and RSS. The separate scheduled verifier reported
+INCONCLUSIVE at 15:00 UTC. The RSS worker branch remains at 721bc867 with six tests passing
+and no published follow-up or PR. Verifier parity and the i#188 conflict remain open.
+
 **Herdr implementation brief · Astra 6.3 review · Dec 17 · changes requested.**
 Astra coordinates and reviews. The RSS worker owns `p003-rss-investigation` and the following
 implementation. All six tests at `721bc867` passed independently. No worker PR was open at review.
