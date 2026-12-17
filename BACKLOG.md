@@ -293,6 +293,8 @@ Test GX image setup failed before scenarios on Docker Hub 429 and rejected hoste
 
 **Dec 17 20:15 UTC · Omarchy unreachable.** LAN and alternate SSH routes timed out. The 20:15 poll, timers and current flag state cannot be independently verified. Keep activation blocked pending restored monitoring.
 
+**Dec 17 20:30 UTC · capture restored.** Omarchy and GX responded again. Both timers are active. The journal and 20:30 quick poll confirm timing OFF. The 20:15 capture failed and the 20:30 setpoint warned without a reason code on e3cff116 (cadence p95 2,094 ms). Baseline remains incomplete.
+
 **Claude handoff · P0-03 then P0-04 · Dec 17, 19:43 UTC.** Awaiting acknowledgement.
 Omarchy still runs e3cff116. The 19:30 UTC quick report identifies GX 7fdfb5d4, timing OFF
 and a setpoint WARN without a reason. No ON time credited. Claude owns live operations.
