@@ -54,7 +54,7 @@ live regression. Do not change device subscriptions, write timing or control thr
 |---|---|---|---|
 | P0-01 | Repair the chart benchmark | Verified locally on `codex/grid-perf-bench` (#328) | None |
 | P0-02 | Make the mixed-load replay repeatable | Verified locally on `codex/grid-perf-bench` (#328) | None |
-| P0-03 | Verify the live baseline and #298 result | INCONCLUSIVE. Omarchy upgraded. Codex testing read-back timing and full coverage | Live identity, flags and Omarchy evidence |
+| P0-03 | Verify the live baseline and #298 result | INCONCLUSIVE. Omarchy upgraded. i#191 installed. Awaiting healthy OFF evidence | Live identity, flags and Omarchy evidence |
 | P0-04 | Account for the unmeasured controller time | OFF. Codex authorized after P0-03 live checks and 24 healthy OFF hours. 0/24 valid ON hours | P0-02 and P0-03 live checks |
 | P0-05 | Fix the largest confirmed source of avoidable work | Offline hour-window candidate tested on `codex/controller01-hour-window`. Awaiting live ranking | P0-01 through P0-04 |
 | P0-06 | Prove control and dashboard parity | Pending candidate | P0-05 |
@@ -216,30 +216,19 @@ lock. Both timers active. All 45 host verifier, schema and RSS tests passed. A r
 command. The four-second recheck can end early. Testing a bounded fix on
 `codex/p003-feedback-window`. The independent quick probe timed out. No ON time credited.
 
-**Prior assignment · superseded by Codex takeover, Dec 17 19:40 UTC.**
-Verifier recovery (#331), RSS analysis (#332) and sanitized setpoint diagnostics (#333)
-merged in order. GX reports 7fdfb5d4. The clean Omarchy service checkout still runs e3cff116.
-Both timers are active. Of eight polls ending 19:30 UTC, three setpoints passed and five
-warned without reason codes. No transport failures appeared in those polls.
+**P0-03 · 21:10 UTC Dec 17.** [#334](https://github.com/vzakusylo/victron/pull/334)
+passed all five required checks. Installed master 790dee87 (i#191) on Omarchy under the
+service lock. Both timers active and 46 host tests passed. Prior SHA 7fdfb5d4. A 149 s
+daily capture now fits a 165 s budget. Superseded and missing writes remain warnings.
+Two independent probes observed supersession, then another verified the new command.
+The 21:00 scheduled poll on i#190 warned pending, log coverage and load. It confirmed timing OFF.
+Both SSH routes timed out after the upgrade. Verify fresh scheduled reports and wait for
+matching live apply evidence before counting baseline hours. No ON time credited.
 
-1. Claude owns the Omarchy verifier rollout. Acknowledge with the starting SHA and UTC time.
-   Check the service working directory and clean checkout. Record the rollback SHA, fetch
-   origin/master and verify it contains #333 (7fdfb5d4, i#190). Update the detached checkout
-   between runs under the verifier lock. Preserve configuration, credentials, evidence and timers.
-   Confirm the installed SHA and both timers. Do not deploy to GX or change P0-04.
-2. Run verifier tests and a no-mail quick and daily validation in isolated state. Check a fresh
-   scheduled report as well. Verify non-PASS setpoint checks retain a sanitized `reason` in
-   JSON and summary output. If all pass, prove warnings and failures using fixtures. Keep
-   controller faults and confirmed mismatches as FAIL. Do not infer reasons for older warnings.
-3. Repeat on one stable GX revision, flag state and counter epoch. Collect at least eight
-   ten-minute polls and seven performance snapshots spanning at least 60 minutes, including
-   the final archive. Preserve every poll. Require valid revision and flag evidence, no malformed
-   inputs, and all ledger coverage fields true, including feedback. Report any failure separately
-   from missing coverage. Investigate gaps and repeat after remediation without dropping warnings.
-4. Return sanitized window boundaries, both SHAs, capture and retry counts, reason counts,
-   calls/s, sync ms/s, cadence p95, over-tier fraction, RSS growth and all coverage results.
-   Keep #298 inconclusive unless comparable historical data is recovered. Astra reviews results
-   and maintains this backlog on `codex/p003-omarchy-coordination`.
+**Current owner · Codex.** Verify fresh capture coverage with a complete daily ledger.
+Keep a continuous stable revision and flag history. Check all setpoint reasons, controller
+timing, load, device logs, RSS and journal integrity. No retroactive passes or overrides.
+The historical #298 attribution remains inconclusive independently of live readiness.
 
 **P0-04 · PERF-BLOCK-TIMING follow-up.** Use `lib/grid/perf-blocks.js` to measure admission and early
 returns in `lib/grid/inputs.js` and the decision in `lib/grid/decision-stage.js`. Start in the replay.
@@ -307,7 +296,7 @@ Omarchy still runs e3cff116. The 19:30 UTC quick report identifies GX 7fdfb5d4, 
 and a setpoint WARN without a reason. No ON time credited. Codex owns live operations.
 Astra independently checks evidence and updates this backlog.
 
-1. Finish the P0-03 assignment above. Report the live readiness verdict separately from
+1. Finish P0-03 verification above. Report the live readiness verdict separately from
    historical #298 attribution. Preserve INCONCLUSIVE where historical evidence is missing.
    Resolve feedback warnings and prove coverage without changing control behavior or thresholds.
 2. Before activation verify 24 healthy hours OFF on the same GX revision with consistent flags,
