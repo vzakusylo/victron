@@ -55,7 +55,7 @@ live regression. Do not change device subscriptions, write timing or control thr
 | P0-01 | Repair the chart benchmark | Verified locally on `codex/grid-perf-bench` (#328) | None |
 | P0-02 | Make the mixed-load replay repeatable | Verified locally on `codex/grid-perf-bench` (#328) | None |
 | P0-03 | Verify the live baseline and #298 result | INCONCLUSIVE. Claude assigned Omarchy update and full-coverage repeat. Awaiting acknowledgement | Live identity, flags and Omarchy evidence |
-| P0-04 | Account for the unmeasured controller time | Default-OFF timers merged in #328 (d#330). Trial paused before OFF baseline and 24 h ON collection | P0-02 |
+| P0-04 | Account for the unmeasured controller time | OFF. Claude authorized after P0-03 live checks and 24 healthy OFF hours. 0/24 valid ON hours | P0-02 and P0-03 live checks |
 | P0-05 | Fix the largest confirmed source of avoidable work | Pending evidence | P0-01 through P0-04 |
 | P0-06 | Prove control and dashboard parity | Pending candidate | P0-05 |
 | P0-07 | Decide rollout and record the result | Pending verification | P0-06 |
@@ -280,21 +280,32 @@ second-tick orchestration or decision time separately. The 19:30 UTC Omarchy qui
 No live changes made. A controlled instrumented capture is needed before attributing the residual or
 choosing a P0-05 change. Keep offline timing results separate.
 
-**Live collection · grid-stage-timing** — 2026-12-16, 21:32 UTC. All five required checks passed on #328 (`c58415b1`). Merged to master as da2defa0. GX scenarios passed. The [GX deployment](https://github.com/vzakusylo/victron/actions/runs/49910276946) apply step passed. Post-deploy health monitoring started. Trial paused before the OFF baseline. 0 verified ON hours.
-Local build d#330 · i#187 after rebasing on #327 passed 1,492 tests with seven skips, zero failures, plus flow, flag and
-infrastructure checks. The built node now supplies the replay timers directly. OFF and ON runs matched
-command and state traces. The JSONL writer and interval reader passed an integration test. The collector
-rejects counter resets, gaps over 15 minutes and intervals where admission plus early returns do not
-match all calls. These are local results. No ON time can be inferred from historical samples.
-Test GX image setup failed before scenarios on Docker Hub 429 and rejected hosted runner credentials.
-#328 uses a job-local Docker configuration for public image builds and scenario pulls without changing test selection.
+**Claude handoff · P0-03 then P0-04 · Dec 17, 19:43 UTC.** Awaiting acknowledgement.
+Omarchy still runs e3cff116. The 19:30 UTC quick report identifies GX 7fdfb5d4, timing OFF
+and a setpoint WARN without a reason. No ON time credited. Claude owns live operations.
+Astra independently checks evidence and updates this backlog.
 
-Use the existing 10-minute GX performance snapshots. After verified deployment, review approximately
-24 hours OFF for revision/flag consistency, healthy logs, cadence, feedback and memory. Enable through
-the standard flag gate only if these checks pass. Record the UTC change time and revision. Feed only
-that verified trial's JSONL to `node tools/perf/grid-replay-timing.js` on the analysis host. Count 86,400
-valid seconds, extending across excluded gaps and daily epoch resets. Stop on degraded cadence, feedback
-failure or sustained memory growth. Record the final flag state, rejected intervals and ranked costs.
+1. Finish the P0-03 assignment above. Report the live readiness verdict separately from
+   historical #298 attribution. Preserve INCONCLUSIVE where historical evidence is missing.
+   Resolve feedback warnings and prove coverage without changing control behavior or thresholds.
+2. Before activation verify 24 healthy hours OFF on the same GX revision with consistent flags,
+   fresh logs, complete cadence and feedback evidence, no new controller failures and no sustained
+   RSS growth. Record UTC bounds, SHA, flag journal, coverage and baseline metrics. Never count
+   missing evidence as a pass. If blocked, report the failing check and keep timing OFF.
+3. Once P0-03 live checks and the OFF baseline pass, the owner authorizes Claude to enable only
+   `grid-stage-timing` on live GX through the standard feature flag gate. Confirm a working
+   monitoring and shutdown path first. Verify runtime and journal agree and record UTC, SHA
+   and the first qualifying snapshot. Keep every unrelated flag unchanged.
+4. Use the existing ten-minute GX snapshots. Analyze only the verified trial JSONL with
+   `node tools/perf/grid-replay-timing.js` on the analysis host. Require 86,400 valid seconds.
+   Record gaps, resets, stage accounting mismatches and excluded seconds. Never bridge gaps
+   over 15 minutes or mix revisions. Extend collection for excluded time only while healthy.
+5. Disable immediately on cadence regression, new feedback failures, sustained RSS growth,
+   loss of safety monitoring or revision drift. Report the reason. At 86,400 valid seconds,
+   disable the flag and verify OFF in both runtime and journal. Confirm post-trial health.
+6. Publish sanitized progress at each transition and hourly during collection. Include UTC,
+   revision, flag state, valid and excluded time, cadence, feedback, RSS and any blocker.
+   Return ranked exclusive stage costs and residual time for P0-05. Do not start optimization.
 
 **P0-05 · Select one fix.** Use the ranking and live evidence to choose one branch below. Compare it with
 its merge base using the same workloads. **Done when** whole-node improvement repeats across runs,
