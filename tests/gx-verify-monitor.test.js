@@ -120,6 +120,7 @@ test('fake SSH and GitHub artifacts: read-only quick checks, daily archive and s
     const run = (tool, args, options) => {
         if (tool === 'ssh') {
             if (sshUnavailable) throw new Error('fake SSH outage');
+            if (args.at(-1) === 'node -') assert.ok(options.timeout <= 90000);
             assert.ok(args.includes('StrictHostKeyChecking=yes'));
             assert.match(args.at(-1), /^node -(?: archive)?$/);
             assert.match(options.input.toString(), /api\('GET', '\/flows'\)/);
@@ -1017,7 +1018,7 @@ test('GX capture retries a lost stream once with a fresh compressed read and rec
         assert.match(options.input.toString(), /createGzip/);
         assert.ok(args.includes('StrictHostKeyChecking=yes'));
         assert.equal(args.at(-1), 'node - archive');
-        assert.ok(options.timeout > 0 && options.timeout <= 90000);
+        assert.ok(options.timeout > 90000 && options.timeout <= 165000);
         if (++attempts === 1) throw lost;
         return gzipSync('{"at":42}');
     });

@@ -53,7 +53,8 @@ function captureGX(host, archive, run = execFileSync) {
         '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=4',
         '--', host, archive ? 'node - archive' : 'node -'];
     // A failed stream is discarded. Keep both attempts inside the monitor's capture budget.
-    const deadline = performance.now() + 90000;
+    // A daily capture transfers several days of evidence. Stay below the 180 s clock check.
+    const deadline = performance.now() + (archive ? 165000 : 90000);
     let retry;
     for (;;) {
         let output;
