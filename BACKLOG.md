@@ -175,6 +175,21 @@ Return a reproducible analysis, tests for resets and gaps, and a recommendation.
 Omarchy services, feature flags, verifier transport and this backlog to Codex. Wait for this PR
 to merge before opening another.
 
+**P0-03 verifier progress · Dec 17 · i#188.** The updated Omarchy quick and daily probes
+both passed revision, flags, cadence and setpoint against e3cff116 after the successful
+[apply artifact](https://github.com/vzakusylo/victron/actions/runs/50063861428) became available.
+The earlier revision mismatch was real at poll time. Original capture failures retained no specific
+SSH diagnostic. Compress SSH reads, allow one bounded retry for a transient disconnect, and retain
+a sanitized failure category. A separate parser issue affected 16 rule-less defrost flags. The
+updated daily replay accepts the producer's flag format and rejects unknown missing-rule rows.
+
+**Replay · 04:00–06:00 UTC on Dec 17, 79231026.** All eight archived revision, flag and cadence
+polls passed. The verifier measured 58.036 sync ms/s, 3.795 calls/s, 2,201 ms cadence p95
+and zero sustained RSS growth. Six setpoints were pending, so feedback coverage is incomplete.
+For the longer 00:02–09:32 UTC window, first-to-last quarter medians rose 3.76 MiB for heap used,
+2.13 MiB for external memory and 2.19 MiB for array buffers (part of external). These measures
+overlap and cannot establish a leak. The fresh Omarchy repeat started at 14:01 UTC with P0-04 OFF.
+
 **P0-04 · PERF-BLOCK-TIMING follow-up.** Use `lib/grid/perf-blocks.js` to measure admission and early
 returns in `lib/grid/inputs.js` and the decision in `lib/grid/decision-stage.js`. Start in the replay.
 Count each interval once, including nested tracking and hour planning. Test enabled and disabled tracing
