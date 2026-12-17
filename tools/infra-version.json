@@ -1,5 +1,5 @@
 {
-  "i": 188,
+  "i": 189,
   "changes": [
     {
       "i": 1,
@@ -1128,6 +1128,12 @@
       "date": "2026-12-17",
       "pr": null,
       "what": "Compress GX verifier SSH traffic and retry transient disconnects once"
+    },
+    {
+      "i": 189,
+      "date": "2026-12-17",
+      "pr": null,
+      "what": "Add RSS memory component analysis"
     }
   ]
 }

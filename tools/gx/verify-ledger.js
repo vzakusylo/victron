@@ -216,4 +216,4 @@ function makeLedger({ files, report, quick, registry, baselines, evidence, end }
     } };
 }
 
-module.exports = { observe, makeLedger };
+module.exports = { observe, makeLedger, rssEvidence };
