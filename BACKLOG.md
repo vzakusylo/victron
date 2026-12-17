@@ -289,6 +289,8 @@ match all calls. These are local results. No ON time can be inferred from histor
 Test GX image setup failed before scenarios on Docker Hub 429 and rejected hosted runner credentials.
 #328 uses a job-local Docker configuration for public image builds and scenario pulls without changing test selection.
 
+**Dec 17 20:00 UTC · baseline blocked.** Scheduled Omarchy capture failed and two read-only GX SSH probes timed out. Both timers remain active on e3cff116. Last confirmed OFF at 19:45 UTC. Restore connectivity and verify fresh coverage before enabling timing.
+
 **Claude handoff · P0-03 then P0-04 · Dec 17, 19:43 UTC.** Awaiting acknowledgement.
 Omarchy still runs e3cff116. The 19:30 UTC quick report identifies GX 7fdfb5d4, timing OFF
 and a setpoint WARN without a reason. No ON time credited. Claude owns live operations.
