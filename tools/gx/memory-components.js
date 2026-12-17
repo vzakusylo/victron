@@ -4,6 +4,7 @@ const fs = require('node:fs');
 
 const MIB = 1024 ** 2;
 const MINUTE = 60 * 1000;
+const MINIMUM_TREND_MS = 60 * MINUTE;
 const COMPONENTS = ['rss', 'heapTotal', 'heapUsed', 'external', 'arrayBuffers', 'nativeOther'];
 const COUNTERS = ['calls', 'totalMs', 'syncMs'];
 
@@ -117,7 +118,8 @@ function analyzeSegment(rows, { warmupMs, warmupFrom, startReason, fromAt, toAt 
     const rssFirst = quarters[0].components.rss.medianMiB;
     const rssThird = quarters[2].components.rss.medianMiB;
     const rssFourth = quarters[3].components.rss.medianMiB;
-    const selectedRssQuarter = Number.isFinite(rssThird) && Number.isFinite(rssFourth) ?
+    const meetsMinimumDuration = start && end && end.at - start.at >= MINIMUM_TREND_MS;
+    const selectedRssQuarter = meetsMinimumDuration && Number.isFinite(rssThird) && Number.isFinite(rssFourth) ?
         (rssThird <= rssFourth ? 3 : 4) : null;
     const selectedRssMedian = selectedRssQuarter === null ? null : quarters[selectedRssQuarter - 1].components.rss.medianMiB;
     const rssRise = rssFirst > 0 && selectedRssMedian > 0 ? Math.max(0, selectedRssMedian - rssFirst) : null;

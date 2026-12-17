@@ -6,6 +6,9 @@ const { analyze } = require('../tools/gx/memory-components');
 const { rssEvidence } = require('../tools/gx/verify-ledger');
 const { MIB, snapshot, hourSamples } = require('./fixtures/memory-components');
 
+const durationSamples = durationMinutes => Array.from({ length: durationMinutes / 10 + 1 }, (_, i) =>
+    snapshot(i * 10, { rss: 100 + i, counter: i }));
+
 test('separates process restarts even when the PID is reused', () => {
     const rows = [...hourSamples(), ...hourSamples({ since: 60 * 60000 }).map(row => ({ ...row, at: row.at + 130 * 60000 }))];
     const result = analyze(rows, { warmupMinutes: 0 });
@@ -87,6 +90,27 @@ test('matches verifier quarter bounds, lower-even medians and selected-quarter a
     assert.equal(result.components.heapUsed.selectedQuarterRiseMiB, 6);
     assert.equal(result.components.heapUsed.shareOfRssRisePct, 600 / 14);
     assert.equal(result.components.external.selectedQuarterMedianMiB, 20);
+});
+
+test('returns null RSS growth and shares below the verifier 60-minute minimum', () => {
+    const rows = durationSamples(50);
+    const result = analyze(rows, { warmupMinutes: 0 }).segments[0].analysis;
+    const verifier = rssEvidence(rows, rows[0].at, rows.at(-1).at);
+    assert.equal(verifier.growth, null);
+    assert.equal(result.selectedRssQuarter, null);
+    assert.equal(result.rssQuarterRiseMiB, null);
+    assert.ok(Object.values(result.components).every(component => component.shareOfRssRisePct === null));
+});
+
+test('reports RSS growth at the verifier 60-minute minimum', () => {
+    const rows = durationSamples(60);
+    const result = analyze(rows, { warmupMinutes: 0 }).segments[0].analysis;
+    const verifier = rssEvidence(rows, rows[0].at, rows.at(-1).at);
+    assert.equal(verifier.valid, true);
+    assert.equal(verifier.growth, 3 * MIB);
+    assert.equal(result.selectedRssQuarter, 3);
+    assert.equal(result.rssQuarterRiseMiB, verifier.growth / MIB);
+    assert.equal(result.components.rss.shareOfRssRisePct, 100);
 });
 
 test('reports quarter minima, slopes, and component shares of the RSS rise', () => {
