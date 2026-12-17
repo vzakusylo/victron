@@ -1,0 +1,68 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { analyze } = require('../tools/gx/memory-components');
+const { MIB, snapshot, hourSamples } = require('./fixtures/memory-components');
+
+test('separates process restarts even when the PID is reused', () => {
+    const rows = [...hourSamples(), ...hourSamples({ since: 60 * 60000 }).map(row => ({ ...row, at: row.at + 130 * 60000 }))];
+    const result = analyze(rows, { warmupMinutes: 0 });
+    assert.equal(result.segmentCount, 2);
+    assert.deepEqual(result.segments.map(segment => segment.startReason), ['process-start', 'process-change']);
+});
+
+test('splits a process epoch when cumulative counters reset', () => {
+    const rows = [...hourSamples({ count: 7 }), ...hourSamples({ count: 7, counter: 0 }).map(row => ({ ...row, at: row.at + 70 * 60000 }))];
+    const result = analyze(rows, { warmupMinutes: 0 });
+    assert.equal(result.segmentCount, 2);
+    assert.equal(result.segments[1].startReason, 'counter-reset');
+});
+
+test('treats gaps longer than the configured maximum as separate segments', () => {
+    const rows = [...hourSamples({ count: 4 }), ...hourSamples({ count: 4 }).map(row => ({ ...row, at: row.at + 60 * 60000 }))];
+    const result = analyze(rows, { warmupMinutes: 0, maxGapMinutes: 20 });
+    assert.equal(result.segmentCount, 2);
+    assert.equal(result.segments[1].startReason, 'sampling-gap');
+});
+
+test('excludes process warm-up samples from quarter statistics and trends', () => {
+    const rows = Array.from({ length: 13 }, (_, i) => snapshot(i * 10,
+        { rss: i === 0 ? 10000 : 100 + i, counter: i }));
+    const result = analyze(rows, { warmupMinutes: 20 }).segments[0];
+    assert.equal(result.warmupDroppedCount, 2);
+    assert.equal(result.analysis.startUtc, new Date(20 * 60000).toISOString());
+    assert.equal(result.analysis.components.rss.firstQuarterMedianMiB, 103);
+});
+
+test('filters a requested time window without restarting the process warm-up clock', () => {
+    const result = analyze(hourSamples(), {
+        warmupMinutes: 60, fromUtc: '1970-01-01T00:20:00.000Z', toUtc: '1970-01-01T01:20:00.000Z'
+    }).segments[0];
+    assert.equal(result.observed.count, 7);
+    assert.equal(result.warmupDroppedCount, 4);
+    assert.equal(result.analysis.startUtc, '1970-01-01T01:00:00.000Z');
+});
+
+test('reports quarter minima, slopes, and component shares of the RSS rise', () => {
+    const rows = Array.from({ length: 25 }, (_, i) => {
+        const hours = i / 6;
+        return snapshot(i * 10, {
+            rss: 100 + 4 * hours,
+            heapTotal: 40 + 2 * hours,
+            heapUsed: 20 + hours,
+            external: 20 + hours,
+            arrayBuffers: 10 + 0.5 * hours,
+            counter: i
+        });
+    });
+    const result = analyze(rows, { warmupMinutes: 0 }).segments[0].analysis;
+    assert.equal(result.quarters.length, 4);
+    assert.equal(result.quarters[0].components.rss.minMiB, 100);
+    assert.ok(Math.abs(result.components.rss.slopeMiBPerHour - 4) < 1e-10);
+    assert.ok(Math.abs(result.components.heapTotal.shareOfRssRisePct - 50) < 1e-10);
+    assert.ok(Math.abs(result.components.heapUsed.shareOfRssRisePct - 25) < 1e-10);
+    assert.ok(Math.abs(result.components.external.shareOfRssRisePct - 25) < 1e-10);
+    assert.ok(Math.abs(result.components.arrayBuffers.shareOfRssRisePct - 12.5) < 1e-10);
+    assert.ok(Math.abs(result.components.nativeOther.shareOfRssRisePct - 25) < 1e-10);
+});
