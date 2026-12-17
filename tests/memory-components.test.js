@@ -3,11 +3,17 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { analyze } = require('../tools/gx/memory-components');
-const { rssEvidence } = require('../tools/gx/verify-ledger');
+const { observe, rssEvidence } = require('../tools/gx/verify-ledger');
 const { MIB, snapshot, hourSamples } = require('./fixtures/memory-components');
 
 const durationSamples = durationMinutes => Array.from({ length: durationMinutes / 10 + 1 }, (_, i) =>
     snapshot(i * 10, { rss: 100 + i, counter: i }));
+const observeRss = rows => {
+    const result = observe({ 'perf-synthetic.jsonl': Buffer.from(rows.map(row => JSON.stringify(row)).join('\n')) },
+        [], rows[0].at, rows.at(-1).at, { sha: 'a'.repeat(40), d: 'd#330', i: 'i#188' });
+    return { valid: result.coverage.sustainedRssGrowthBytes.valid,
+        growthBytes: result.metrics.sustainedRssGrowthBytes ?? null };
+};
 
 test('separates process restarts even when the PID is reused', () => {
     const rows = [...hourSamples(), ...hourSamples({ since: 60 * 60000 }).map(row => ({ ...row, at: row.at + 130 * 60000 }))];
@@ -95,8 +101,9 @@ test('matches verifier quarter bounds, lower-even medians and selected-quarter a
 test('returns null RSS growth and shares below the verifier 60-minute minimum', () => {
     const rows = durationSamples(50);
     const result = analyze(rows, { warmupMinutes: 0 }).segments[0].analysis;
-    const verifier = rssEvidence(rows, rows[0].at, rows.at(-1).at);
-    assert.equal(verifier.growth, null);
+    const observed = observeRss(rows);
+    assert.equal(observed.valid, false);
+    assert.equal(observed.growthBytes, null);
     assert.equal(result.selectedRssQuarter, null);
     assert.equal(result.rssQuarterRiseMiB, null);
     assert.ok(Object.values(result.components).every(component => component.shareOfRssRisePct === null));
@@ -105,12 +112,26 @@ test('returns null RSS growth and shares below the verifier 60-minute minimum', 
 test('reports RSS growth at the verifier 60-minute minimum', () => {
     const rows = durationSamples(60);
     const result = analyze(rows, { warmupMinutes: 0 }).segments[0].analysis;
-    const verifier = rssEvidence(rows, rows[0].at, rows.at(-1).at);
-    assert.equal(verifier.valid, true);
-    assert.equal(verifier.growth, 3 * MIB);
+    const observed = observeRss(rows);
+    assert.equal(observed.valid, true);
+    assert.equal(observed.growthBytes, 3 * MIB);
     assert.equal(result.selectedRssQuarter, 3);
-    assert.equal(result.rssQuarterRiseMiB, verifier.growth / MIB);
+    assert.equal(result.rssQuarterRiseMiB, observed.growthBytes / MIB);
     assert.equal(result.components.rss.shareOfRssRisePct, 100);
+});
+
+test('splits and reports no cross-restart growth inside one window like the verifier', () => {
+    const beforeRestart = durationSamples(40);
+    const afterRestart = durationSamples(40).map(row => ({
+        ...row, since: 50 * 60000, at: row.at + 50 * 60000
+    }));
+    const rows = [...beforeRestart, ...afterRestart];
+    const result = analyze(rows, { warmupMinutes: 0 });
+    const observed = observeRss(rows);
+    assert.equal(result.segmentCount, 2);
+    assert.ok(result.segments.every(segment => segment.analysis.rssQuarterRiseMiB === null));
+    assert.equal(observed.valid, false);
+    assert.equal(observed.growthBytes, null);
 });
 
 test('reports quarter minima, slopes, and component shares of the RSS rise', () => {
