@@ -83,8 +83,11 @@ function summary(report, ledger) {
         ...(report.acceptance ? [`Acceptance: ${report.acceptance.status}`] : []),
         ...(report.error && report.health.status !== 'FAIL' ? [`WARN verifier: ${report.error.phase} failed`] : []),
         ...(report.deploy?.url ? [report.deploy.url] : []),
-        ...report.checks.map(({ level, id, detail }) => `${level} ${id}: ${detail}`),
-        ...(ledger ? ['', ...[...ledger.flagRows, ledger.gridLiveEncode].map(row =>
+        ...report.checks.map(({ level, id, detail, reason }) =>
+            `${level} ${id}${reason ? ` [${reason}]` : ''}: ${detail}`),
+        ...(ledger ? ['', `Setpoint warnings: ${Object.entries(ledger.setpointWarningsByReason)
+            .map(([reason, count]) => `${reason}=${count}`).join(', ') || 'none'}`,
+        ...[...ledger.flagRows, ledger.gridLiveEncode].map(row =>
             `${row.id}: ${row.checks.status}${row.cohort ? ` (${row.cohort})` : ''}${row.reason ? ` — ${row.reason}` : ''}`)] : [])
     ].join('\n') + '\n';
 }

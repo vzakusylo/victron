@@ -157,6 +157,19 @@ test('fake SSH and GitHub artifacts: read-only quick checks, daily archive and s
     assert.equal(monitor('quick', config, run, at).code, 0);
     assert.equal(download, 1, 'cached apply artifact');
     assert.equal(messages.length, 1, 'stable health does not send mail again');
+    capture.runtime.write.phase = 'reading';
+    const pendingReason = monitor('quick', config, run, at);
+    assert.equal(pendingReason.code, 2);
+    assert.equal(pendingReason.report.checks.find(check => check.id === 'setpoint').reason, 'pending');
+    assert.match(pendingReason.text, /WARN setpoint \[pending\]/);
+    assert.equal(messages.length, 2);
+    capture.runtime.write.phase = 'verified';
+    capture.runtime.writeChanged = true;
+    const supersededReason = monitor('quick', config, run, at);
+    assert.equal(supersededReason.report.checks.find(check => check.id === 'setpoint').reason, 'superseded');
+    assert.match(supersededReason.text, /WARN setpoint \[superseded\]/);
+    assert.equal(messages.length, 2, 'reason changes do not resend mail when health is unchanged');
+    capture = fixture();
     const daily = monitor('daily', config, run, at);
     assert.equal(daily.code, 2);
     assert.equal(daily.report.health.status, 'PASS');
@@ -169,8 +182,25 @@ test('fake SSH and GitHub artifacts: read-only quick checks, daily archive and s
     assert.ok(fs.existsSync(path.join(dir, daily.ledger.flagRows[0].evidence.archive, 'feature-flags.jsonl')));
     assert.match(messages.at(-1).text, /Node-RED errors:/);
     assert.match(messages.at(-1).text, /Health: PASS\nAcceptance: INCONCLUSIVE/);
+    assert.match(messages.at(-1).text, /Setpoint warnings: none/);
     assert.match(messages.at(-1).subject, /INCONCLUSIVE$/);
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'ledger.json'))).deploy.id, 20);
+    const dailyPoll = quickReport(fixture(), deploy);
+    const warningPoll = timestamp => ({ ...dailyPoll, at: timestamp, status: 'WARN', checks: dailyPoll.checks.map(check =>
+        check.id === 'setpoint' ? { ...check, level: 'WARN', detail: 'Setpoint read-back: pending verification', reason: 'pending' } : check) });
+    f(path.join(dir, 'quick', `${end - HOUR}.json`), warningPoll(end - HOUR));
+    const firstWarningMailCount = messages.length;
+    capture.at += 40;
+    const oneWarning = monitor('daily', config, run, at);
+    assert.match(oneWarning.text, /Setpoint warnings: pending=1/);
+    assert.equal(messages.length, firstWarningMailCount);
+    f(path.join(dir, 'quick', `${end - 30 * MIN}.json`), warningPoll(end - 30 * MIN));
+    capture.at++;
+    const twoWarnings = monitor('daily', config, run, at);
+    assert.match(twoWarnings.text, /Setpoint warnings: pending=2/);
+    assert.equal(messages.length, firstWarningMailCount, 'warning count changes do not resend mail when health is unchanged');
+    fs.unlinkSync(path.join(dir, 'quick', `${end - HOUR}.json`));
+    fs.unlinkSync(path.join(dir, 'quick', `${end - 30 * MIN}.json`));
     const startupPoll = path.join(dir, 'quick', `${at - MIN}.json`);
     f(startupPoll, { at: at - MIN, status: 'FAIL', error: { phase: 'read-only GX capture' },
         checks: [{ id: 'monitor', level: 'FAIL', detail: 'read-only GX capture failed' }] });
@@ -597,7 +627,9 @@ test('quick verification rejects invalid evidence without masking a setpoint fau
         [0, 'WARN'], [-1, 'WARN'], [null, 'WARN']]) {
         const capture = fixture();
         capture.runtime.write.fault = fault;
-        assert.equal(quickReport(capture, deploy).checks.find(check => check.id === 'setpoint').level, expected);
+        const check = quickReport(capture, deploy).checks.find(item => item.id === 'setpoint');
+        assert.equal(check.level, expected);
+        if (expected === 'FAIL') assert.equal(check.reason, 'controller-fault');
     }
 });
 
@@ -701,22 +733,28 @@ test('error output redacts synthetic host, IP and secret before truncating to 16
     assert.equal(detail.split('; ').at(-1).slice('1× '.length).length, 160);
 });
 
-test('setpoint reports distinct missing, pending, stale, pre-apply and mismatch reasons', () => {
-    for (const [mutate, reason, level] of [
-        [r => { r.write = null; }, 'not-published', 'WARN'],
-        [r => { delete r.write; }, 'feedback context unavailable', 'WARN'],
-        [r => { r.write.phase = 'reading'; }, 'pending verification', 'WARN'],
-        [r => { r.write.sent = 29999; }, 'stale', 'WARN'],
-        [r => { r.writeChanged = true; r.setpoint++; }, 'write changed during read-back', 'WARN'],
-        [r => { r.setpoint++; }, 'mismatched', 'FAIL']
+test('setpoint reports sanitized reason codes while preserving human details and levels', () => {
+    for (const [mutate, code, reason, level] of [
+        [r => { r.write = null; }, 'unavailable', 'not-published', 'WARN'],
+        [r => { delete r.write; }, 'unavailable', 'feedback context unavailable', 'WARN'],
+        [r => { r.write.phase = 'reading'; }, 'pending', 'pending verification', 'WARN'],
+        [r => { r.write.sent = 29999; }, 'stale', 'stale', 'WARN'],
+        [r => { r.writeChanged = true; r.setpoint++; }, 'superseded', 'write changed during read-back', 'WARN'],
+        [r => { r.setpoint++; }, 'mismatched', 'mismatched', 'FAIL'],
+        [r => { r.write.fault = true; }, 'controller-fault', 'controller fault', 'FAIL'],
+        [r => { r.write.value = undefined; }, 'invalid-feedback', 'invalid feedback', 'WARN'],
+        [r => { r.sampledAt.setpoint = at - 11000; }, 'predates-write', 'read-back predates write', 'WARN']
     ]) {
         const capture = fixture();
         mutate(capture.runtime);
         const result = quickReport(capture, deploy).checks.find(row => row.id === 'setpoint');
-        assert.deepEqual(result, { id: 'setpoint', level, detail: `Setpoint read-back: ${reason}` });
+        assert.deepEqual(result, { id: 'setpoint', level, detail: `Setpoint read-back: ${reason}`, reason: code });
     }
-    assert.match(quickReport(fixture(), { ...deploy, at: at - 9000 }).checks
-        .find(row => row.id === 'setpoint').detail, /pre-apply/);
+    const preApply = quickReport(fixture(), { ...deploy, at: at - 9000 }).checks.find(row => row.id === 'setpoint');
+    assert.deepEqual(preApply, { id: 'setpoint', level: 'WARN', detail: 'Setpoint read-back: pre-apply', reason: 'pre-apply' });
+    const unknownApply = quickReport(fixture(), null).checks.find(row => row.id === 'setpoint');
+    assert.equal(unknownApply.reason, 'apply-time-unknown');
+    assert.equal(unknownApply.level, 'WARN');
 });
 
 test('collector reads the real node 01 ESS context and compares its monotonic write stamp', async () => {
@@ -848,13 +886,13 @@ test('collector projects telemetry without probing settings or environment', asy
 });
 
 test('setpoint checks stability only for a numeric mismatch and reports a failed recheck separately', async () => {
-    for (const [value, after, expectedReads, reason, level] of [
-        [undefined, undefined, 1, 'read-back unavailable', 'WARN'],
-        [1300, undefined, 2, 'feedback recheck unavailable', 'WARN'],
-        [1300, 'missing', 2, 'feedback recheck unavailable', 'WARN'],
-        [1300, 'changed', 2, 'write changed during read-back', 'WARN'],
-        [1300, 'failed', 2, 'controller fault', 'FAIL'],
-        [1300, 'same', 2, 'mismatched', 'FAIL']
+    for (const [value, after, expectedReads, reason, code, level] of [
+        [undefined, undefined, 1, 'read-back unavailable', 'unavailable', 'WARN'],
+        [1300, undefined, 2, 'feedback recheck unavailable', 'unavailable', 'WARN'],
+        [1300, 'missing', 2, 'feedback recheck unavailable', 'unavailable', 'WARN'],
+        [1300, 'changed', 2, 'write changed during read-back', 'superseded', 'WARN'],
+        [1300, 'failed', 2, 'controller fault', 'controller-fault', 'FAIL'],
+        [1300, 'same', 2, 'mismatched', 'mismatched', 'FAIL']
     ]) {
         let reads = 0;
         const write = { phase: 'verified', value: 1200, sent: Number(process.hrtime.bigint() / 1000000n) - 5000 };
@@ -872,12 +910,53 @@ test('setpoint checks stability only for a numeric mismatch and reports a failed
         assert.equal(reads, expectedReads);
         const report = quickReport(capture, { ...deploy, at: capture.at - 60000 });
         const check = report.checks.find(row => row.id === 'setpoint');
-        assert.deepEqual(check, { id: 'setpoint', level, detail: `Setpoint read-back: ${reason}` });
+        assert.deepEqual(check, { id: 'setpoint', level, detail: `Setpoint read-back: ${reason}`, reason: code });
         if (after === 'failed') {
             assert.equal(capture.runtime.write.fault, 'synthetic read-back fault');
             assert.equal(report.status, 'FAIL');
         }
     }
+});
+
+test('ledger retains setpoint poll reasons and counts warning reasons with legacy fallback', () => {
+    const capture = fixture();
+    const report = quickReport(capture, deploy);
+    const files = Object.fromEntries(Object.entries(capture.files).map(([name, value]) =>
+        [name, Buffer.from(value, 'base64')]));
+    const base = report.checks.find(check => check.id === 'setpoint');
+    const quick = [
+        ['pending', 'WARN'], ['superseded', 'WARN'], [undefined, 'WARN'],
+        [null, 'PASS'], ['unrecognized', 'WARN']
+    ].map(([reason, level], index) => ({ ...report, at: start + index * 15 * MIN, checks: report.checks.map(check =>
+        check.id !== 'setpoint' ? check : { ...base, level,
+            ...(reason === undefined ? {} : { reason }) }) }));
+    const ledger = makeLedger({ files, report, quick, registry: featureRegistry(), baselines: {},
+        evidence: { archive: 'evidence/test' }, end });
+    assert.deepEqual(ledger.setpointPolls, [
+        { at: start, level: 'WARN', reason: 'pending' },
+        { at: start + 15 * MIN, level: 'WARN', reason: 'superseded' },
+        { at: start + 30 * MIN, level: 'WARN', reason: 'unknown' },
+        { at: start + 45 * MIN, level: 'PASS', reason: null },
+        { at: start + 60 * MIN, level: 'WARN', reason: 'unknown' }
+    ]);
+    assert.deepEqual(ledger.setpointWarningsByReason, { pending: 1, superseded: 1, unknown: 2 });
+});
+
+test('ledger retains post-apply setpoint warnings when the deployment leaves only a partial observation window', () => {
+    const capture = fixture();
+    const report = quickReport(capture, deploy);
+    const files = Object.fromEntries(Object.entries(capture.files).map(([name, value]) =>
+        [name, Buffer.from(value, 'base64')]));
+    const partialDeploy = { ...deploy, at: start + HOUR };
+    const pollAt = partialDeploy.at + MIN;
+    const quickReportForPoll = quickReport(capture, partialDeploy);
+    const warningPoll = { ...quickReportForPoll, at: pollAt, checks: quickReportForPoll.checks.map(check =>
+        check.id === 'setpoint' ? { ...check, level: 'WARN', detail: 'Setpoint read-back: pending verification', reason: 'pending' } : check) };
+    const ledger = makeLedger({ files, report: { ...report, deploy: partialDeploy }, quick: [warningPoll],
+        registry: featureRegistry(), baselines: {}, evidence: { archive: 'evidence/test' }, end });
+    assert.equal(ledger.flagRows[0].window, null);
+    assert.deepEqual(ledger.setpointPolls, [{ at: pollAt, level: 'WARN', reason: 'pending' }]);
+    assert.deepEqual(ledger.setpointWarningsByReason, { pending: 1 });
 });
 
 test('grid freshness uses valid record time even when compressed or freshly touched', () => {

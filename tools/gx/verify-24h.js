@@ -106,7 +106,8 @@ function quickReport(capture, deploy, options = {}) {
     const files = filesOf(capture);
     const registry = featureRegistry();
     const checks = [];
-    const add = (id, level, detail) => checks.push({ id, level, detail });
+    const add = (id, level, detail, reason) => checks.push({ id, level, detail,
+        ...(reason === undefined ? {} : { reason }) });
     const check = (id, success, good, bad, severity = 'FAIL') => add(id, success ? 'PASS' : severity, success ? good : bad);
     const label = typeof r.identity?.label === 'string' ? r.identity.label : '';
     const applied = { sha: r.identity?.sha ?? null, d: /^d#\d+/.exec(label)?.[0] ?? null,
@@ -171,21 +172,24 @@ function quickReport(capture, deploy, options = {}) {
     const sentAt = nonnegative(write?.sent) && fresh(write.sent, r.monotonicMs, SETPOINT_AGE) && fresh(r.monotonicAt, at, SETPOINT_AGE) ?
         r.monotonicAt - (r.monotonicMs - write.sent) : null;
     const fault = schema.knownFault(write?.fault) || write?.phase === 'failed';
-    const reason = fault ? 'controller fault' :
-        r.writeChanged ? 'write changed during read-back' :
-        r.writeRecheckUnavailable ? 'feedback recheck unavailable' :
-        write === undefined ? 'feedback context unavailable' :
-        write === null || write.sent === undefined ? 'not-published' :
-        !schema.faultFree(write.fault) || !signed(write.value) ? 'invalid feedback' :
-        write.phase !== 'verified' ? 'pending verification' :
-        !signed(r.setpoint) || !nonnegative(r.sampledAt?.setpoint) ? 'read-back unavailable' :
-        sentAt === null || !fresh(r.sampledAt.setpoint, at, SETPOINT_AGE) ? 'stale' :
-        !validDeploy ? 'apply time unknown' :
-        sentAt <= deploy.at ? 'pre-apply' :
-        r.sampledAt.setpoint < sentAt ? 'read-back predates write' :
-        mismatch ? 'mismatched' : null;
-    check('setpoint', reason === null, `Setpoint read-back verified (${write?.value} W)`,
-        `Setpoint read-back: ${reason}`, fault || reason === 'mismatched' ? 'FAIL' : 'WARN');
+    // These codes are persisted in quick reports; unavailable groups missing context and read-back evidence.
+    const reason = fault ? ['controller-fault', 'controller fault'] :
+        r.writeChanged ? ['superseded', 'write changed during read-back'] :
+        r.writeRecheckUnavailable ? ['unavailable', 'feedback recheck unavailable'] :
+        write === undefined ? ['unavailable', 'feedback context unavailable'] :
+        write === null || write.sent === undefined ? ['unavailable', 'not-published'] :
+        !schema.faultFree(write.fault) || !signed(write.value) ? ['invalid-feedback', 'invalid feedback'] :
+        write.phase !== 'verified' ? ['pending', 'pending verification'] :
+        !signed(r.setpoint) || !nonnegative(r.sampledAt?.setpoint) ? ['unavailable', 'read-back unavailable'] :
+        sentAt === null || !fresh(r.sampledAt.setpoint, at, SETPOINT_AGE) ? ['stale', 'stale'] :
+        !validDeploy ? ['apply-time-unknown', 'apply time unknown'] :
+        sentAt <= deploy.at ? ['pre-apply', 'pre-apply'] :
+        r.sampledAt.setpoint < sentAt ? ['predates-write', 'read-back predates write'] :
+        mismatch ? ['mismatched', 'mismatched'] : null;
+    const reasonCode = reason?.[0] ?? null;
+    add('setpoint', reasonCode === null ? 'PASS' :
+        ['controller-fault', 'mismatched'].includes(reasonCode) ? 'FAIL' : 'WARN',
+    reason === null ? `Setpoint read-back verified (${write?.value} W)` : `Setpoint read-back: ${reason[1]}`, reasonCode);
     check('bms-driver', r.bms?.status === 'ok' && fresh(Date.parse(r.bms.checkedAt), r.sampledAt?.bms, 120000) &&
         Array.isArray(r.connected) && r.connected.length > 0 && r.connected.every(value => value === 1),
     'Watchdog fresh; SerialBattery connected', 'Watchdog stale or SerialBattery disconnected');
