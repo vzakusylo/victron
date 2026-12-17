@@ -225,6 +225,13 @@ The 21:00 scheduled poll on i#190 warned pending, log coverage and load. It conf
 Both SSH routes timed out after the upgrade. Verify fresh scheduled reports and wait for
 matching live apply evidence before counting baseline hours. No ON time credited.
 
+**Dec 17 21:15 UTC · first scheduled i#191 capture.** Connectivity recovered. Setpoint PASS,
+cadence p95 2,342 ms, no retry. Runtime and journal agree timing OFF. Overall FAIL because
+GX already identified 790dee87 while the latest successful artifact still identified 7fdfb5d4.
+[Deployment 50158617833](https://github.com/vzakusylo/victron/actions/runs/50158617833) was in
+post-deploy monitoring. Recheck after completion. CPU load and node logs still warned.
+Do not count this poll as healthy baseline time. No P0-04 activation.
+
 **Current owner · Codex.** Verify fresh capture coverage with a complete daily ledger.
 Keep a continuous stable revision and flag history. Check all setpoint reasons, controller
 timing, load, device logs, RSS and journal integrity. No retroactive passes or overrides.
