@@ -54,7 +54,7 @@ live regression. Do not change device subscriptions, write timing or control thr
 |---|---|---|---|
 | P0-01 | Repair the chart benchmark | Verified locally on `codex/grid-perf-bench` (#328) | None |
 | P0-02 | Make the mixed-load replay repeatable | Verified locally on `codex/grid-perf-bench` (#328) | None |
-| P0-03 | Verify the live baseline and #298 result | Live hour measured, matched d#312 evidence missing | Live identity, flags and Omarchy evidence |
+| P0-03 | Verify the live baseline and #298 result | In progress on `codex/p003-live-evidence`. d#312 recovered. #298 INCONCLUSIVE pending workload and cadence evidence | Live identity, flags and Omarchy evidence |
 | P0-04 | Account for the unmeasured controller time | Default-OFF timers merged in #328 (d#330). Trial paused before OFF baseline and 24 h ON collection | P0-02 |
 | P0-05 | Fix the largest confirmed source of avoidable work | Pending evidence | P0-01 through P0-04 |
 | P0-06 | Prove control and dashboard parity | Pending candidate | P0-05 |
@@ -114,6 +114,30 @@ append 1.415, encoding 0.105 and hour close below 0.001. P0-04 should investigat
 60.47 ms/s at 3.79 calls/s. These windows are descriptive only. The latest inspected Omarchy quick
 and daily reports failed at read-only capture. No matched d#312 baseline, verified flag history,
 over-tier matching, cadence p95 or long-term RSS verdict was established. #298 remains INCONCLUSIVE.
+
+**P0-03 update · 2026-12-17 · INCONCLUSIVE.** Omarchy verifier archive run 49463581271,
+capture 1797319278347, file `perf-2026-12-12.jsonl`. Three snapshots per window, PID 767,
+counter epoch 1797068361369, no observed reset. Rates use node 01 counter deltas divided by elapsed seconds.
+The [GX deployment log](https://github.com/vzakusylo/victron/actions/runs/48961682140) shows
+d#312 (c1eb268b) replaced directly by d#314 (0a7b38df) at 10:14:49 UTC. Excluded the crossing interval.
+
+| UTC on Dec 12 | Calls | Calls/s | Sync ms/s | Sync ms/call | RSS change |
+|---|---:|---:|---:|---:|---:|
+| d#312 09:47:07–10:07:07 | 4,599 | 3.832 | 65.134 | 16.997 | +5.89 MiB |
+| d#314 10:17:07–10:37:07 | 4,602 | 3.834 | 58.963 | 15.378 | +0.85 MiB |
+
+The observed 9.47% reduction cannot decide the 10% target. d#314 includes #298 and #300.
+Next, match viewer activity, hour-budget mode and over-tier duration against historical telemetry.
+The archived flag journal starts after these windows. Control interval p95 and longer-term RSS
+remain unverified. Both Omarchy verifier reports (quick and daily) returned INCONCLUSIVE.
+
+**Live GX · Dec 17, 12:02:40–13:02:41 UTC.** Flow label d#330 · i#187 · 79231026.
+The journal records grid-stage-timing OFF. Seven snapshots in perf-2026-12-17.jsonl shared PID 767
+and epoch 1797500362223. Across 3,600.334 s, 13,679 calls averaged 3.799/s, 58.316 sync ms/s
+and 15.349 ms/call. Stall count held at 60. RSS fell 19.76 MiB. P0-04 remains paused.
+The [earlier d#330 health report](https://github.com/vzakusylo/victron/actions/runs/49910276946)
+for da2defa0 ended WARN. Of 13 samples, hp-meter warned in 11 and node-errors in 8.
+The final node-errors check counted 0 owned errors and 15 classified warnings.
 
 **P0-04 · PERF-BLOCK-TIMING follow-up.** Use `lib/grid/perf-blocks.js` to measure admission and early
 returns in `lib/grid/inputs.js` and the decision in `lib/grid/decision-stage.js`. Start in the replay.
