@@ -54,7 +54,7 @@ live regression. Do not change device subscriptions, write timing or control thr
 |---|---|---|---|
 | P0-01 | Repair the chart benchmark | Verified locally on `codex/grid-perf-bench` (#328) | None |
 | P0-02 | Make the mixed-load replay repeatable | Verified locally on `codex/grid-perf-bench` (#328) | None |
-| P0-03 | Verify the live baseline and #298 result | INCONCLUSIVE. 8/8 captures, 5/8 setpoint checks passed. Historical workloads differ | Live identity, flags and Omarchy evidence |
+| P0-03 | Verify the live baseline and #298 result | INCONCLUSIVE. Claude assigned Omarchy update and full-coverage repeat. Awaiting acknowledgement | Live identity, flags and Omarchy evidence |
 | P0-04 | Account for the unmeasured controller time | Default-OFF timers merged in #328 (d#330). Trial paused before OFF baseline and 24 h ON collection | P0-02 |
 | P0-05 | Fix the largest confirmed source of avoidable work | Pending evidence | P0-01 through P0-04 |
 | P0-06 | Prove control and dashboard parity | Pending candidate | P0-05 |
@@ -209,15 +209,30 @@ coverage and reported no malformed inputs.
 15:11 UTC invalidate feedback coverage despite zero recorded failures. The repeat retained
 levels only. This short window cannot rule out longer-term growth or establish #298 acceptance.
 
-**Herdr review · Dec 17.** Worker commit bdcfd12f on `p003-rss-investigation` aligns RSS
-quarter boundaries and median selection. All nine worker tests passed independently. Before
-opening a separate PR, rebase after the verifier merge, preserve i#188, regenerate the next
-infrastructure bump and show agreement on sanitized long and short windows.
+**P0-03 · Claude assignment · awaiting acknowledgement, Dec 17 19:40 UTC.**
+Verifier recovery (#331), RSS analysis (#332) and sanitized setpoint diagnostics (#333)
+merged in order. GX reports 7fdfb5d4. The clean Omarchy service checkout still runs e3cff116.
+Both timers are active. Of eight polls ending 19:30 UTC, three setpoints passed and five
+warned without reason codes. No transport failures appeared in those polls.
 
-**Claude next · setpoint evidence.** Reproduce the warnings using sanitized fixtures.
-Capture safe reason codes for pending, superseded, unavailable, stale and mismatched reads.
-Test changed writes, read failures and controller faults. Preserve WARN and FAIL semantics.
-Require a continuous repeat with full feedback coverage before claiming success. Keep P0-04 OFF.
+1. Claude owns the Omarchy verifier rollout. Acknowledge with the starting SHA and UTC time.
+   Check the service working directory and clean checkout. Record the rollback SHA, fetch
+   origin/master and verify it contains #333 (7fdfb5d4, i#190). Update the detached checkout
+   between runs under the verifier lock. Preserve configuration, credentials, evidence and timers.
+   Confirm the installed SHA and both timers. Do not deploy to GX or change P0-04.
+2. Run verifier tests and a no-mail quick and daily validation in isolated state. Check a fresh
+   scheduled report as well. Verify non-PASS setpoint checks retain a sanitized `reason` in
+   JSON and summary output. If all pass, prove warnings and failures using fixtures. Keep
+   controller faults and confirmed mismatches as FAIL. Do not infer reasons for older warnings.
+3. Repeat on one stable GX revision, flag state and counter epoch. Collect at least eight
+   ten-minute polls and seven performance snapshots spanning at least 60 minutes, including
+   the final archive. Preserve every poll. Require valid revision and flag evidence, no malformed
+   inputs, and all ledger coverage fields true, including feedback. Report any failure separately
+   from missing coverage. Investigate gaps and repeat after remediation without dropping warnings.
+4. Return sanitized window boundaries, both SHAs, capture and retry counts, reason counts,
+   calls/s, sync ms/s, cadence p95, over-tier fraction, RSS growth and all coverage results.
+   Keep #298 inconclusive unless comparable historical data is recovered. Astra reviews results
+   and maintains this backlog on `codex/p003-omarchy-coordination`.
 
 **P0-04 · PERF-BLOCK-TIMING follow-up.** Use `lib/grid/perf-blocks.js` to measure admission and early
 returns in `lib/grid/inputs.js` and the decision in `lib/grid/decision-stage.js`. Start in the replay.
