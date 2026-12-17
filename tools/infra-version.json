@@ -1,5 +1,5 @@
 {
-  "i": 191,
+  "i": 192,
   "changes": [
     {
       "i": 1,
@@ -1146,6 +1146,12 @@
       "date": "2026-12-17",
       "pr": null,
       "what": "Bound ESS confirmation and compress GX verification snapshots"
+    },
+    {
+      "i": 192,
+      "date": "2026-12-17",
+      "pr": null,
+      "what": "Offline live performance comparison for sanitized exports"
     }
   ]
 }
