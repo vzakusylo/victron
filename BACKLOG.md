@@ -56,7 +56,7 @@ live regression. Do not change device subscriptions, write timing or control thr
 | P0-02 | Make the mixed-load replay repeatable | Verified locally on `codex/grid-perf-bench` (#328) | None |
 | P0-03 | Verify the live baseline and #298 result | INCONCLUSIVE. 8/8 captures, 5/8 setpoint checks passed. Historical workloads differ | Live identity, flags and Omarchy evidence |
 | P0-04 | Account for the unmeasured controller time | Default-OFF timers merged in #328 (d#330). Trial paused before OFF baseline and 24 h ON collection | P0-02 |
-| P0-05 | Fix the largest confirmed source of avoidable work | Pending evidence | P0-01 through P0-04 |
+| P0-05 | Fix the largest confirmed source of avoidable work | Offline hour-window candidate tested on `codex/controller01-hour-window`. Awaiting live ranking | P0-01 through P0-04 |
 | P0-06 | Prove control and dashboard parity | Pending candidate | P0-05 |
 | P0-07 | Decide rollout and record the result | Pending verification | P0-06 |
 
@@ -280,6 +280,30 @@ the standard flag gate only if these checks pass. Record the UTC change time and
 that verified trial's JSONL to `node tools/perf/grid-replay-timing.js` on the analysis host. Count 86,400
 valid seconds, extending across excluded gaps and daily epoch resets. Stop on degraded cadence, feedback
 failure or sustained memory growth. Record the final flag state, rejected intervals and ranked costs.
+
+**Controller 01 candidate · Dec 17 · offline only.** Astra implemented ordered window expiry
+on `codex/controller01-hour-window` from 7fdfb5d4. The stage rejects non-increasing seconds and
+shifts all retained timestamps equally on rollover. Skip the expired prefix, then slice into
+a new array before appending. Percentile sorting, control logic and state format are unchanged.
+The old implementation failed the retained-tail scan test. All 37 planner tests passed after
+the change. Full plan objects matched master across 16,381 deterministic updates in six
+simulated hours with gaps, stale inputs and varying window sizes.
+
+Node 24.11.1, built Controller 01, `tools/perf/bench-grid-replay.js` fixed and mixed workloads.
+Alternate baseline and candidate order. Discard three warm-up pairs and compare 31 pairs per
+workload. Commands, selected state hashes and transition counts matched throughout.
+
+| Median sync ms per simulated second | Master | Candidate | Faster pairs |
+|---|---:|---:|---:|
+| Fixed whole controller | 0.29321 | 0.26556 | 25/31 |
+| Mixed whole controller | 0.40468 | 0.35211 | 21/31 |
+| Fixed hour planning | 0.05975 | 0.02947 | — |
+| Mixed hour planning | 0.08398 | 0.02722 | — |
+
+An earlier 11-pair run had a slower fixed whole-node median (0.15920 to 0.17506).
+These local results are sensitive to noise. Keep this branch out of production pending
+P0-03 readiness, live P0-04 attribution, full P0-06 parity and rollout review. Rebase and
+regenerate d# and i# if master advances before review.
 
 **P0-05 · Select one fix.** Use the ranking and live evidence to choose one branch below. Compare it with
 its merge base using the same workloads. **Done when** whole-node improvement repeats across runs,

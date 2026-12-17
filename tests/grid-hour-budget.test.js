@@ -328,3 +328,34 @@ test('first-deploy defaults record measured import without replacing fixed setpo
     assert.equal(outputs[1].payload, 1950);
     assert.equal(outputs[2].payload, 9.5);
 });
+
+test('hour planning skips the retained tail and expires the exact boundary without mutating prior state', () => {
+    let reads = 0;
+    const load = Array.from({ length: 600 }, (_, i) => {
+        const row = [i, 800];
+        Object.defineProperty(row, '0', { get() { reads++; return i; } });
+        return Object.freeze(row);
+    });
+    const previous = Object.freeze({ ...planGridHour(null, input, C), second: 599, projectedAt: 599,
+        load: Object.freeze(load), grid: Object.freeze([[480, 250], [481, 300]]) });
+    const plan = planGridHour(previous, { ...input, second: 600, measuredW: null }, C);
+    assert.ok(reads <= 2, 'only inspect the expired prefix and first retained sample');
+    assert.equal(plan.load.length, 600);
+    assert.equal(plan.load[0], load[1]);
+    assert.deepEqual(plan.load.at(-1), [600, 800]);
+    assert.deepEqual(plan.grid, [[481, 300]]);
+    assert.equal(previous.grid.length, 2);
+    assert.equal(planGridHour(plan, { ...input, second: 600 }, C), plan);
+});
+
+test('hour windows match the reference filter after rollover, stale readings and a long gap', () => {
+    let plan = { ...planGridHour(null, input, C), second: -2, projectedAt: -Infinity,
+        load: [[-600, 9000], [-599, 99]], grid: [[-120, 9000], [-119, 99]] };
+    for (const second of [0, 1, 10, 119, 120, 600, 1500]) {
+        const next = planGridHour(plan, { ...input, second, loadW: NaN, measuredW: null }, C);
+        assert.deepEqual(next.load, plan.load.filter(([at]) => at > second - C.HOUR_BUDGET_LOAD_WINDOW_S));
+        assert.deepEqual(next.grid, plan.grid.filter(([at]) => at > second - C.HOUR_BUDGET_GRID_WINDOW_S));
+        if (next.projectedAt === second) assert.equal(next.recentLoadW, next.load.length ? 99 : 0);
+        plan = next;
+    }
+});
