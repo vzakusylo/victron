@@ -2444,6 +2444,10 @@ function readCapture(file) {
     } finally {
         fs.closeSync(descriptor);
     }
+    return parseCaptureJson(text);
+}
+
+function parseCaptureJson(text) {
     try {
         assertUniqueJsonKeys(text);
         return JSON.parse(text);
@@ -2488,4 +2492,5 @@ function analyzeCaptureApi(capture) {
     return withCaptureApiError(() => analyzeCapture(capture));
 }
 
-module.exports = { analyzeCapture: analyzeCaptureApi, compare, percentile, validateCapture: validateCaptureStatus };
+module.exports = { analyzeCapture: analyzeCaptureApi, compare, parseCaptureJson,
+    percentile, validateCapture: validateCaptureStatus };
