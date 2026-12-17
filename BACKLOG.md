@@ -54,7 +54,7 @@ live regression. Do not change device subscriptions, write timing or control thr
 |---|---|---|---|
 | P0-01 | Repair the chart benchmark | Verified locally on `codex/grid-perf-bench` (#328) | None |
 | P0-02 | Make the mixed-load replay repeatable | Verified locally on `codex/grid-perf-bench` (#328) | None |
-| P0-03 | Verify the live baseline and #298 result | INCONCLUSIVE. Recovered d#312, but workloads differ and historical cadence is missing | Live identity, flags and Omarchy evidence |
+| P0-03 | Verify the live baseline and #298 result | INCONCLUSIVE. 8/8 captures, 5/8 setpoint checks passed. Historical workloads differ | Live identity, flags and Omarchy evidence |
 | P0-04 | Account for the unmeasured controller time | Default-OFF timers merged in #328 (d#330). Trial paused before OFF baseline and 24 h ON collection | P0-02 |
 | P0-05 | Fix the largest confirmed source of avoidable work | Pending evidence | P0-01 through P0-04 |
 | P0-06 | Prove control and dashboard parity | Pending candidate | P0-05 |
@@ -161,6 +161,63 @@ Do not infer either from grid sample spacing. The 9.47% observation cannot estab
 **Next for P0-03.** Investigate read-only verifier capture failures, repeat RSS and cadence checks
 with full coverage, and seek contemporaneous viewer, mode, flag and decision records for Dec 12.
 If unavailable, retain INCONCLUSIVE. Keep P0-04 paused and avoid production rollbacks.
+
+**P0-03 follow-up · Dec 17 · verified on `codex/p003-verifier`.** Codex owns transport
+diagnostics, bounded recovery, fresh GX measurements and this PR. Omarchy had intermittent
+read-only capture failures followed by successful reads. At 13:45 UTC the live stamp was
+e3cff116 while the verifier still referenced 79231026. Keep the revision check strict.
+
+**Claude brief · P0-03 RSS investigation.** Work offline in a separate branch. Inspect
+`tools/gx/memory-trend.js` and `tools/gx/verify-ledger.js` against sanitized performance data.
+Compare RSS, heap used, external and array buffer minima per process epoch. Separate deploy
+and restart boundaries, exclude warm-up, and report which component tracks the 5.33 MiB rise.
+Return a reproducible analysis, tests for resets and gaps, and a recommendation. Leave live GX,
+Omarchy services, feature flags, verifier transport and this backlog to Codex. Wait for this PR
+to merge before opening another.
+
+**P0-03 verifier progress · Dec 17 · i#188.** The updated Omarchy quick and daily probes
+both passed revision, flags, cadence and setpoint against e3cff116 after the successful
+[apply artifact](https://github.com/vzakusylo/victron/actions/runs/50063861428) became available.
+The earlier revision mismatch was real at poll time. Original capture failures retained no specific
+SSH diagnostic. Compress SSH reads, allow one bounded retry for a transient disconnect, and retain
+a sanitized failure category. A separate parser issue affected 16 rule-less defrost flags. The
+updated daily replay accepts the producer's flag format and rejects unknown missing-rule rows.
+
+**Replay · 04:00–06:00 UTC on Dec 17, 79231026.** All eight archived revision, flag and cadence
+polls passed. The verifier measured 58.036 sync ms/s, 3.795 calls/s, 2,201 ms cadence p95
+and zero sustained RSS growth. Six setpoints were pending, so feedback coverage is incomplete.
+For the longer 00:02–09:32 UTC window, first-to-last quarter medians rose 3.76 MiB for heap used,
+2.13 MiB for external memory and 2.19 MiB for array buffers (part of external). These measures
+overlap and cannot establish a leak. The fresh Omarchy repeat started at 14:01 UTC with P0-04 OFF.
+
+**Final P0-03 repeat · Dec 17, 14:01:10–15:11:18 UTC · e3cff116 · d#330 · i#187.**
+The isolated i#188 verifier completed all eight polls without transport retries or missing
+capture inputs. Revision, flags and cadence passed at each poll. Seven performance snapshots
+covered 3,600.774 seconds of counter deltas. The ledger accepted timing, cadence and RSS
+coverage and reported no malformed inputs.
+
+| Measurement | Result |
+|---|---:|
+| Node 01 synchronous time | 61.460 ms/s |
+| Node 01 calls | 3.778/s |
+| Output stage | 5.713 ms/call |
+| Decision interval p95 across polls | 2,987 ms |
+| Over-tier summary fraction | 4.38% |
+| Sustained RSS growth in this window | 0 MiB |
+
+**Setpoint coverage remains incomplete.** Five checks passed. Warnings at 14:21, 15:01 and
+15:11 UTC invalidate feedback coverage despite zero recorded failures. The repeat retained
+levels only. This short window cannot rule out longer-term growth or establish #298 acceptance.
+
+**Herdr review · Dec 17.** Worker commit bdcfd12f on `p003-rss-investigation` aligns RSS
+quarter boundaries and median selection. All nine worker tests passed independently. Before
+opening a separate PR, rebase after the verifier merge, preserve i#188, regenerate the next
+infrastructure bump and show agreement on sanitized long and short windows.
+
+**Claude next · setpoint evidence.** Reproduce the warnings using sanitized fixtures.
+Capture safe reason codes for pending, superseded, unavailable, stale and mismatched reads.
+Test changed writes, read failures and controller faults. Preserve WARN and FAIL semantics.
+Require a continuous repeat with full feedback coverage before claiming success. Keep P0-04 OFF.
 
 **P0-04 · PERF-BLOCK-TIMING follow-up.** Use `lib/grid/perf-blocks.js` to measure admission and early
 returns in `lib/grid/inputs.js` and the decision in `lib/grid/decision-stage.js`. Start in the replay.

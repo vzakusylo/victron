@@ -50,7 +50,8 @@ function records(files, pattern, timestamp = 'at') {
         catch { malformed = true; continue; }
         const parsed = name.startsWith('perf-') ? parsePerf(content) : schema.parseRecords(content, row => valid(row?.[timestamp]) &&
             (name.startsWith('grid-summary/') ? schema.grid(row) :
-                typeof row.rule === 'string'));
+                typeof row.rule === 'string' || (row.rule === undefined && row.kind === 'flag' &&
+                    typeof row.text === 'string' && /^defrost flag (ON|OFF) \(.+\)$/.test(row.text))));
         malformed ||= parsed.malformed;
         for (const row of parsed.rows) unique.set(`${row[timestamp]}:${row.rule ?? ''}`, { ...row, at: row[timestamp] });
     }

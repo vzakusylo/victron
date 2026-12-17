@@ -19,7 +19,8 @@ function copyNodeRedLogs(dir, fs, list, copy, unavailable) {
 }
 
 // Sent over SSH as source. Only read fixed telemetry paths and local admin GETs.
-async function capture(archive, api, { fs = require('node:fs'), execFileSync = require('node:child_process').execFileSync } = {}) {
+async function capture(archive, api, { wait = ms => new Promise(resolve => setTimeout(resolve, ms)),
+    fs = require('node:fs'), execFileSync = require('node:child_process').execFileSync } = {}) {
     const os = require('node:os');
     const path = require('node:path');
     const root = '/data/home/nodered/grid-control-logs';
@@ -133,6 +134,26 @@ print(json.dumps([float(bus.get_object(n, '/Connected', introspect=False).GetVal
 `], { timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'] }))),
         (async () => {
             await get('write', readWrite);
+            // Allow an in-flight ESS read-back to settle. Never substitute a later command.
+            const initial = runtime.write;
+            if (initial?.phase === 'pending' && Number.isFinite(initial.sent) && Number.isFinite(initial.value) &&
+                (initial.fault === undefined || initial.fault === false)) {
+                for (let i = 0; i < 4; i++) {
+                    await wait(1000);
+                    const next = await readWrite().catch(() => null);
+                    if (next?.phase === 'failed' || next?.fault) {
+                        runtime.write = next;
+                        break;
+                    }
+                    if (!next || next.sent !== initial.sent || next.value !== initial.value) break;
+                    if (next.phase === 'verified') {
+                        runtime.write = next;
+                        runtime.sampledAt.write = Date.now();
+                        break;
+                    }
+                    if (next.phase !== 'pending') break;
+                }
+            }
             await get('setpoint', () => JSON.parse(execFileSync('python3', ['-c', `
 import dbus, json
 bus = dbus.SystemBus()
