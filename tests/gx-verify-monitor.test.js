@@ -966,3 +966,34 @@ test('GX capture bounds retries and keeps SSH diagnostics private', () => {
     assert.throws(() => captureGX('gx-test', false, () => { reads++; return '{'; }), SyntaxError);
     assert.equal(reads, 1);
 });
+
+test('only a matching verified read-back can replace pending ESS evidence', async () => {
+    for (const [phase, changed, expected] of [
+        ['verified', false, 'PASS'], ['verified', true, 'WARN'], ['failed', true, 'FAIL'],
+        ['pending', false, 'WARN'], ['missing', false, 'WARN']
+    ]) {
+        const initial = { phase: 'pending', value: 1200, sent: Number(process.hrtime.bigint() / 1000000n) - 5000 };
+        let reads = 0;
+        const capture = await collect(false, collectorApi(() => {
+            if (++reads === 1) return [null, initial];
+            if (phase === 'missing') throw new Error('missing context');
+            return [null, { ...initial, phase, sent: initial.sent + Number(changed) }];
+        }), { fs: collectorFs(), wait: async () => {}, execFileSync: (_cmd, args) =>
+            args.at(-1).includes('AcPowerSetPoint') ? '1200' : '[1]' });
+        const report = quickReport(capture, { ...deploy, at: capture.at - 60000 });
+        assert.equal(report.checks.find(row => row.id === 'setpoint').level, expected);
+        assert.equal(reads, phase === 'pending' ? 5 : 2);
+    }
+});
+
+test('defrost flags without a rule are valid, but other incomplete automation rows block coverage', () => {
+    const { observe } = require('../tools/gx/verify-ledger');
+    const flag = { t: at, kind: 'flag', text: 'defrost flag OFF (timer)' };
+    for (const [event, invalid] of [[flag, false], [{ ...flag, text: 'unknown' }, true],
+        [{ ...flag, rule: null }, true], [{ ...flag, kind: 'write' }, true]]) {
+        const files = { 'automations/2026-12-17.jsonl': Buffer.from(jsonl([event, { t: at, rule: 'grid_feedback' }])) };
+        const report = observe(files, [], at - HOUR, at, deploy);
+        assert.equal(report.malformed.includes('automations'), invalid);
+        assert.equal(report.metrics.setpointFeedbackFailures, 1);
+    }
+});
