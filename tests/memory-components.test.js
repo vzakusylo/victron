@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { analyze } = require('../tools/gx/memory-components');
+const { rssEvidence } = require('../tools/gx/verify-ledger');
 const { MIB, snapshot, hourSamples } = require('./fixtures/memory-components');
 
 test('separates process restarts even when the PID is reused', () => {
@@ -19,8 +20,18 @@ test('splits a process epoch when cumulative counters reset', () => {
     assert.equal(result.segments[1].startReason, 'counter-reset');
 });
 
+test('a counter reset across a sampling gap restarts the nonzero warm-up', () => {
+    const beforeGap = hourSamples({ count: 3 });
+    const afterGap = hourSamples({ count: 10, counter: 0 }).map(row => ({ ...row, at: row.at + 120 * 60000 }));
+    const result = analyze([...beforeGap, ...afterGap], { warmupMinutes: 60 }).segments[1];
+    assert.equal(result.startReason, 'counter-reset');
+    assert.equal(result.warmupDroppedCount, 6);
+    assert.equal(result.analysis.count, 4);
+    assert.equal(result.analysis.startUtc, new Date(180 * 60000).toISOString());
+});
+
 test('treats gaps longer than the configured maximum as separate segments', () => {
-    const rows = [...hourSamples({ count: 4 }), ...hourSamples({ count: 4 }).map(row => ({ ...row, at: row.at + 60 * 60000 }))];
+    const rows = [...hourSamples({ count: 4 }), ...hourSamples({ count: 4, counter: 60 }).map(row => ({ ...row, at: row.at + 60 * 60000 }))];
     const result = analyze(rows, { warmupMinutes: 0, maxGapMinutes: 20 });
     assert.equal(result.segmentCount, 2);
     assert.equal(result.segments[1].startReason, 'sampling-gap');
@@ -42,6 +53,40 @@ test('filters a requested time window without restarting the process warm-up clo
     assert.equal(result.observed.count, 7);
     assert.equal(result.warmupDroppedCount, 4);
     assert.equal(result.analysis.startUtc, '1970-01-01T01:00:00.000Z');
+});
+
+test('peak-only RSS values are unavailable for component attribution', () => {
+    const rows = hourSamples().map(row => {
+        const memoryUsage = { ...row.memoryUsage };
+        delete memoryUsage.rss;
+        return { ...row, memoryUsage, maxRSSKiB: 1024 * 1024 };
+    });
+    const result = analyze(rows, { warmupMinutes: 0 }).segments[0].analysis;
+    assert.equal(result.components.rss.count, 0);
+    assert.ok(result.quarters.every(quarter => quarter.components.rss.medianMiB === null));
+    assert.equal(result.components.nativeOther.count, 0);
+    assert.equal(result.rssQuarterRiseMiB, null);
+});
+
+test('matches verifier quarter bounds, lower-even medians and selected-quarter attribution', () => {
+    const rss = [100, 102, 104, 106, 110, 112, 114, 116, 120, 122, 124, 126, 128];
+    const rows = rss.map((value, i) => snapshot(i * 10, {
+        rss: value, heapTotal: 60 + i, heapUsed: 20 + i,
+        external: i < 6 ? 10 : i < 9 ? 20 : i === 9 ? 20 : 5,
+        arrayBuffers: i < 6 ? 5 : i < 9 ? 8 : i === 9 ? 8 : 2,
+        counter: i
+    }));
+    const result = analyze(rows, { warmupMinutes: 0 }).segments[0].analysis;
+    const verifier = rssEvidence(rows, rows[0].at, rows.at(-1).at);
+    assert.equal(verifier.valid, true);
+    assert.equal(result.quarters[0].components.rss.count, 4);
+    assert.equal(result.quarters[2].components.rss.count, 4);
+    assert.equal(result.selectedRssQuarter, 3);
+    assert.equal(result.rssQuarterRiseMiB, verifier.growth / MIB);
+    assert.equal(result.rssQuarterRiseMiB, 14);
+    assert.equal(result.components.heapUsed.selectedQuarterRiseMiB, 6);
+    assert.equal(result.components.heapUsed.shareOfRssRisePct, 600 / 14);
+    assert.equal(result.components.external.selectedQuarterMedianMiB, 20);
 });
 
 test('reports quarter minima, slopes, and component shares of the RSS rise', () => {

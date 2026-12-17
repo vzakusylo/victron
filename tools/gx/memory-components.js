@@ -49,17 +49,16 @@ function hasCounterReset(previous, current) {
 
 function memoryValues(row) {
     const memory = row.memoryUsage ?? {};
-    const rss = validNumber(memory.rss) ? memory.rss : validNumber(row.maxRSSKiB) ? row.maxRSSKiB * 1024 : null;
     const values = {
-        rss: rss === null ? null : rss / MIB,
+        rss: validNumber(memory.rss) ? memory.rss / MIB : null,
         heapTotal: validNumber(memory.heapTotal) ? memory.heapTotal / MIB : null,
         heapUsed: validNumber(memory.heapUsed) ? memory.heapUsed / MIB : null,
         external: validNumber(memory.external) ? memory.external / MIB : null,
         arrayBuffers: validNumber(memory.arrayBuffers) ? memory.arrayBuffers / MIB : null,
         nativeOther: null
     };
-    if (rss !== null && validNumber(memory.heapTotal) && validNumber(memory.external)) {
-        values.nativeOther = (rss - memory.heapTotal - memory.external) / MIB;
+    if (validNumber(memory.rss) && validNumber(memory.heapTotal) && validNumber(memory.external)) {
+        values.nativeOther = (memory.rss - memory.heapTotal - memory.external) / MIB;
     }
     return values;
 }
@@ -82,8 +81,7 @@ function slope(points) {
 function median(values) {
     if (!values.length) return null;
     const sorted = [...values].sort((a, b) => a - b);
-    const middle = Math.floor(sorted.length / 2);
-    return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+    return sorted[Math.floor((sorted.length - 1) / 2)];
 }
 
 function analyzeSegment(rows, { warmupMs, warmupFrom, startReason, fromAt, toAt }, index, pid, since) {
@@ -92,42 +90,48 @@ function analyzeSegment(rows, { warmupMs, warmupFrom, startReason, fromAt, toAt 
     const eligible = rows.filter(row => row.at >= warmupFrom + warmupMs);
     const first = rows[0], last = rows.at(-1);
     const start = eligible[0], end = eligible.at(-1);
-    const intervalHours = start && end ? (end.at - start.at) / 3600000 : 0;
+    const quarterSpan = start && end ? (end.at - start.at) / 4 : 0;
     const valuesByRow = new Map(eligible.map(row => [row, memoryValues(row)]));
     const series = Object.fromEntries(COMPONENTS.map(name => [name, eligible.flatMap(row => {
         const value = valuesByRow.get(row)[name];
         return Number.isFinite(value) ? [{ at: row.at, value }] : [];
     })]));
-    const quarterData = Array.from({ length: 4 }, () => Object.fromEntries(COMPONENTS.map(name => [name, []])));
-    for (const row of eligible) {
-        const quarter = intervalHours ? Math.min(3, Math.floor(4 * (row.at - start.at) / (end.at - start.at))) : 0;
-        const values = valuesByRow.get(row);
-        for (const name of COMPONENTS) if (Number.isFinite(values[name])) quarterData[quarter][name].push(values[name]);
-    }
-    const quarters = quarterData.map((data, i) => ({
-        quarter: i + 1,
-        startUtc: start ? new Date(start.at + (end.at - start.at) * i / 4).toISOString() : null,
-        endUtc: start ? new Date(start.at + (end.at - start.at) * (i + 1) / 4).toISOString() : null,
-        components: Object.fromEntries(COMPONENTS.map(name => [name, {
-            count: data[name].length,
-            medianMiB: median(data[name]),
-            minMiB: data[name].length ? data[name].reduce((min, value) => Math.min(min, value), Infinity) : null
-        }]))
-    }));
+    const quarters = Array.from({ length: 4 }, (_, i) => {
+        const quarterStart = start ? start.at + i * quarterSpan : null;
+        const quarterEnd = start ? start.at + (i + 1) * quarterSpan : null;
+        const quarterRows = start ? eligible.filter(row => row.at >= quarterStart && row.at <= quarterEnd) : [];
+        return {
+            quarter: i + 1,
+            startUtc: quarterStart === null ? null : new Date(quarterStart).toISOString(),
+            endUtc: quarterEnd === null ? null : new Date(quarterEnd).toISOString(),
+            components: Object.fromEntries(COMPONENTS.map(name => {
+                const values = quarterRows.map(row => valuesByRow.get(row)[name]).filter(Number.isFinite);
+                return [name, {
+                    count: values.length,
+                    medianMiB: median(values),
+                    minMiB: values.length ? values.reduce((min, value) => Math.min(min, value), Infinity) : null
+                }];
+            }))
+        };
+    });
     const rssFirst = quarters[0].components.rss.medianMiB;
-    const rssLast = quarters[3].components.rss.medianMiB;
-    const rssRise = Number.isFinite(rssFirst) && Number.isFinite(rssLast) ? rssLast - rssFirst : null;
+    const rssThird = quarters[2].components.rss.medianMiB;
+    const rssFourth = quarters[3].components.rss.medianMiB;
+    const selectedRssQuarter = Number.isFinite(rssThird) && Number.isFinite(rssFourth) ?
+        (rssThird <= rssFourth ? 3 : 4) : null;
+    const selectedRssMedian = selectedRssQuarter === null ? null : quarters[selectedRssQuarter - 1].components.rss.medianMiB;
+    const rssRise = rssFirst > 0 && selectedRssMedian > 0 ? Math.max(0, selectedRssMedian - rssFirst) : null;
     const components = Object.fromEntries(COMPONENTS.map(name => {
         const points = series[name];
         const firstMedian = quarters[0].components[name].medianMiB;
-        const lastMedian = quarters[3].components[name].medianMiB;
-        const quarterRise = Number.isFinite(firstMedian) && Number.isFinite(lastMedian) ? lastMedian - firstMedian : null;
+        const selectedMedian = selectedRssQuarter === null ? null : quarters[selectedRssQuarter - 1].components[name].medianMiB;
+        const quarterRise = Number.isFinite(firstMedian) && Number.isFinite(selectedMedian) ? selectedMedian - firstMedian : null;
         return [name, {
             count: points.length,
             slopeMiBPerHour: slope(points),
             firstQuarterMedianMiB: firstMedian,
-            lastQuarterMedianMiB: lastMedian,
-            quarterRiseMiB: quarterRise,
+            selectedQuarterMedianMiB: selectedMedian,
+            selectedQuarterRiseMiB: quarterRise,
             shareOfRssRisePct: rssRise > 0 && quarterRise !== null ? 100 * quarterRise / rssRise : null
         }];
     }));
@@ -140,7 +144,7 @@ function analyzeSegment(rows, { warmupMs, warmupFrom, startReason, fromAt, toAt 
             startUtc: start ? new Date(start.at).toISOString() : null,
             endUtc: end ? new Date(end.at).toISOString() : null,
             count: eligible.length,
-            quarters, components,
+            quarters, components, selectedRssQuarter,
             rssQuarterRiseMiB: rssRise
         }
     };
@@ -181,12 +185,12 @@ function analyze(records, options = {}) {
         if (row.pid !== pid || row.since !== since) {
             flush();
             pid = row.pid; since = row.since; warmupFrom = row.since; startReason = 'process-change';
-        } else if (row.at - previous.at > maxGapMs) {
-            flush();
-            warmupFrom = Math.max(since, warmupFrom); startReason = 'sampling-gap';
         } else if (hasCounterReset(previous, row)) {
             flush();
             warmupFrom = row.at; startReason = 'counter-reset';
+        } else if (row.at - previous.at > maxGapMs) {
+            flush();
+            warmupFrom = Math.max(since, warmupFrom); startReason = 'sampling-gap';
         }
         rows.push(row);
     }
