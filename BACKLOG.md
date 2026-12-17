@@ -190,6 +190,24 @@ For the longer 00:02–09:32 UTC window, first-to-last quarter medians rose 3.76
 2.13 MiB for external memory and 2.19 MiB for array buffers (part of external). These measures
 overlap and cannot establish a leak. The fresh Omarchy repeat started at 14:01 UTC with P0-04 OFF.
 
+**Herdr implementation brief · Astra 6.3 review · Dec 17 · changes requested.**
+Astra coordinates and reviews. The RSS worker owns `p003-rss-investigation` and the following
+implementation. All six tests at `721bc867` passed independently. No worker PR was open at review.
+
+1. Preserve exploratory component trends. Add a separately named verifier-compatible sustained
+   RSS result in `tools/gx/memory-components.js`. Match `rssEvidence` in `tools/gx/verify-ledger.js`
+   on identical windows. Use its inclusive quarter boundaries, nearest-rank medians and
+   max(0, min(Q3, Q4) − Q1). The current averaged median and Q4 − Q1 describe a different quantity.
+2. Test even sample counts, exact quarter boundaries, a Q4-only spike, missing quarters,
+   short segments, PID reuse and gaps. Compare against `observe` on the same synthetic inputs.
+   Missing coverage must stay inconclusive. Avoid double counting array buffers within external memory.
+3. Return the command, sanitized aggregate output and coverage for Dec 17 00:02:00.042–09:32:08.062 UTC
+   (5.33 MiB sustained growth) and 04:00–06:00 UTC (zero). Report uncertainty and any differences.
+   Keep raw evidence private. Do not change production, services, flags or verifier thresholds.
+4. Push the worker branch for Astra review. Both branches currently claim i#188. After the verifier
+   PR merges, rebase on master, preserve its ledger and regenerate one infrastructure bump.
+   Open the worker PR only after the preceding PR closes. Report commit, tests and remaining blockers.
+
 **P0-04 · PERF-BLOCK-TIMING follow-up.** Use `lib/grid/perf-blocks.js` to measure admission and early
 returns in `lib/grid/inputs.js` and the decision in `lib/grid/decision-stage.js`. Start in the replay.
 Count each interval once, including nested tracking and hour planning. Test enabled and disabled tracing
