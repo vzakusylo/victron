@@ -124,7 +124,7 @@ test('fake SSH and GitHub artifacts: read-only quick checks, daily archive and s
             assert.match(args.at(-1), /^node -(?: archive)?$/);
             assert.match(options.input, /api\('GET', '\/flows'\)/);
             assert.doesNotMatch(options.input, /writeFile|renameSync|unlinkSync/);
-            return JSON.stringify(capture);
+            return gzipSync(JSON.stringify(capture));
         }
         if (tool === process.execPath) {
             messages.push(JSON.parse(options.input));
@@ -1013,12 +1013,13 @@ test('GX capture retries a lost stream once with a fresh compressed read and rec
     const lost = Object.assign(new Error('private'), { status: 255, stderr: 'Connection reset by peer', stdout: '{' });
     const result = captureGX('gx-test', true, (tool, args, options) => {
         assert.equal(tool, 'ssh');
-        assert.ok(args.includes('-C'));
+        assert.equal(options.encoding, 'buffer');
+        assert.match(options.input, /createGzip/);
         assert.ok(args.includes('StrictHostKeyChecking=yes'));
         assert.equal(args.at(-1), 'node - archive');
         assert.ok(options.timeout > 0 && options.timeout <= 90000);
         if (++attempts === 1) throw lost;
-        return '{"at":42}';
+        return gzipSync('{"at":42}');
     });
     assert.deepEqual(result, { at: 42, transportRetry: 'GX_DISCONNECTED' });
     assert.equal(attempts, 2);
@@ -1042,7 +1043,7 @@ test('GX capture bounds retries and keeps SSH diagnostics private', () => {
         assert.equal(calls, expected);
     }
     let reads = 0;
-    assert.throws(() => captureGX('gx-test', false, () => { reads++; return '{'; }), SyntaxError);
+    assert.throws(() => captureGX('gx-test', false, () => { reads++; return gzipSync('{'); }), SyntaxError);
     assert.equal(reads, 1);
 });
 
@@ -1061,7 +1062,10 @@ test('only a matching verified read-back can replace pending ESS evidence', asyn
             args.at(-1).includes('AcPowerSetPoint') ? '1200' : '[1]' });
         const report = quickReport(capture, { ...deploy, at: capture.at - 60000 });
         assert.equal(report.checks.find(row => row.id === 'setpoint').level, expected);
-        assert.equal(reads, phase === 'pending' ? 5 : 2);
+        assert.equal(reads, phase === 'pending' ? 9 : 2);
+        const check = report.checks.find(row => row.id === 'setpoint');
+        if (phase === 'missing') assert.equal(check.reason, 'unavailable');
+        if (phase === 'verified' && changed) assert.equal(check.reason, 'superseded');
     }
 });
 
@@ -1074,5 +1078,20 @@ test('defrost flags without a rule are valid, but other incomplete automation ro
         const report = observe(files, [], at - HOUR, at, deploy);
         assert.equal(report.malformed.includes('automations'), invalid);
         assert.equal(report.metrics.setpointFeedbackFailures, 1);
+    }
+});
+
+test('ESS feedback can settle through reading on the next control ticks', async () => {
+    for (const start of ['pending', 'reading']) {
+        let seconds = 0;
+        const sent = Number(process.hrtime.bigint() / 1000000n) - 7000;
+        const capture = await collect(false, collectorApi(() => {
+            const phase = seconds >= 7 ? 'verified' : seconds >= 5 ? 'reading' : start;
+            return [null, { phase, value: 1200, sent }];
+        }), { fs: collectorFs(), wait: async ms => { seconds += ms / 1000; },
+            execFileSync: (_cmd, args) => args.at(-1).includes('AcPowerSetPoint') ? '1200' : '[1]' });
+        const check = quickReport(capture, { ...deploy, at: capture.at - 60000 }).checks.find(row => row.id === 'setpoint');
+        assert.equal(check.level, 'PASS');
+        assert.equal(seconds, 7);
     }
 });
