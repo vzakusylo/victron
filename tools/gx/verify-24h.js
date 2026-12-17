@@ -34,14 +34,47 @@ const jsonl = value => {
     return parsed.rows;
 };
 
+function captureFailure(error) {
+    if (error.code === 'ETIMEDOUT') return 'GX_TIMEOUT';
+    if (error.code === 'ENOBUFS') return 'GX_SIZE_LIMIT';
+    if (error.status !== 255) return 'GX_COMMAND';
+    const stderr = String(error.stderr ?? '');
+    if (/host key|identification has changed|permission denied|authentication failed/i.test(stderr)) return 'GX_SSH_AUTH';
+    if (/timed out|not responding|connection reset|broken pipe|connection closed|closed by remote host|no route to host|network is unreachable/i.test(stderr)) {
+        return 'GX_DISCONNECTED';
+    }
+    return 'GX_SSH';
+}
+
 function captureGX(host, archive, run = execFileSync) {
     if (!/^(?:[\w.-]+@)?[\w.:%[\]-]+$/.test(host || '') || host.startsWith('-')) throw new Error('Invalid GX SSH alias');
     const script = source('admin-api.js') + '\n' + source('verify-remote.js');
-    return JSON.parse(run('ssh', ['-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
-        '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=2',
-        '--', host, archive ? 'node - archive' : 'node -'], {
-        input: script, encoding: 'utf8', timeout: 90000, maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe']
-    }));
+    const args = ['-T', '-C', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+        '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=4',
+        '--', host, archive ? 'node - archive' : 'node -'];
+    // A failed stream is discarded. Keep both attempts inside the monitor's capture budget.
+    const deadline = performance.now() + 90000;
+    let retry;
+    for (;;) {
+        let output;
+        try {
+            output = run('ssh', args, {
+                input: script, encoding: 'utf8', timeout: Math.max(1, Math.floor(deadline - performance.now())),
+                maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe']
+            });
+        } catch (error) {
+            const code = captureFailure(error);
+            if (!retry && code === 'GX_DISCONNECTED' && deadline - performance.now() >= 15000) {
+                retry = code;
+                continue;
+            }
+            // Never forward the SSH command, stderr or partial telemetry into reports.
+            throw Object.assign(new Error('GX capture failed'), { code });
+        }
+        const capture = JSON.parse(output);
+        if (retry) capture.transportRetry = retry;
+        return capture;
+    }
 }
 
 function latestGridSummary(files, now) {

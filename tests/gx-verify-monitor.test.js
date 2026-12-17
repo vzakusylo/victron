@@ -10,7 +10,7 @@ const { EventEmitter } = require('node:events');
 const { loadNode } = require('./harness');
 const { monitor } = require('../tools/gx/verify-monitor');
 const { makeLedger } = require('../tools/gx/verify-ledger');
-const { quickReport, featureRegistry } = require('../tools/gx/verify-24h');
+const { captureGX, quickReport, featureRegistry } = require('../tools/gx/verify-24h');
 const { latestApply } = require('../tools/gx/verify-deploy-run');
 const { capture: collect, copyNodeRedLogs } = require('../tools/gx/verify-remote');
 
@@ -927,4 +927,42 @@ test('poll looks past the first page for the cached apply and does not return it
         assert.deepEqual(pages, [1, 2]);
         assert.equal(result, found ? previous : null);
     }
+});
+
+test('GX capture retries a lost stream once with a fresh compressed read and records recovery', () => {
+    let attempts = 0;
+    const lost = Object.assign(new Error('private'), { status: 255, stderr: 'Connection reset by peer', stdout: '{' });
+    const result = captureGX('gx-test', true, (tool, args, options) => {
+        assert.equal(tool, 'ssh');
+        assert.ok(args.includes('-C'));
+        assert.ok(args.includes('StrictHostKeyChecking=yes'));
+        assert.equal(args.at(-1), 'node - archive');
+        assert.ok(options.timeout > 0 && options.timeout <= 90000);
+        if (++attempts === 1) throw lost;
+        return '{"at":42}';
+    });
+    assert.deepEqual(result, { at: 42, transportRetry: 'GX_DISCONNECTED' });
+    assert.equal(attempts, 2);
+});
+
+test('GX capture bounds retries and keeps SSH diagnostics private', () => {
+    for (const [failure, code, expected] of [
+        [{ status: 255, stderr: 'Timeout, server not responding' }, 'GX_DISCONNECTED', 2],
+        [{ status: 255, stderr: 'Host key verification failed. Connection closed' }, 'GX_SSH_AUTH', 1],
+        [{ status: 255, stderr: 'Permission denied' }, 'GX_SSH_AUTH', 1],
+        [{ status: 255 }, 'GX_SSH', 1],
+        [{ code: 'ETIMEDOUT' }, 'GX_TIMEOUT', 1],
+        [{ code: 'ENOBUFS' }, 'GX_SIZE_LIMIT', 1],
+        [{ status: 1 }, 'GX_COMMAND', 1]
+    ]) {
+        let calls = 0;
+        assert.throws(() => captureGX('gx-test', false, () => {
+            calls++;
+            throw Object.assign(new Error('private'), failure);
+        }), { code, message: 'GX capture failed' });
+        assert.equal(calls, expected);
+    }
+    let reads = 0;
+    assert.throws(() => captureGX('gx-test', false, () => { reads++; return '{'; }), SyntaxError);
+    assert.equal(reads, 1);
 });

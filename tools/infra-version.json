@@ -1,5 +1,5 @@
 {
-  "i": 187,
+  "i": 188,
   "changes": [
     {
       "i": 1,
@@ -1122,6 +1122,12 @@
       "date": "2026-12-16",
       "pr": 328,
       "what": "Grid replay, chart benchmark and opt-in controller timing"
+    },
+    {
+      "i": 188,
+      "date": "2026-12-17",
+      "pr": null,
+      "what": "Compress GX verifier SSH traffic and retry transient disconnects once"
     }
   ]
 }

@@ -124,6 +124,7 @@ function monitor(mode, config, run = execFileSync, now) {
         if (!Number.isSafeInteger(capture.at) || Math.abs(capture.at - (now ?? Date.now())) > 180000) throw new Error('GX clock diverges');
         phase = 'quick verification';
         report = quickReport(capture, deploy, { nodeLogIgnore: config.nodeLogIgnore });
+        if (capture.transportRetry === 'GX_DISCONNECTED') report.transportRetry = capture.transportRetry;
         if (pollError) report.error = pollError;
         write(path.join(quickDir, `${capture.at}.json`), report);
         if (mode === 'daily') {
