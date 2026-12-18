@@ -244,6 +244,8 @@ Do not count this poll as healthy baseline time. No P0-04 activation.
 
 **Dec 18 14:30 UTC · #336 revision transition.** GX reports 3a7bf91e while the verifier still expects b7c03ab6 during deployment. Exclude this capture (1 revision FAIL, 1 node-log WARN, 1 cpu-load WARN, setpoint PASS). Require a new healthy 24-hour OFF window after matching the successful apply. Runtime and journal confirm timing OFF.
 
+**Dec 18 15:00 UTC · #336 matched.** Exclude both revision failures at 14:30 and 14:45. The first matching 3a7bf91e report remains INCONCLUSIVE with node-log and cpu-load warnings. All three setpoint checks passed. #337 merged and deployment is underway. Keep revisions separate. Timing remains OFF.
+
 **Current owner · Codex.** Verify fresh capture coverage with a complete daily ledger.
 Keep a continuous stable revision and flag history. Check all setpoint reasons, controller
 timing, load, device logs, RSS and journal integrity. No retroactive passes or overrides.
