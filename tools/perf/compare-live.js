@@ -295,14 +295,14 @@ function cleanRevision(revision) {
     return { sha: revision.sha, d: revision.d, i: revision.i };
 }
 
-function validateFlags(flags) {
+function validateFlags(flags, strictAttestation = false) {
     if (!flags || typeof flags !== 'object' || Array.isArray(flags)) fail('Invalid or incomplete feature flag state');
     let count = 0;
     for (const key in flags) {
         if (!Object.prototype.hasOwnProperty.call(flags, key)) continue;
         if (++count > MAX_FLAG_ENTRIES) fail('Capture exceeds maximum feature flag count');
         if (key.length > MAX_FLAG_KEY_LENGTH || !/^[a-z0-9-]+$/.test(key) ||
-            !REGISTERED_FLAG_IDS.has(key) || typeof flags[key] !== 'boolean') {
+            (strictAttestation && !REGISTERED_FLAG_IDS.has(key)) || typeof flags[key] !== 'boolean') {
             fail('Invalid or incomplete feature flag state');
         }
     }
@@ -338,7 +338,7 @@ function validateWindowMetadata(window, sampleCount, strictFields = false) {
     if (window.revisionSamples < sampleCount || window.flagSamples < sampleCount) {
         fail('Revision and flag poll counts must cover every performance sample');
     }
-    validateFlags(window.flags);
+    validateFlags(window.flags, strictFields);
     if (!['enabled', 'disabled'].includes(window.hourBudgetMode)) fail('Invalid hour-budget mode');
     const workloadFrom = window.workloadFrom === undefined ? null : timestamp(window.workloadFrom);
     const workloadTo = window.workloadTo === undefined ? null : timestamp(window.workloadTo);

@@ -79,6 +79,16 @@ test('rejects PID and process-start changes inside a requested window', () => {
     }
 });
 
+test('rejects an explicit window crossing a restart before the first new sample', () => {
+    const oldProcess = snapshots({ count: 12, step: 10 * 60000 });
+    const restartAt = start + 118 * 60000;
+    const firstNewSample = start + 125 * 60000;
+    const newProcess = snapshots({ at: firstNewSample, since: restartAt, pid: 768, count: 2, step: 10 * 60000 });
+    assert.throws(() => createCapture({ rows: [...oldProcess, ...newProcess],
+        from: new Date(start).toISOString(), to: new Date(start + 120 * 60000).toISOString() }),
+    /PID or process-start change/);
+});
+
 test('rejects gaps longer than 15 minutes and missing RSS instead of substituting maxRSSKiB', () => {
     const rows = snapshots({ count: 2, step: 16 * 60000 });
     assert.throws(() => createCapture({ rows, from: new Date(start).toISOString(),
@@ -183,6 +193,17 @@ test('bounds suggested windows by the next process start despite delayed samplin
             const exported = createCapture({ rows, from: window.from, to: window.to }).capture;
             assert.equal(exported.samples.length, window.samples);
         }
+    });
+});
+
+test('does not report matched short epochs as rejected when edge gaps complete an hour', () => {
+    const first = snapshots({ count: 11, step: 5 * 60000 });
+    const second = snapshots({ at: start + 2 * 60 * 60000, since: start - 60000, count: 11, step: 5 * 60000 });
+    const rows = [...first, ...second];
+    withTempFile(rows.map(row => JSON.stringify(row)).join('\n') + '\n', file => {
+        const report = suggest([file]);
+        assert.ok(report.candidates.some(pair => pair.durationMinutes === 60));
+        assert.equal(report.rejected.some(item => item.reason === 'epoch is shorter than 60 minutes'), false);
     });
 });
 

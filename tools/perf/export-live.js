@@ -162,7 +162,7 @@ function suggest(files) {
         Number(a.before.from.slice(0, 10) !== a.after.from.slice(0, 10)) || b.durationMinutes - a.durationMinutes);
     return { candidates: matched.slice(0, 50), candidatePairCount, listedCandidatePairCount: Math.min(matched.length, 50),
         omittedCandidatePairCount: Math.max(0, candidatePairCount - Math.min(matched.length, 50)),
-        rejected: [...groups.flatMap((group, index) => group.rows.at(-1).at - group.rows[0].at < 3600000 || !matchedGroups.has(index)
+        rejected: [...groups.flatMap((group, index) => !matchedGroups.has(index)
             ? [{ from: new Date(group.rows[0].at).toISOString(), to: new Date(group.rows.at(-1).at).toISOString(),
                 reason: group.rows.at(-1).at - group.rows[0].at < 3600000 ? 'epoch is shorter than 60 minutes' :
                     'no equal-length non-overlapping window with matching PID and process start' }] : []), ...breaks] };
@@ -215,6 +215,7 @@ function createCapture({ rows, from, to, attestation }) {
     if (start === null || end === null || end <= start) fail('Invalid --from/--to UTC timestamps');
     const ordered = snapshotRows(rows), selected = ordered.filter(row => row.at >= start && row.at <= end);
     if (selected.length < 2) fail('Window needs at least two performance snapshots');
+    if (ordered.some(row => row.since > start && row.since <= end)) fail('Window crosses a PID or process-start change; split it');
     for (let index = 1; index < selected.length; index++) {
         const previous = selected[index - 1], current = selected[index];
         if (current.pid !== previous.pid || current.since !== previous.since) fail('Window crosses a PID or process-start change; split it');

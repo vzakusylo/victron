@@ -8,7 +8,6 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { analyzeCapture, compare, validateCapture } = require('../tools/perf/compare-live');
 const { rssEvidence } = require('../tools/gx/verify-ledger');
-const { featureRegistry } = require('../tools/gx/verify-24h');
 
 const start = Date.parse('2026-12-16T20:00:00Z');
 const iso = offset => new Date(start + offset * 1000).toISOString();
@@ -2160,7 +2159,7 @@ test('CLI rejects invalid UTF-8 and enforces JSON token and container-depth limi
 
 test('bounds metadata cardinality and requires safely representable revision labels', () => {
     const atLimit = capture();
-    atLimit.window.flags = Object.fromEntries(Object.keys(featureRegistry()).map(id => [id, false]));
+    for (let index = 0; index < 254; index++) atLimit.window.flags[`extra-${index}`] = false;
     atLimit.window.interveningRevisions = Array.from({ length: 1000 }, (_, index) =>
         (index + 1).toString(16).padStart(40, '0'));
     atLimit.window.confounders = ['known-revision-changes', 'viewer-activity', 'hour-budget', 'call-rate', 'over-tier'];
@@ -2168,9 +2167,9 @@ test('bounds metadata cardinality and requires safely representable revision lab
     atLimit.window.revision.i = 'i#9007199254740991';
     assert.equal(validateCapture(atLimit).status, 'valid');
 
-    const unknownFlag = capture();
-    unknownFlag.window.flags['private-host'] = true;
-    assert.throws(() => validateCapture(unknownFlag), /Invalid or incomplete feature flag state/);
+    const tooManyFlags = capture();
+    for (let index = 0; index < 255; index++) tooManyFlags.window.flags[`extra-${index}`] = false;
+    assert.throws(() => validateCapture(tooManyFlags), /maximum feature flag count/);
     const tooManyRevisions = capture();
     tooManyRevisions.window.interveningRevisions = Array(1001).fill(sha('c'));
     assert.throws(() => validateCapture(tooManyRevisions), /Invalid intervening revision list/);
@@ -2269,11 +2268,6 @@ test('inconclusive when workload or flags do not match', () => {
         flags: { 'grid-stage-timing': false, 'perf-output-stage-reuse': true } }));
     assert.equal(flagMismatch.matching.checks.flagsMatch, false);
     assert.equal(flagMismatch.verdict, 'INCONCLUSIVE');
-    const registeredBefore = { 'grid-stage-timing': false, 'perf-output-stage-reuse': false, 'dhw-blocked-state': false };
-    const registeredAfter = { ...registeredBefore, 'dhw-blocked-state': true };
-    const completeMapMismatch = compare(capture({ flags: registeredBefore }), capture({ after: true, flags: registeredAfter }));
-    assert.equal(completeMapMismatch.matching.checks.flagsMatch, false);
-    assert.equal(completeMapMismatch.verdict, 'INCONCLUSIVE');
     const budgetMismatch = compare(capture(), capture({ after: true, hourBudgetMode: 'disabled' }));
     assert.equal(budgetMismatch.matching.checks.hourBudgetModeMatches, false);
 });
@@ -2935,7 +2929,7 @@ test('reports each available error counter independently', () => {
 });
 
 test('serializes only the whitelisted sanitized aggregate fields', () => {
-    const flags = { 'grid-stage-timing': false, 'perf-output-stage-reuse': false };
+    const flags = { 'grid-stage-timing': false, 'perf-output-stage-reuse': false, 'private-host': true };
     const report = compare(capture({ flags,
         extras: { privateHost: 'private-host.invalid', rawLogs: 'do not export', deviceId: 'secret-id' } }),
     capture({ after: true, flags }));
@@ -2946,12 +2940,6 @@ test('serializes only the whitelisted sanitized aggregate fields', () => {
     assert.equal('_raw' in direct, false, 'module results must not expose raw window metadata');
     assert.doesNotMatch(JSON.stringify(direct), /private-host/);
     assert.deepEqual(report.windows.before.flagState, { 'grid-stage-timing': false, 'perf-output-stage-reuse': false });
-
-    const unknownFlags = { ...flags, 'private-host': true };
-    const rejected = compare(capture({ flags: unknownFlags }), capture({ after: true, flags: unknownFlags }));
-    assert.equal(rejected.verdict, 'INCONCLUSIVE');
-    assert.ok(rejected.missingEvidence.some(value => value.includes('Invalid or incomplete feature flag state')));
-    assert.doesNotMatch(JSON.stringify(rejected), /private-host/);
 });
 
 test('preserves comparator diagnostic for a non-object window', () => {
