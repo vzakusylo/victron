@@ -248,6 +248,8 @@ Do not count this poll as healthy baseline time. No P0-04 activation.
 
 **Dec 18 15:45 UTC · #337 deployed.** GX and the successful apply now match 4be8b0cd. Exclude 15:15 and 15:30 (2 revision failures). Across three reports, 3 setpoint passes, 3 node-log warnings and 2 cpu-load warnings. First matching quick remains INCONCLUSIVE. Daily FAIL still covers the previous window. Runtime and journal agree timing is OFF.
 
+**Dec 18 16:30 UTC sample · verifier review pending.** No published codex/p003-verifier-evidence branch, open PR or unmerged changes to the verifier and CPU sampling files found. Herdr worker status unconfirmed. Separate sensor branch p0-hp-local-sensors at da98aa4b bounds transient retries and tracks warnings per sensor. It does not repair log continuity or CPU measurement. Require a pushed verifier SHA and regression evidence before approval. Omarchy 790dee8 reports 19 warnings, 0 observed errors and unknown log coverage. CPU busy 51.6% and load per core 0.85 passed this check only. P0-03 remains INCONCLUSIVE and timing OFF.
+
 **Current owner · Codex.** Verify fresh capture coverage with a complete daily ledger.
 Keep a continuous stable revision and flag history. Check all setpoint reasons, controller
 timing, load, device logs, RSS and journal integrity. No retroactive passes or overrides.
