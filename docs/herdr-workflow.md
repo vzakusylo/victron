@@ -21,7 +21,7 @@ One planning agent, many implementation workers in Herdr, one open PR at a time.
   stop at a permission prompt nobody can answer.
 - **Rules file in the repo:** put the rules workers must follow in a file they read automatically (e.g.
   `.github/copilot-instructions.md` or `AGENTS.md`). Cover the PR rules, forbidden actions and the report format.
-- **One task list** (e.g. `BACKLOG.md`): tasks, state, open PRs, progress. Nothing else.
+- Confirm the owner has pushed the ACTIVE assignment to the [private backlog](https://github.com/vzakusylo/victron-private/blob/main/BACKLOG.md) before starting work.
 
 ## 3. Session start (orchestrator)
 

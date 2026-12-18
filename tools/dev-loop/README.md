@@ -1,5 +1,7 @@
 # Victron dev loop (AUTO1)
 
+**Known gap.** AUTO1 still reads the public archive and can select stale tasks without checking the [private backlog](https://github.com/vzakusylo/victron-private/blob/main/BACKLOG.md). Keep autonomous task pickup paused until private ACTIVE assignment verification is implemented and tested. The instructions below describe existing behavior. This documentation does not change the running service.
+
 Small Python + LangGraph loop for autonomous backlog execution on the Omarchy box.
 
 - Polls repo/deploy state every timer run.

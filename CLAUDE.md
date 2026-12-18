@@ -12,7 +12,7 @@ See [Development and rollout](docs/dev-process.md) for the end-to-end process.
 
 1. `git fetch origin`; master tip and `d#` / `i#` (`node tools/flows.js version`); what the GX runs (last Deploy GX code run).
 2. Open PRs and checks: `gh pr list --state open`, `gh pr checks <N>`.
-3. From a managed Herdr session, check assigned workers only. Otherwise use the coordinator for a short status delta.
+3. From a managed Herdr session, check assigned workers only. Otherwise ask the assigned task owner for a brief update.
 4. Report blockers and changed decisions. Avoid repeated logs and duplicate polling.
 
 Full rules (from Claude's memory and the owner's decisions): **[docs/claude-operating-guide.md](docs/claude-operating-guide.md)**.
@@ -86,7 +86,7 @@ node tools/test-gx/run-scenarios.js --file heating-review.yml   # scenarios of o
 9. Owner's own rules (in the owner's global CLAUDE.md) win: e.g. commits / pushes only when asked in that session.
 10. **Every infrastructure change bumps `i#` once per PR:** `tools/`, `scripts/`, `.github/workflows/`, `tests/`,
     `.claude/skills/`, `CLAUDE.md`, `docs/claude-operating-guide.md`, `docs/agent-workflow.md` and
-    `.github/copilot-instructions.md`. Production-only and other docs-only changes (including `BACKLOG.md`) do not
+    `.github/copilot-instructions.md`. Production-only and other docs-only changes (including the historical `BACKLOG.md`) do not
     bump `i#`. `sync` still changes only `d#`. If a concurrent bump lands, merge master, keep its ledger history,
     and regenerate your single bump.
 
