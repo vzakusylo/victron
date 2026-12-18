@@ -240,7 +240,7 @@ Do not count this poll as healthy baseline time. No P0-04 activation.
 
 **Dec 18 11:15 UTC · P0-03 half-day review.** Of 50 reports showing b7c03ab6 applied, exclude the first for revision failure. The other 49 matched the deployment with timing OFF. Setpoints passed 50/50, but all 50 reports warned on node-log, 38 on cpu-load and 2 on cpu. No healthy OFF window yet. Daily FAIL and latest quick INCONCLUSIVE. GX journal confirms OFF. P0-04 has zero verified ON seconds.
 
-**Dec 18 · In progress on codex/p003-health.** Diagnose rotating Node-RED logs, plate sensor no-data events and missing CPU counters. Preserve genuine load warnings and require fresh evidence before P0-04.
+**Dec 18 · P0-03 verifier fixes awaiting Herdr assignment through Claude.** Proposed branch codex/p003-verifier-evidence. The unused codex/p003-health checkout has no implementation. Codex owns review and backlog updates. Verify continuous Node-RED coverage across rotation and reject gaps, revision changes and failed reads. Preserve warnings and errors. Diagnose intermittent CPU sample loss, distinguish elevated load from missing data and reject stale or invalid counters. Require regression tests and sanitized replay evidence before approval. Sensor remediation is separate. P0-04 stays OFF until all baseline gates pass.
 
 **Dec 18 14:30 UTC · #336 revision transition.** GX reports 3a7bf91e while the verifier still expects b7c03ab6 during deployment. Exclude this capture (1 revision FAIL, 1 node-log WARN, 1 cpu-load WARN, setpoint PASS). Require a new healthy 24-hour OFF window after matching the successful apply. Runtime and journal confirm timing OFF.
 
