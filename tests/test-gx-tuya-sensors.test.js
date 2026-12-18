@@ -20,16 +20,18 @@ const PLATE = 'bfe949ce996182ffb9b1zl';
 const LOCAL_TOOL = fs.readFileSync(path.join(__dirname, '..', 'tools', 'tuya-local-sensors.js'), 'utf8');
 
 function localSensorTool(t, behaviors, {
-    root: sharedRoot, role = 'plate', id = 'fixture-sensor', pirDp, dps = {}, initialLast = {}, initialNow = NOW,
+    root: sharedRoot, role = 'plate', id = 'fixture-sensor', pirDp, dps = {}, devices = {}, initialLast = {}, initialNow = NOW,
     fsModule = require('fs'), autoBeacon = true, enabled = true
 } = {}) {
     const root = sharedRoot || fs.mkdtempSync(path.join(os.tmpdir(), 'tuya-local-sensor-test-'));
     if (!sharedRoot) t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     const keys = path.join(root, 'keys.json');
     const last = path.join(root, 'last.json');
+    const inventory = path.join(root, 'devices.json');
     const lockDir = path.join(root, 'locks');
     fs.mkdirSync(lockDir, { recursive: true });
     fs.writeFileSync(keys, JSON.stringify({ [id]: { role, key: 'fixture-key', ...(pirDp ? { pirDp } : {}), dps } }));
+    fs.writeFileSync(inventory, JSON.stringify(devices));
     if (!sharedRoot || Object.keys(initialLast).length) fs.writeFileSync(last, JSON.stringify(initialLast));
 
     const beaconKey = crypto.createHash('md5').update('yGAdlopoPVldABfn').digest();
@@ -120,7 +122,7 @@ function localSensorTool(t, behaviors, {
             pid: process.pid,
             kill: process.kill.bind(process),
             env: { TUYAPI: 'fixture-tuyapi', TUYA_LOCAL_KEYS: keys, TUYA_LOCAL_LAST: last,
-                TUYA_LOCAL_LOCK_DIR: lockDir, TUYA_EVENT_DIR: path.join(root, 'events') },
+                TUYA_LOCAL_LOCK_DIR: lockDir, TUYA_DEVICES: inventory, TUYA_EVENT_DIR: path.join(root, 'events') },
             stdout: { write: text => output.push(text) },
             exit() {}
         },
@@ -180,8 +182,19 @@ test('hp-local-sensor-retry stays default-OFF and Node 46 passes its state to th
     assert.equal(disabled.result[1].payload, '');
 });
 
+test('hp-local-sensor-retry OFF skips PIR metadata lookup for unrelated devices', t => {
+    const tool = localSensorTool(t, [], { enabled: false, autoBeacon: false,
+        devices: { unrelated: { dps: { '1': null } } } });
+    assert.equal(tool.output()[0].kind, 'start');
+    assert.equal(tool.output().some(line => line.kind === 'error'), false);
+});
+
 function reading(id, t, fields = {}) {
-    return JSON.stringify({ kind: 'reading', id, t, ...fields }) + '\n';
+    const value = { kind: 'reading', id, t, ...fields };
+    if (!value.cached && !Object.hasOwn(value, 'reportedDps') && typeof value.temp === 'number' && Number.isFinite(value.temp)) {
+        value.reportedDps = { '1': value.temp * 10 };
+    }
+    return JSON.stringify(value) + '\n';
 }
 
 test('the buffered partial line does not retain processed stdout', () => {
@@ -405,10 +418,13 @@ test('an invalid temperature DP does not stop collection of a later valid push',
 
 test('cached heat-pump readings must agree with raw DP 1 and keep their observation timestamp', t => {
     const invalidAt = NOW - 10000;
-    const invalid = localSensorTool(t, [], { id: PLATE, autoBeacon: false,
-        initialLast: { [PLATE]: { t: invalidAt, temp: 0, dps: { '1': null } } } });
-    assert.equal(invalid.output().filter(line => line.kind === 'reading').length, 0);
-    assert.equal(invalid.output().find(line => line.kind === 'error').error, 'invalid cached temperature');
+    const malformedDps = [null, 0, [], ['unused', 0], {}, { '2': '50' }];
+    for (const dps of malformedDps) {
+        const invalid = localSensorTool(t, [], { id: PLATE, autoBeacon: false,
+            initialLast: { [PLATE]: { t: invalidAt, temp: 0, dps } } });
+        assert.equal(invalid.output().filter(line => line.kind === 'reading').length, 0, JSON.stringify(dps));
+        assert.equal(invalid.output().find(line => line.kind === 'error').error, 'invalid cached temperature', JSON.stringify(dps));
+    }
 
     const cachedAt = NOW - 5000;
     const valid = localSensorTool(t, [], { id: PLATE, autoBeacon: false,
@@ -419,9 +435,58 @@ test('cached heat-pump readings must agree with raw DP 1 and keep their observat
 
     const gx = fixture();
     gx.local(reading(PLATE, NOW, { temp: 18, dps: { '1': '180' } }));
-    const result = gx.local(reading(PLATE, NOW + 1000, { temp: 0, cached: true, dps: { '1': null } }), NOW + 1000);
-    assert.equal(result, null, 'an inconsistent cached replay is discarded by Node 46');
-    assert.equal(gx.state('plate').lastData, NOW, 'Node 46 cannot refresh the controller with an inconsistent cache');
+    const original = gx.state('plate');
+    for (const dps of malformedDps) {
+        const result = gx.local(reading(PLATE, NOW + 1000, { temp: 0, cached: true, dps }), NOW + 1000);
+        assert.equal(result, null, 'malformed cached DP container is discarded: ' + JSON.stringify(dps));
+        assert.equal(gx.state('plate').lastData, original.lastData);
+        assert.equal(gx.state('plate').lastTempAt, original.lastTempAt);
+    }
+
+    const zeroCache = gx.local(reading(PLATE, NOW + 1000, { temp: 0, cached: true, dps: { '1': 0 } }), NOW + 1000);
+    assert.equal(zeroCache[0][0].payload.data.dps.temp, 0, 'a real zero with raw DP 1 remains valid');
+    assert.equal(gx.summary().plateTemp, 0);
+});
+
+test('Node 46 revalidates an in-flight OFF-reader temperature after the flag turns ON', async t => {
+    const oldReader = localSensorTool(t, [{ get: () => ({ dps: { '1': null, '2': '50' } }) }], {
+        id: PLATE, enabled: false
+    });
+    await oldReader.advance(500);
+    const legacy = oldReader.output().find(line => line.kind === 'reading' && !line.cached);
+    assert.equal(legacy.temp, 0, 'the OFF reader converts null DP 1 to zero');
+    assert.equal(legacy.reportedDps['1'], null);
+
+    const local = loadLocalNode(false);
+    const state = loadHeatPumpState();
+    const feed = (payload, now) => {
+        local.flow.set('heatPump', state.flow.get('heatPump'));
+        const { result } = local.run({ topic: 'local', payload }, { now });
+        for (const msg of result?.[0] || []) state.run(msg, { now });
+        return result;
+    };
+    const baselineAt = NOW - 1000;
+    feed(reading(PLATE, baselineAt, { temp: 23 }), baselineAt);
+    assert.equal(state.flow.get('heatPump').plate.lastTempAt, baselineAt);
+    assert.equal(local.flow.get('localSensors').plate, baselineAt);
+
+    local.global.set('featureFlags', { 'hp-local-sensor-retry': { enabled: true } });
+    const error = JSON.stringify({ kind: 'error', id: PLATE, role: 'plate', error: 'fixture failure' }) + '\n';
+    assert.equal(local.run({ topic: 'local', payload: error }, { now: NOW }).warnings.length, 1);
+    assert.equal(feed(JSON.stringify(legacy) + '\n', legacy.t), null,
+        'an in-flight output from the OFF reader is rejected under the enabled flag');
+    assert.equal(state.flow.get('heatPump').plate.lastTempAt, baselineAt);
+    assert.equal(local.flow.get('localSensors').plate, baselineAt,
+        'an invalid live temperature cannot advance local freshness');
+    assert.equal(local.run({ topic: 'local', payload: error }, { now: NOW + 1 }).warnings.length, 0,
+        'an invalid live temperature cannot clear the sensor warning');
+
+    const zeroAt = NOW + 2;
+    const validZero = reading(PLATE, zeroAt, { temp: 0, dps: { '1': 0 }, reportedDps: { '1': 0 } });
+    assert.ok(feed(validZero, zeroAt));
+    assert.equal(state.flow.get('heatPump').plate.lastTempAt, zeroAt);
+    assert.equal(local.run({ topic: 'local', payload: error }, { now: NOW + 3 }).warnings.length, 1,
+        'a valid raw zero temperature clears and re-arms the warning');
 });
 
 test('invalid PIR follow-ups cancel completion and preserve collection for a later valid state', async t => {

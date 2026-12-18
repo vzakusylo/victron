@@ -57,6 +57,10 @@ function rawTemperature(raw) {
     const value = Number(raw);
     return Number.isFinite(value) ? value / 10 : null;
 }
+function rawTemperatureFromDps(dps) {
+    if (!dps || typeof dps !== 'object' || Array.isArray(dps) || !Object.hasOwn(dps, '1')) return null;
+    return rawTemperature(dps['1']);
+}
 
 if (msg.topic === 'local' && (msg.payload === undefined || msg.payload === '' || typeof msg.payload === 'number' || msg.payload === 'tick')) {
     return [null, { topic: 'local', payload: HP_SENSOR_RETRY_ENABLED ? '--hp-local-sensor-retry' : '' }];
@@ -120,9 +124,16 @@ for (const ln of lines) {
     if (!SENSORS[j.id]) continue;
     const s = SENSORS[j.id];
     if (HP_SENSOR_RETRY_ENABLED && j.cached) {
-        const decoded = j.dps && rawTemperature(j.dps['1']);
+        const decoded = rawTemperatureFromDps(j.dps);
         if (decoded === null || decoded === undefined || typeof j.temp !== 'number' || !Number.isFinite(j.temp) || j.temp !== decoded) {
             node.warn('Heat pump local sensors: cached temperature does not match raw DP');
+            continue;
+        }
+    }
+    if (HP_SENSOR_RETRY_ENABLED && !j.cached && j.temp !== null && j.temp !== undefined) {
+        const decoded = rawTemperatureFromDps(j.reportedDps);
+        if (decoded === null || decoded === undefined || typeof j.temp !== 'number' || !Number.isFinite(j.temp) || j.temp !== decoded) {
+            node.warn('Heat pump local sensors: live temperature does not match raw DP');
             continue;
         }
     }

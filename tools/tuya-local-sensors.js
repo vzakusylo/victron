@@ -106,6 +106,10 @@ function temperatureDp(raw) {
     const value = numericDp(raw);
     return value === null ? null : value / 10;
 }
+function temperatureDpFromDps(dps) {
+    if (!dps || typeof dps !== 'object' || Array.isArray(dps) || !Object.hasOwn(dps, '1')) return null;
+    return temperatureDp(dps['1']);
+}
 
 function validDp(k, dp, value) {
     const code = k.dps && k.dps[dp] && k.dps[dp].code;
@@ -148,13 +152,16 @@ if (!keys) { out({ kind: 'error', error: HP_SENSOR_RETRY_ENABLED ? 'no key file'
 const ALL = readJson(process.env.TUYA_DEVICES || DIR + 'tuya-devices.json', {});
 for (const id of Object.keys(ALL)) {
     const device = ALL[id];
-    const pirDp = Object.keys(device.dps || {}).find((dp) => device.dps[dp].code === 'pir_state');
-    if (!keys[id] && device.battery && device.key) keys[id] = {
-        role: 'dev', key: device.key, name: device.name, ip: device.ip, version: device.version,
-        pirDp, ...(HP_SENSOR_RETRY_ENABLED ? { dps: device.dps || {} } : {})
-    };
+    if (!keys[id] && device.battery && device.key) {
+        const dps = device.dps || {};
+        const pirDp = Object.keys(dps).find((dp) => dps[dp]?.code === 'pir_state');
+        keys[id] = { role: 'dev', key: device.key, name: device.name, ip: device.ip, version: device.version,
+            pirDp, ...(HP_SENSOR_RETRY_ENABLED ? { dps } : {}) };
+    }
     else if (HP_SENSOR_RETRY_ENABLED && keys[id] && keys[id].role === 'dev') {
-        keys[id].dps = keys[id].dps || device.dps || {};
+        const dps = device.dps || {};
+        const pirDp = Object.keys(dps).find((dp) => dps[dp]?.code === 'pir_state');
+        keys[id].dps = keys[id].dps || dps;
         keys[id].pirDp = keys[id].pirDp || pirDp;
     }
 }
@@ -170,7 +177,7 @@ for (const id of Object.keys(last)) {
     if (!keys[id]) continue;
     if (HP_SENSOR_RETRY_ENABLED && ['acc', 'plate'].includes(keys[id].role)) {
         const record = last[id];
-        const decoded = record && record.dps && temperatureDp(record.dps['1']);
+        const decoded = record && temperatureDpFromDps(record.dps);
         if (!Number.isFinite(record && record.t) || decoded === null || decoded === undefined ||
             typeof record.temp !== 'number' || !Number.isFinite(record.temp) || record.temp !== decoded) {
             out({ kind: 'error', role: keys[id].role, id, error: 'invalid cached temperature' });
