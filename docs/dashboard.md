@@ -231,6 +231,12 @@ Only startup can create a missing journal. Before a toggle, Node-RED verifies th
 matches the current state. A mismatch or other write or restore failure turns all runtime flags off and
 blocks toggles until a successful restore.
 
+`hp-local-sensor-retry` is a default-OFF rollout for local heat-pump sensor reads. Before enabling it,
+compare a matched 24-hour OFF baseline for sensor readings, freshness, warnings, and heat-pump writes;
+verify transient retries recover within the wake budget and leave no open sockets or stale locks; and
+confirm battery-only PIR reports retain battery values without advancing PIR freshness or clearing PIR
+warnings. Do not enable it until each check passes using the Feature flags page.
+
 **Known limitation:** If the filesystem becomes read-only or breaks mid-write, a rejected change may survive
 a restart. Check the **Feature flags** page after any storage error and verify the actual flag state before
 relying on it. The page shows the last journal write error observed since Node-RED started.

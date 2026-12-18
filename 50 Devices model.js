@@ -51,8 +51,6 @@
 //    (IP found by its MAC in the ARP table) no longer shows the note "IP not found".
 // 8. d#179: pir_state (motion sensor in front of the toilet, Smart Life category tdq) shown as Motion: motion / no motion;
 //    tools/tuya-local-sensors.js logs every wake to grid-control-logs/sensor-events/YYYY-MM-DD.jsonl.
-// 9. d#336: room temperature freshness and cloud fallback use temperature observation time, not battery activity.
-// 10. d#337: select cloud room temperatures by their own DP times; keep battery, air, and cached HP state independent.
 // ==========================
 
 const CFG_DIR = '/data/home/nodered/grid-control-config';
@@ -71,7 +69,6 @@ const CODES = {
     add_ele: ['Energy', 'kWh'], forward_energy_total: ['Energy total', 'kWh'], total_forward_energy: ['Energy total', 'kWh']
 };
 const BATTERY_CODES = ['battery_state', 'battery_percentage', 'va_battery', 'battery_value'];
-const TEMP_CODES = new Set(['temp_current', 'va_temperature', 'temp_value']);
 const STALE_MS = 5 * 60 * 1000;
 const SENSOR_STALE_H = 24;
 const SMOKE_STALE_H = 48;                  // smoke detectors (ywbj) report about once a day
@@ -202,45 +199,6 @@ function batteryInfo(bat) {
     return { text: p + ' %', low: p <= LOW_BAT_PCT };
 }
 
-function numericDp(value) {
-    if (typeof value === 'number') return Number.isFinite(value) ? value : null;
-    if (typeof value !== 'string' || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim())) return null;
-    const number = Number(value);
-    return Number.isFinite(number) ? number : null;
-}
-
-function validCachedHeatPumpTemperature(record) {
-    const raw = record.dps && numericDp(record.dps['1']);
-    return Number.isFinite(record.t) && raw !== null && raw !== undefined &&
-        typeof record.temp === 'number' && Number.isFinite(record.temp) && record.temp === raw / 10;
-}
-
-function validTimestamp(value, now) {
-    return Number.isFinite(value) && value > 0 && value <= now ? value : 0;
-}
-
-function validDeviceDp(def, value) {
-    if (TEMP_CODES.has(def.code)) return numericDp(value) !== null;
-    if (BATTERY_CODES.includes(def.code)) return typeof value === 'number' ? Number.isFinite(value)
-        : typeof value === 'string' && value.trim() !== '';
-    return value !== null && value !== undefined;
-}
-
-function observedDp(record, dp, def, now, temperatureDpCount) {
-    if (!record || !record.dps || !Object.hasOwn(record.dps, dp)) return null;
-    const value = record.dps[dp];
-    if (!validDeviceDp(def, value)) return null;
-    let observedAt = validTimestamp(record.dpObservedAt && record.dpObservedAt[dp], now);
-    if (!observedAt && TEMP_CODES.has(def.code)) {
-        observedAt = validTimestamp(record.temperatureObservedAtByDp && record.temperatureObservedAtByDp[dp], now);
-        if (!observedAt && temperatureDpCount === 1) observedAt = validTimestamp(record.temperatureObservedAt, now);
-    }
-    const reported = record.reportedDps;
-    if (!observedAt && reported && typeof reported === 'object' && !Array.isArray(reported) &&
-        Object.hasOwn(reported, dp) && validDeviceDp(def, reported[dp])) observedAt = validTimestamp(record.t, now);
-    return observedAt ? { value, observedAt } : null;
-}
-
 const VEBUS_STATE = { 0: 'Off', 1: 'Low power', 2: 'Fault', 3: 'Bulk', 4: 'Absorption', 5: 'Float', 6: 'Storage', 7: 'Equalize', 8: 'Passthru', 9: 'Inverting', 10: 'Power assist', 11: 'Power supply', 252: 'External control' };
 
 function tuyaDevices(now, last) {
@@ -250,15 +208,7 @@ function tuyaDevices(now, last) {
     const mdev = {};
     (model.devices || []).forEach((d) => { mdev[d.role] = d; });
     const lastByRole = {};
-    Object.keys(last || {}).forEach((id) => {
-        const r = last[id];
-        if (!r || !r.role) return;
-        if (['acc', 'plate'].includes(r.role) && !validCachedHeatPumpTemperature(r)) {
-            node.warn('Devices: cached heat-pump temperature does not match raw DP');
-            return;
-        }
-        lastByRole[r.role] = r;
-    });
+    Object.keys(last || {}).forEach((id) => { const r = last[id]; if (r && r.role) lastByRole[r.role] = r; });
     return ORDER.map((role) => {
         const k = TUYA[role];
         const s = st[role] || {};
@@ -338,20 +288,11 @@ function smartLifeDevices(now, meta, poll, last, cloud) {
         if (m.node || shown.includes(m.name)) continue;          // already a card above (34 / 46)
         const lr = m.battery ? (last[id] || null) : (poll[id] || null);
         const cr = m.battery ? ((cloud || {})[id] || null) : null;
-        const staleH = m.category === 'ywbj' ? SMOKE_STALE_H : SENSOR_STALE_H;
-        const temperatureDps = Object.entries(m.dps || {}).filter(([, def]) => def && TEMP_CODES.has(def.code));
-        const sources = [
-            { record: lr, source: 'local' },
-            { record: cr, source: 'cloud' }
-        ].filter(candidate => candidate.record);
-        const activity = sources.reduce((best, candidate) => {
-            const at = validTimestamp(candidate.record.t, now);
-            return at && (!best || at > best.at) ? { ...candidate, at } : best;
-        }, null);
-        const r = activity ? activity.record : (lr || cr);
-        const fromCloud = activity ? activity.source === 'cloud' : !lr && !!cr;
+        const fromCloud = !!(cr && cr.t && (!lr || !lr.t || (now - lr.t > SENSOR_STALE_H * 3600 * 1000 && cr.t > lr.t)));   // local first
+        const r = fromCloud ? cr : lr;
         const t = r && r.t ? r.t : 0;
-        const online = !!t && t <= now && now - t <= (m.battery ? staleH * 3600 * 1000 : POLL_STALE_MS);
+        const staleH = m.category === 'ywbj' ? SMOKE_STALE_H : SENSOR_STALE_H;
+        const online = !!t && now - t <= (m.battery ? staleH * 3600 * 1000 : POLL_STALE_MS);
         const values = [];
         let battery = null;
         const dps = (r && r.dps) || {};
@@ -359,72 +300,15 @@ function smartLifeDevices(now, meta, poll, last, cloud) {
             const def = (m.dps || {})[dp];
             if (!def) continue;
             if (BATTERY_CODES.includes(def.code)) {
-                if (!m.battery) {
-                    let v = dps[dp];
-                    if (typeof v === 'number' && v > 100) v = Math.round(v / 10);   // some meters send % x 10
-                    values.push({ k: 'Battery', v: typeof v === 'number' ? v + ' %' : String(v) });
-                }
+                let v = dps[dp];
+                if (typeof v === 'number' && v > 100) v = Math.round(v / 10);   // some meters send % x 10
+                if (m.battery) battery = batteryInfo(v);
+                else values.push({ k: 'Battery', v: typeof v === 'number' ? v + ' %' : String(v) });
                 continue;
             }
-            if (m.battery && TEMP_CODES.has(def.code)) continue;
             if (!CODES[def.code] || values.length >= 6) continue;
             values.push({ k: CODES[def.code][0], v: dpValue(def.code, dps[dp], def) });
         }
-
-        let temperatureObservedAt = 0;
-        if (m.battery) {
-            const batteryCandidates = [];
-            for (const candidate of sources) {
-                for (const [dp, def] of Object.entries(m.dps || {})) {
-                    if (!def || !BATTERY_CODES.includes(def.code)) continue;
-                    const observed = observedDp(candidate.record, dp, def, now, temperatureDps.length);
-                    if (observed) batteryCandidates.push({ ...observed, def, source: candidate.source });
-                }
-            }
-            let selectedBattery = batteryCandidates.reduce((best, candidate) =>
-                !best || candidate.observedAt > best.observedAt ? candidate : best, null);
-            if (!selectedBattery) {
-                const fallback = sources.reduce((best, candidate) => {
-                    const at = validTimestamp(candidate.record.t, now);
-                    return at && (!best || at > best.at) ? { ...candidate, at } : best;
-                }, null) || (r ? { record: r, source: fromCloud ? 'cloud' : 'local' } : null);
-                if (fallback) {
-                    for (const [dp, def] of Object.entries(m.dps || {})) {
-                        if (!def || !BATTERY_CODES.includes(def.code) || !Object.hasOwn(fallback.record.dps || {}, dp) ||
-                            !validDeviceDp(def, fallback.record.dps[dp])) continue;
-                        selectedBattery = { value: fallback.record.dps[dp], def, source: fallback.source };
-                        break;
-                    }
-                }
-            }
-            if (selectedBattery) {
-                let v = selectedBattery.value;
-                if (typeof v === 'number' && v > 100) v = Math.round(v / 10);   // some meters send % x 10
-                battery = batteryInfo(v);
-            }
-
-            for (const [dp, def] of temperatureDps) {
-                const candidates = sources.map(candidate => {
-                    const observed = observedDp(candidate.record, dp, def, now, temperatureDps.length);
-                    return observed ? { ...observed, source: candidate.source } : null;
-                }).filter(Boolean);
-                const selected = candidates.reduce((best, candidate) =>
-                    !best || candidate.observedAt > best.observedAt ? candidate : best, null);
-                if (!selected) continue;
-                temperatureObservedAt = Math.max(temperatureObservedAt, selected.observedAt);
-                if (values.length < 6) values.push({
-                    k: CODES[def.code][0],
-                    v: dpValue(def.code, numericDp(selected.value), def),
-                    observedAt: selected.observedAt,
-                    online: now - selected.observedAt <= staleH * 3600 * 1000,
-                    source: selected.source === 'cloud' ? 'Tuya cloud (no local beacon)' : 'Tuya local, wakes on change'
-                });
-            }
-        } else {
-            temperatureObservedAt = t;
-        }
-        const temperatureOnline = !!temperatureObservedAt && temperatureObservedAt <= now &&
-            now - temperatureObservedAt <= (m.battery ? staleH * 3600 * 1000 : POLL_STALE_MS);
         let note = '';
         if (!m.cloudOnline && !online) note = 'offline in Smart Life too (last seen ' + (m.cloudUpdated ? new Date(m.cloudUpdated).toISOString().slice(0, 10) : '?') + ' at setup)';
         else if (!m.ip && !(r && r.ip) && !m.battery) note = 'IP not found (not on a network the GX reaches)';   // d#178: an IP found by MAC at poll time counts
@@ -436,7 +320,7 @@ function smartLifeDevices(now, meta, poll, last, cloud) {
             link: fromCloud ? 'Tuya cloud (no local beacon)' : (m.battery ? 'Tuya local, wakes on change' : 'Tuya local (Wi-Fi)'),
             source: fromCloud ? 'cloud' : 'local', staleH, state: online ? 'CONNECTED' : 'OFFLINE',
             lastData: t, ageS: t ? Math.round((now - t) / 1000) : null, online, values, battery, note,
-            alert: m.battery && m.cloudOnline, temperatureObservedAt, temperatureOnline
+            alert: m.battery && m.cloudOnline
         });
     }
     return out.sort((a, b) => (a.group === b.group ? a.name.localeCompare(b.name) : a.group.localeCompare(b.group)));
@@ -611,11 +495,10 @@ if (msg.topic === 'read') {
             temperatures.push({ k: 'Temperature', v: null });
         }
         for (const v of temperatures) {
-            const observedAt = d.group === 'air' ? (d.temperatureObservedAt || 0)
-                : (v.observedAt ?? d.temperatureObservedAt ?? d.lastData ?? 0);
             model.temperatureSensors.push({ key: (d.group === 'air' ? 'air-monitor' : d.id) + ':' + v.k, name: d.name + ' / ' + v.k,
                 value: v.v === null ? null : Number(String(v.v).replace(/\s*°C$/, '')),
-                t: observedAt, online: v.online ?? d.temperatureOnline ?? !!d.online, source: v.source || d.link || d.group });
+                t: (d.group === 'air' ? d.temperatureObservedAt : d.lastData) || 0,
+                online: !!d.online, source: d.link || d.group });
         }
     }
     const pirIds = Object.keys(p.meta).filter((id) => Object.values(p.meta[id].dps || {}).some((dp) => dp.code === 'pir_state'));

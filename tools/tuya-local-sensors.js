@@ -20,7 +20,6 @@
 //   again at every start (cached: true), so the page has values after a restart.
 // Output: one JSON line per event, never the keys:
 //   { kind: 'start', t, devices }   { kind: 'reading', t, role, id, ip, version, temp, hum, bat, dps, cached }
-//   Room-device readings also carry per-DP observation times and temperatureObservedAt, separate from activity time t.
 //   { kind: 'error', t, role, error }
 'use strict';
 const fs = require('fs');
@@ -35,6 +34,7 @@ const LAST = process.env.TUYA_LOCAL_LAST || DIR + 'tuya-local-sensors-last.json'
 const EVENT_DIR = process.env.TUYA_EVENT_DIR || '/data/home/nodered/grid-control-logs/sensor-events/';
 const LIB = process.env.TUYAPI || '/data/home/nodered/.node-red/node_modules/tuyapi';
 const LIFE_MS = (Number(process.argv[2]) || 630) * 1000;
+const HP_SENSOR_RETRY_ENABLED = process.argv.includes('--hp-local-sensor-retry');
 const COLLECT_MS = 6000;      // stay connected at most this long (battery)
 const WAKE_WINDOW_MS = 3000;   // retry budget only; does not shorten the collection window
 const QUIET_MS = 20000;       // ignore further beacons of the same wake
@@ -132,20 +132,17 @@ function invalidatesCompletion(k, dps) {
     return false;
 }
 
-function hasReportedTemperature(k, dps) {
-    return Object.entries(dps || {}).some(([dp, value]) =>
-        TEMP_DP_CODES.has(k.dps && k.dps[dp] && k.dps[dp].code) && numericDp(value) !== null);
-}
-
 function decode(dps) {
-    const temp = temperatureDp(dps['1']);
+    const temp = HP_SENSOR_RETRY_ENABLED
+        ? temperatureDp(dps['1'])
+        : Number.isFinite(Number(dps['1'])) ? Number(dps['1']) / 10 : null;
     const hum = Number.isFinite(Number(dps['2'])) ? Number(dps['2']) : null;
     const bat = typeof dps['3'] === 'string' ? dps['3'] : (Number.isFinite(Number(dps['4'])) ? Number(dps['4']) : null);
     return { temp, hum, bat };
 }
 
 const keys = readJson(KEYS, null);
-if (!keys) { out({ kind: 'error', error: 'no key file' }); process.exit(1); }
+if (!keys) { out({ kind: 'error', error: HP_SENSOR_RETRY_ENABLED ? 'no key file' : 'no key file ' + KEYS }); process.exit(1); }
 // d#152: every other sleeping battery device of the account (T & H sensors, smoke detectors) from
 // tools/tuya-devices-setup.js, role 'dev'; their raw DPs are decoded by "Devices model" (50).
 const ALL = readJson(process.env.TUYA_DEVICES || DIR + 'tuya-devices.json', {});
@@ -154,21 +151,24 @@ for (const id of Object.keys(ALL)) {
     const pirDp = Object.keys(device.dps || {}).find((dp) => device.dps[dp].code === 'pir_state');
     if (!keys[id] && device.battery && device.key) keys[id] = {
         role: 'dev', key: device.key, name: device.name, ip: device.ip, version: device.version,
-        pirDp, dps: device.dps || {}
+        pirDp, ...(HP_SENSOR_RETRY_ENABLED ? { dps: device.dps || {} } : {})
     };
-    else if (keys[id] && keys[id].role === 'dev') {
+    else if (HP_SENSOR_RETRY_ENABLED && keys[id] && keys[id].role === 'dev') {
         keys[id].dps = keys[id].dps || device.dps || {};
         keys[id].pirDp = keys[id].pirDp || pirDp;
     }
 }
 let TuyAPI;
-try { TuyAPI = require(LIB); } catch (e) { out({ kind: 'error', error: 'tuyapi not found: ' + safeError(e) }); process.exit(1); }
+try { TuyAPI = require(LIB); } catch (e) {
+    out({ kind: 'error', error: 'tuyapi not found: ' + (HP_SENSOR_RETRY_ENABLED ? safeError(e) : e.message) });
+    process.exit(1);
+}
 
 const last = readJson(LAST, {});
 out({ kind: 'start', devices: Object.keys(keys).map((id) => keys[id].role) });
 for (const id of Object.keys(last)) {
     if (!keys[id]) continue;
-    if (['acc', 'plate'].includes(keys[id].role)) {
+    if (HP_SENSOR_RETRY_ENABLED && ['acc', 'plate'].includes(keys[id].role)) {
         const record = last[id];
         const decoded = record && record.dps && temperatureDp(record.dps['1']);
         if (!Number.isFinite(record && record.t) || decoded === null || decoded === undefined ||
@@ -217,11 +217,24 @@ async function flushEvents() {
         for (const [file, text] of batch) await fs.promises.appendFile(file, text);
     } catch (e) {
         lastPir.clear();
-        out({ kind: 'error', error: 'sensor event log: ' + safeError(e) });
+        out({ kind: 'error', error: 'sensor event log: ' + (HP_SENSOR_RETRY_ENABLED ? safeError(e) : e.message) });
     }
 }
 // The 10-minute listener runs overlap. Share the wake cooldown so only one reader connects.
 function claim(id) {
+    if (!HP_SENSOR_RETRY_ENABLED) {
+        const file = path.join(LOCK_DIR, 'tuya-local-read-' + encodeURIComponent(id) + '.lock');
+        try {
+            try {
+                if (Date.now() - fs.statSync(file).mtimeMs >= QUIET_MS) fs.unlinkSync(file);
+            } catch (e) { if (e.code !== 'ENOENT') throw e; }
+            fs.closeSync(fs.openSync(file, 'wx', 0o600));
+            return file;
+        } catch (e) {
+            if (e.code !== 'EEXIST') out({ kind: 'error', id, error: 'sensor read lock: ' + e.message });
+            return null;
+        }
+    }
     const file = path.join(LOCK_DIR, 'tuya-local-read-' + encodeURIComponent(id) + '.lock');
     const create = () => {
         const token = crypto.randomBytes(16).toString('hex');
@@ -343,7 +356,7 @@ function readAttempt(id, beacon) {
         };
         const detachError = () => dev.removeListener('error', onError);
         const hasData = () => k.role === 'dev'
-            ? (k.pirDp ? ['pir', 'none'].includes(dps[k.pirDp]) : Object.keys(dps).length > 0)
+            ? Object.keys(dps).length > 0
             : ['acc', 'plate'].includes(k.role) && temperatureDp(dps['1']) !== null;
         const finish = (why, retry = false) => {
             if (finished) return;
@@ -421,8 +434,14 @@ function readAttempt(id, beacon) {
     });
 }
 
-function releaseLock(lock) {
+function releaseLock(lock, id) {
     if (!lock) return;
+    if (!HP_SENSOR_RETRY_ENABLED) {
+        try { fs.unlinkSync(lock); } catch (e) {
+            if (e.code !== 'ENOENT') out({ kind: 'error', id, error: 'sensor probe lock: ' + e.message });
+        }
+        return;
+    }
     try {
         if (fs.readFileSync(lock.file, 'utf8') === lock.token) fs.unlinkSync(lock.file);
     } catch (e) { if (e.code !== 'ENOENT') out({ kind: 'error', error: 'sensor probe lock: ' + safeError(e) }); }
@@ -435,35 +454,10 @@ function publishReading(id, beacon, dps) {
     const prev = previous.dps || {};
     const allDps = k.role === 'dev' ? Object.assign({}, prev, dps) : dps;
     const t = Date.now();
-    let dpObservedAt, temperatureObservedAt;
-    if (k.role === 'dev') {
-        dpObservedAt = {};
-        const oldTimes = previous.dpObservedAt && typeof previous.dpObservedAt === 'object' && !Array.isArray(previous.dpObservedAt)
-            ? previous.dpObservedAt : {};
-        for (const [dp, observedAt] of Object.entries(oldTimes)) {
-            if (Number.isFinite(observedAt) && observedAt > 0 && observedAt <= t) dpObservedAt[dp] = observedAt;
-        }
-        const oldReported = previous.reportedDps && typeof previous.reportedDps === 'object' && !Array.isArray(previous.reportedDps)
-            ? previous.reportedDps : {};
-        if (Number.isFinite(previous.t) && previous.t > 0 && previous.t <= t) {
-            for (const [dp, value] of Object.entries(oldReported)) {
-                if (validDp(k, dp, value) && !dpObservedAt[dp]) dpObservedAt[dp] = previous.t;
-            }
-        }
-        const temperatureDps = Object.entries(k.dps || {}).filter(([, def]) => TEMP_DP_CODES.has(def.code));
-        if (temperatureDps.length === 1 && Number.isFinite(previous.temperatureObservedAt) &&
-            previous.temperatureObservedAt > 0 && previous.temperatureObservedAt <= t) {
-            const [dp] = temperatureDps[0];
-            if (!dpObservedAt[dp] && numericDp(allDps[dp]) !== null) dpObservedAt[dp] = previous.temperatureObservedAt;
-        }
-        for (const [dp, value] of Object.entries(dps)) if (validDp(k, dp, value)) dpObservedAt[dp] = t;
-        temperatureObservedAt = temperatureDps.reduce((latest, [dp]) =>
-            Math.max(latest, Number.isFinite(dpObservedAt[dp]) ? dpObservedAt[dp] : 0), 0);
-    }
     const r = Object.assign({ kind: 'reading', t, role: k.role, id, ip: beacon.ip, version: beacon.version, dps: allDps,
         reportedDps: dps, cached: false },
-    k.role === 'dev' ? { temp: null, hum: null, bat: null, dpObservedAt, temperatureObservedAt } : decode(dps));
-    if (k.pirDp) r.pirDp = k.pirDp;
+    k.role === 'dev' ? { temp: null, hum: null, bat: null } : decode(dps));
+    if (HP_SENSOR_RETRY_ENABLED && k.pirDp) r.pirDp = k.pirDp;
     if (k.pirDp) r.pirSeenAt = ['pir', 'none'].includes(dps[k.pirDp]) ? r.t : (last[id] && last[id].pirSeenAt) || 0;
     last[id] = Object.assign({}, r, { kind: undefined, cached: undefined });
     try { fs.writeFileSync(LAST, JSON.stringify(last, null, 1)); } catch (e) { /* no cache */ }
@@ -472,6 +466,48 @@ function publishReading(id, beacon, dps) {
 }
 
 function read(id, beacon, lock) {
+    if (!HP_SENSOR_RETRY_ENABLED) {
+        if (!lock && !claim(id)) return;
+        const k = keys[id];
+        busy[id] = Date.now();
+        const dps = {};
+        let finished = false;
+        const dev = new TuyAPI({ id, key: k.key, ip: beacon.ip, version: String(beacon.version || '3.3'), issueGetOnConnect: false });
+        const finish = (why) => {
+            if (finished) return;
+            finished = true;
+            try { dev.disconnect(); } catch (e) { /* gone */ }
+            if (k.role === 'dev' ? !Object.keys(dps).length : dps['1'] === undefined) {
+                out({ kind: 'error', role: k.role, id, error: 'no data from ' + beacon.ip + ' (' + why + ')' });
+                return;
+            }
+            const prev = last[id] && last[id].dps ? last[id].dps : {};
+            const allDps = k.role === 'dev' ? Object.assign({}, prev, dps) : dps;
+            const r = Object.assign({ kind: 'reading', t: Date.now(), role: k.role, id, ip: beacon.ip,
+                version: beacon.version, dps: allDps, reportedDps: dps, cached: false },
+            k.role === 'dev' ? { temp: null, hum: null, bat: null } : decode(dps));
+            if (k.pirDp) r.pirSeenAt = ['pir', 'none'].includes(dps[k.pirDp]) ? r.t : (last[id] && last[id].pirSeenAt) || 0;
+            last[id] = Object.assign({}, r, { kind: undefined, cached: undefined });
+            try { fs.writeFileSync(LAST, JSON.stringify(last, null, 1)); } catch (e) { /* no cache */ }
+            if (k.role === 'dev') queueEvent(r, dps, k);
+            out(r);
+        };
+        const take = (d) => {
+            if (!d || typeof d !== 'object' || !d.dps) return;
+            Object.assign(dps, d.dps);
+            if (k.role === 'dev' && (!k.pirDp || ['pir', 'none'].includes(dps[k.pirDp]))) setTimeout(() => finish('complete'), 1500);
+            else if (dps['1'] !== undefined && dps['2'] !== undefined) setTimeout(() => finish('complete'), 500);
+        };
+        dev.on('data', take);
+        dev.on('dp-refresh', take);
+        dev.on('error', () => { /* sensor goes back to sleep; handled by the timer */ });
+        setTimeout(() => finish('timeout'), COLLECT_MS);
+        dev.connect()
+            .then(() => dev.get({ schema: true }).then(take)
+                .catch(() => { /* 3.4 sensors answer "json obj data unvalid"; the data comes as a push */ }))
+            .catch((e) => finish('connect failed: ' + e.message));
+        return;
+    }
     if (busy[id]) return;
     lock = lock || claim(id);
     if (!lock) return;
@@ -500,18 +536,21 @@ const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
 sock.on('message', (m) => {
     const b = decodeBeacon(m);
     if (!b || !b.gwId || !keys[b.gwId]) return;
-    if (busy[b.gwId]) return;
-    b.receivedAt = Date.now();
+    if (HP_SENSOR_RETRY_ENABLED ? busy[b.gwId] : busy[b.gwId] && Date.now() - busy[b.gwId] < QUIET_MS) return;
+    if (HP_SENSOR_RETRY_ENABLED) b.receivedAt = Date.now();
     read(b.gwId, b);
 });
-sock.on('error', (e) => { out({ kind: 'error', error: 'udp 6667: ' + safeError(e) }); process.exit(1); });
+sock.on('error', (e) => {
+    out({ kind: 'error', error: 'udp 6667: ' + (HP_SENSOR_RETRY_ENABLED ? safeError(e) : e.message) });
+    process.exit(1);
+});
 sock.bind(6667);
 const probing = new Set();
 const pirIds = Object.keys(ALL).filter((id) => keys[id] && keys[id].role === 'dev' && keys[id].ip && keys[id].version &&
     Object.values(ALL[id].dps || {}).some((dp) => dp.code === 'pir_state'));
 setInterval(() => {
     for (const id of pirIds) {
-        if (probing.has(id) || busy[id]) continue;
+        if (probing.has(id) || (HP_SENSOR_RETRY_ENABLED ? busy[id] : busy[id] && Date.now() - busy[id] < QUIET_MS)) continue;
         const lock = claim(id);
         if (!lock) continue;
         probing.add(id);
@@ -524,7 +563,7 @@ setInterval(() => {
             probing.delete(id);
             if (connected) read(id, { ip: keys[id].ip, version: keys[id].version }, lock);
             else {
-                releaseLock(lock);
+                releaseLock(lock, id);
             }
         };
         socket.setTimeout(250);

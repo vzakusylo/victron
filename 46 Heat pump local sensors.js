@@ -1,4 +1,5 @@
 // ==========================
+
 // LOGIC SUMMARY / CHANGE NOTES
 // ==========================
 // Sync rule:
@@ -29,16 +30,19 @@
 // 3. d#138: DPs missing in a wake (null) are not sent, so 34 keeps their last value.
 // 4. d#210: a JSON null line no longer drops the rest of the chunk (TGX7-LOCAL-NULL).
 // 5. Copy the buffered tail so it cannot retain the whole stdout chunk.
-// 6. Bound transient connection retries to the observed wake window and isolate per-sensor recovery warnings.
-// 7. d#334: retain full collection, validate temperature/PIR reports, recover crashed takeover gates, and clear fresh room warnings.
+// 6. Bound transient connection retries to the wake window and isolate per-sensor warning recovery.
+// 7. d#334: validate temperature/PIR reports, recover crashed takeover gates, and clean up sockets.
 // 8. d#336: reject cached heat-pump temperatures inconsistent with their original raw DP.
 // ==========================
+
+// #include lib/feature-flags.js
 
 const SENSORS = {
     bfe0dd97b76a98f454a8bt: { role: 'acc', name: 'Accumulator tank temp' },
     bfe949ce996182ffb9b1zl: { role: 'plate', name: 'Exchange plate' }
 };
 const MOTION_ID = 'bfaf117b85c74f0e4cyniz';
+const HP_SENSOR_RETRY_ENABLED = featureEnabled('hp-local-sensor-retry');
 const WARNING_MS = 30 * 60 * 1000;
 const warningKey = (id, role) => id ? 'device:' + id : role ? 'role:' + role : 'generic';
 function clearWarning(id, role) {
@@ -55,7 +59,7 @@ function rawTemperature(raw) {
 }
 
 if (msg.topic === 'local' && (msg.payload === undefined || msg.payload === '' || typeof msg.payload === 'number' || msg.payload === 'tick')) {
-    return [null, { topic: 'local', payload: '' }];
+    return [null, { topic: 'local', payload: HP_SENSOR_RETRY_ENABLED ? '--hp-local-sensor-retry' : '' }];
 }
 
 const text = (context.get('buf') || '') + (Buffer.isBuffer(msg.payload) ? msg.payload.toString('utf8') : String(msg.payload || ''));
@@ -70,6 +74,14 @@ for (const ln of lines) {
     try { j = JSON.parse(ln); } catch (e) { continue; }
     if (j === null) continue;
     if (j.kind === 'error') {
+        if (!HP_SENSOR_RETRY_ENABLED) {
+            const last = context.get('lastErr') || 0;
+            if (Date.now() - last > 30 * 60 * 1000) {
+                node.warn('Heat pump local sensors: ' + (j.role ? j.role + ': ' : '') + j.error);
+                context.set('lastErr', Date.now());
+            }
+            continue;
+        }
         const warnings = context.get('warningAt') || {};
         const key = warningKey(j.id, j.role);
         const last = warnings[key] || 0;
@@ -90,12 +102,12 @@ for (const ln of lines) {
         const previous = flow.get('bathroomMotion') || {};
         if (j.t <= (previous.t || 0)) continue;
         if (j.t > Date.now() + 5000) { node.warn('Motion sensor reading is in the future'); continue; }
-        if (!j.cached) clearWarning(j.id, 'dev');
+        if (HP_SENSOR_RETRY_ENABLED && !j.cached) clearWarning(j.id, 'dev');
         flow.set('bathroomMotion', { id: j.id, t: j.t, seen: Date.now(), value, source: 'local',
             lastMotionAt: value === 'pir' ? j.t : previous.lastMotionAt || 0 });
         continue;
     }
-    if (j.role === 'dev' && j.id) {
+    if (HP_SENSOR_RETRY_ENABLED && j.role === 'dev' && j.id) {
         if (j.cached) continue;
         const reported = j.reportedDps;
         const validPir = j.pirDp && reported && ['pir', 'none'].includes(reported[j.pirDp]);
@@ -107,18 +119,19 @@ for (const ln of lines) {
     }
     if (!SENSORS[j.id]) continue;
     const s = SENSORS[j.id];
-    if (j.cached) {
+    if (HP_SENSOR_RETRY_ENABLED && j.cached) {
         const decoded = j.dps && rawTemperature(j.dps['1']);
         if (decoded === null || decoded === undefined || typeof j.temp !== 'number' || !Number.isFinite(j.temp) || j.temp !== decoded) {
             node.warn('Heat pump local sensors: cached temperature does not match raw DP');
             continue;
         }
     }
-    if (j.temp !== null && j.temp !== undefined && (typeof j.temp !== 'number' || !Number.isFinite(j.temp))) continue;
+    if (HP_SENSOR_RETRY_ENABLED && j.temp !== null && j.temp !== undefined &&
+        (typeof j.temp !== 'number' || !Number.isFinite(j.temp))) continue;
     if (lastT[s.role] && j.t <= lastT[s.role]) continue;
     lastT[s.role] = j.t;
     local[s.role] = j.t;
-    if (!j.cached && Number.isFinite(j.temp)) clearWarning(j.id, s.role);
+    if (HP_SENSOR_RETRY_ENABLED && !j.cached && Number.isFinite(j.temp)) clearWarning(j.id, s.role);
     // a wake does not always push every DP (battery_state often missing): keep the last value then
     const dps = {};
     if (j.temp !== null && j.temp !== undefined) dps.temp = j.temp;

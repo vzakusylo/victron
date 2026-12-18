@@ -10,6 +10,7 @@ const { EventEmitter } = require('node:events');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { loadNode, loadHeatPumpState, readSource } = require('./harness');
+const { assertFlagOffMatchesMaster, registry } = require('./flag-contract');
 
 const NOW = Date.parse('2026-11-16T19:00:00Z');
 const DAY = 24 * 3600000;
@@ -20,7 +21,7 @@ const LOCAL_TOOL = fs.readFileSync(path.join(__dirname, '..', 'tools', 'tuya-loc
 
 function localSensorTool(t, behaviors, {
     root: sharedRoot, role = 'plate', id = 'fixture-sensor', pirDp, dps = {}, initialLast = {}, initialNow = NOW,
-    fsModule = require('fs'), autoBeacon = true
+    fsModule = require('fs'), autoBeacon = true, enabled = true
 } = {}) {
     const root = sharedRoot || fs.mkdtempSync(path.join(os.tmpdir(), 'tuya-local-sensor-test-'));
     if (!sharedRoot) t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -115,7 +116,7 @@ function localSensorTool(t, behaviors, {
         },
         Buffer,
         process: {
-            argv: ['node', 'tuya-local-sensors.js', '60'],
+            argv: ['node', 'tuya-local-sensors.js', '60', ...(enabled ? ['--hp-local-sensor-retry'] : [])],
             pid: process.pid,
             kill: process.kill.bind(process),
             env: { TUYAPI: 'fixture-tuyapi', TUYA_LOCAL_KEYS: keys, TUYA_LOCAL_LAST: last,
@@ -141,13 +142,19 @@ function localSensorTool(t, behaviors, {
     };
 }
 
+function loadLocalNode(enabled = true) {
+    const local = loadNode('46 Heat pump local sensors.js');
+    local.global.set('featureFlags', enabled ? { 'hp-local-sensor-retry': { enabled: true } } : {});
+    return local;
+}
+
 function fixture({ cloudEnabled = false } = {}) {
     const state = loadHeatPumpState();
     const cloudFile = '44 Heat pump cloud sensors.js';
     const cloud = loadNode(cloudFile, cloudEnabled
         ? readSource(cloudFile).replace('const CLOUD_ENABLED = false;', 'const CLOUD_ENABLED = true;')
         : undefined);
-    const local = loadNode('46 Heat pump local sensors.js');
+    const local = loadLocalNode();
     function feed(bridge, topic, payload, now = NOW) {
         bridge.flow.set('heatPump', state.flow.get('heatPump'));
         const { result } = bridge.run({ topic, payload }, { now });
@@ -164,6 +171,14 @@ function fixture({ cloudEnabled = false } = {}) {
         refreshView: now => state.run({ topic: 'hp', payload: { state: 'DISCONNECTED' } }, { now })
     };
 }
+
+test('hp-local-sensor-retry stays default-OFF and Node 46 passes its state to the reader', () => {
+    assert.equal(registry['hp-local-sensor-retry'].default, false);
+    const enabled = loadLocalNode(true).run({ topic: 'local', payload: 'tick' }, { now: NOW });
+    const disabled = loadLocalNode(false).run({ topic: 'local', payload: 'tick' }, { now: NOW });
+    assert.equal(enabled.result[1].payload, '--hp-local-sensor-retry');
+    assert.equal(disabled.result[1].payload, '');
+});
 
 function reading(id, t, fields = {}) {
     return JSON.stringify({ kind: 'reading', id, t, ...fields }) + '\n';
@@ -409,41 +424,6 @@ test('cached heat-pump readings must agree with raw DP 1 and keep their observat
     assert.equal(gx.state('plate').lastData, NOW, 'Node 46 cannot refresh the controller with an inconsistent cache');
 });
 
-test('room reads wait for a valid temperature DP and recover after invalid follow-up packets', async t => {
-    const dps = { '1': { code: 'temp_current', scale: 1 } };
-    const invalidOnly = localSensorTool(t, [{
-        get: () => ({ dps: { '1': null } }),
-        pushes: [{ after: 3500, data: { dps: { '1': '218' } } }]
-    }], { role: 'dev', id: 'room-invalid-only', dps });
-    await invalidOnly.advance(1600);
-    assert.equal(invalidOnly.output().filter(line => line.kind === 'reading' || line.kind === 'error').length, 0,
-        'an invalid-only response does not complete the read');
-    await invalidOnly.advance(3400);
-    assert.equal(invalidOnly.output().find(line => line.kind === 'reading').reportedDps['1'], '218');
-    assert.equal(invalidOnly.output().some(line => line.kind === 'error'), false);
-
-    const noUsableData = localSensorTool(t, [{ get: () => ({ dps: { '1': null } }) }], {
-        role: 'dev', id: 'room-no-valid-dps', dps
-    });
-    await noUsableData.advance(6000);
-    assert.equal(noUsableData.output().filter(line => line.kind === 'reading').length, 0);
-    assert.match(noUsableData.output().find(line => line.kind === 'error').error, /no data \(read timed out\)/);
-
-    const room = localSensorTool(t, [{
-        get: () => ({ dps: { '1': '220' } }),
-        pushes: [
-            { after: 200, data: { dps: { '1': null } } },
-            { after: 900, data: { dps: { '1': '218' } } }
-        ]
-    }], { role: 'dev', id: 'room-invalid-followup', dps });
-    await room.advance(1600);
-    assert.equal(room.output().filter(line => line.kind === 'reading' || line.kind === 'error').length, 0,
-        'an invalid follow-up cancels the premature completion timer');
-    await room.advance(800);
-    assert.equal(room.output().find(line => line.kind === 'reading').reportedDps['1'], '218');
-    assert.equal(room.output().some(line => line.kind === 'error'), false);
-});
-
 test('invalid PIR follow-ups cancel completion and preserve collection for a later valid state', async t => {
     const tool = localSensorTool(t, [{
         get: () => ({ dps: { '101': 'pir' } }),
@@ -458,43 +438,6 @@ test('invalid PIR follow-ups cancel completion and preserve collection for a lat
     const result = tool.output().find(line => line.kind === 'reading');
     assert.equal(result.reportedDps['101'], 'none');
     assert.equal(tool.output().some(line => line.kind === 'error'), false);
-});
-
-test('room temperature observation time is unchanged by a later battery-only wake', async t => {
-    const id = 'room-temperature-timestamp';
-    const observedAt = Date.now();
-    const batteryAt = observedAt + DAY;
-    const dps = { '1': { code: 'temp_current', scale: 1 }, '2': { code: 'battery_percentage' } };
-    const temperature = localSensorTool(t, [{ get: () => ({ dps: { '1': '214', '2': 90 } }) }], {
-        role: 'dev', id, dps, autoBeacon: false, initialNow: observedAt
-    });
-    temperature.trigger();
-    await temperature.advance(1500);
-    const original = temperature.output().find(line => line.kind === 'reading');
-    assert.ok(original, JSON.stringify(temperature.output()));
-    assert.equal(original.temperatureObservedAt, original.t);
-    assert.deepEqual(original.dpObservedAt, { '1': original.t, '2': original.t });
-
-    const battery = localSensorTool(t, [{ get: () => ({ dps: { '2': 88 } }) }], {
-        root: temperature.root, role: 'dev', id, dps, autoBeacon: false, initialNow: batteryAt
-    });
-    battery.trigger();
-    await battery.advance(1500);
-    const update = battery.output().filter(line => line.kind === 'reading' && !line.cached).at(-1);
-    assert.ok(update, JSON.stringify(battery.output()));
-    assert.equal(update.t, batteryAt + 1500);
-    assert.equal(update.temperatureObservedAt, original.t);
-    assert.deepEqual(update.dpObservedAt, { '1': original.t, '2': update.t });
-
-    const nextTemperature = localSensorTool(t, [{ get: () => ({ dps: { '1': '220' } }) }], {
-        root: temperature.root, role: 'dev', id, dps, autoBeacon: false, initialNow: batteryAt + 2 * DAY
-    });
-    nextTemperature.trigger();
-    await nextTemperature.advance(1500);
-    const next = nextTemperature.output().filter(line => line.kind === 'reading' && !line.cached).at(-1);
-    assert.ok(next, JSON.stringify(nextTemperature.output()));
-    assert.equal(next.dpObservedAt['1'], next.t);
-    assert.equal(next.dpObservedAt['2'], update.t, 'a temperature-only wake keeps the battery DP observation time');
 });
 
 test('overlapping local sensor listeners share the per-device connection lock', async t => {
@@ -603,7 +546,7 @@ test('local no-data leaves reading age unchanged and successful recovery clears 
     gx.refreshView(NOW + DAY + 1);
     assert.equal(gx.summary().accTemp, null, 'staleness still follows the last actual reading');
 
-    const local = loadNode('46 Heat pump local sensors.js');
+    const local = loadLocalNode();
     const error = JSON.stringify({ kind: 'error', role: 'plate', error: {} }) + '\n';
     const first = local.run({ topic: 'local', payload: error }, { now: NOW });
     assert.match(first.warnings[0], /sensor read failed/);
@@ -615,7 +558,7 @@ test('local no-data leaves reading age unchanged and successful recovery clears 
 });
 
 test('warning throttles are per sensor and only fresh valid readings recover them', () => {
-    const local = loadNode('46 Heat pump local sensors.js');
+    const local = loadLocalNode();
     const error = (id, role) => JSON.stringify({ kind: 'error', id, role, error: 'device error' }) + '\n';
     const plate = local.run({ topic: 'local', payload: error(PLATE, 'plate') }, { now: NOW });
     assert.equal(plate.warnings.length, 1);
@@ -637,36 +580,99 @@ test('warning throttles are per sensor and only fresh valid readings recover the
         'a fresh valid plate temperature re-arms the plate warning');
 });
 
-test('room-device warnings recover only from fresh reported DPs and PIR warnings require PIR state', () => {
-    const local = loadNode('46 Heat pump local sensors.js');
-    const room = 'room-sensor-1';
-    const error = id => JSON.stringify({ kind: 'error', id, role: 'dev', error: 'device error' }) + '\n';
-    assert.equal(local.run({ topic: 'local', payload: error(room) }, { now: NOW }).warnings.length, 1);
-    const cached = reading(room, NOW + 1000, { role: 'dev', cached: true, dps: { 1: '21' }, reportedDps: { 1: '21' } });
-    local.run({ topic: 'local', payload: cached }, { now: NOW + 1000 });
-    const mergedOnly = reading(room, NOW + 2000, { role: 'dev', dps: { 1: '21' }, reportedDps: {} });
-    local.run({ topic: 'local', payload: mergedOnly }, { now: NOW + 2000 });
-    const invalid = reading(room, NOW + 3000, { role: 'dev', reportedDps: { 1: null, 2: ' ' } });
-    local.run({ topic: 'local', payload: invalid }, { now: NOW + 3000 });
-    assert.equal(local.run({ topic: 'local', payload: error(room) }, { now: NOW + 4000 }).warnings.length, 0,
-        'cached, merged-only and invalid reports cannot clear the warning throttle');
-    local.run({ topic: 'local', payload: reading(room, NOW + 5000,
-        { role: 'dev', reportedDps: { 1: '21.4', 2: 48 } }) }, { now: NOW + 5000 });
-    assert.equal(local.run({ topic: 'local', payload: error(room) }, { now: NOW + 5001 }).warnings.length, 1,
-        'a fresh valid room report re-arms its warning');
+test('hp-local-sensor-retry OFF matches the master battery-only PIR reader and warning contract', async t => {
+    const id = 'pir-battery-only-off';
+    const pirSeenAt = NOW - 10000;
+    const initialLast = { [id]: { t: pirSeenAt, role: 'dev', id, dps: { '101': 'pir', '2': 'middle' },
+        reportedDps: { '101': 'pir' }, pirSeenAt } };
+    const masterGolden = {
+        reading: { role: 'dev', dps: { '2': 'high', '101': 'pir' }, reportedDps: { '2': 'high' },
+            pirSeenAt, cached: false, temp: null, hum: null, bat: null },
+        warnings: [['Heat pump local sensors: dev: device error'], []]
+    };
+    const replay = async flags => {
+        const enabled = flags?.['hp-local-sensor-retry']?.enabled === true;
+        const tool = localSensorTool(t, [{ get: () => ({ dps: { '2': 'high' } }) }], {
+            role: 'dev', id, pirDp: '101', dps: { '101': { code: 'pir_state' }, '2': { code: 'battery_state' } },
+            initialLast, enabled
+        });
+        await tool.advance(6000);
+        const line = tool.output().find(item => item.kind === 'reading' && !item.cached);
+        const local = loadNode('46 Heat pump local sensors.js');
+        local.global.set('featureFlags', flags);
+        const error = JSON.stringify({ kind: 'error', id, role: 'dev', error: 'device error' }) + '\n';
+        const first = local.run({ topic: 'local', payload: error }, { now: NOW });
+        local.run({ topic: 'local', payload: reading(id, line.t, line) }, { now: line.t });
+        const stillThrottled = local.run({ topic: 'local', payload: error }, { now: line.t + 1 });
+        return {
+            reading: line && { role: line.role, dps: line.dps, reportedDps: line.reportedDps,
+                pirSeenAt: line.pirSeenAt, cached: line.cached, temp: line.temp, hum: line.hum, bat: line.bat },
+            warnings: [first.warnings, stillThrottled.warnings]
+        };
+    };
+    // Golden behavior is from origin/master 4be8b0cdf4a922cc51b3f3d9ee4d66aa764f2eda.
+    await assertFlagOffMatchesMaster('hp-local-sensor-retry', masterGolden, replay);
+});
 
-    const pir = 'pir-sensor-2';
-    assert.equal(local.run({ topic: 'local', payload: error(pir) }, { now: NOW + 6000 }).warnings.length, 1);
-    local.run({ topic: 'local', payload: reading(pir, NOW + 7000, {
-        role: 'dev', pirDp: '101', dps: { 101: 'pir', 102: 'high' }, reportedDps: { 102: 'high' }
-    }) }, { now: NOW + 7000 });
-    assert.equal(local.run({ topic: 'local', payload: error(pir) }, { now: NOW + 8000 }).warnings.length, 0,
-        'merged historical PIR state cannot clear the warning');
-    local.run({ topic: 'local', payload: reading(pir, NOW + 9000, {
-        role: 'dev', pirDp: '101', dps: { 101: 'none' }, reportedDps: { 101: 'none' }
-    }) }, { now: NOW + 9000 });
-    assert.equal(local.run({ topic: 'local', payload: error(pir) }, { now: NOW + 9001 }).warnings.length, 1,
-        'a fresh reported PIR state re-arms its warning');
+test('hp-local-sensor-retry OFF preserves the master cache replay and global warning throttle', async t => {
+    const cachedAt = NOW - 5000;
+    const initialLast = { [PLATE]: { t: cachedAt, role: 'plate', id: PLATE, temp: 25, dps: { '1': null } } };
+    const masterGolden = { cached: { t: cachedAt, temp: 25, raw: null }, outputs: 1,
+        warnings: [['Heat pump local sensors: plate: device error'], [], []] };
+    const replay = async flags => {
+        const tool = localSensorTool(t, [], { id: PLATE, autoBeacon: false, initialLast, enabled: false });
+        const cached = tool.output().find(line => line.kind === 'reading');
+        const local = loadNode('46 Heat pump local sensors.js');
+        local.global.set('featureFlags', flags);
+        const first = local.run({ topic: 'local', payload: JSON.stringify({ kind: 'error', id: PLATE, role: 'plate', error: 'device error' }) + '\n' }, { now: NOW });
+        const output = local.run({ topic: 'local', payload: reading(PLATE, cached.t, cached) }, { now: cached.t });
+        const second = local.run({ topic: 'local', payload: JSON.stringify({ kind: 'error', id: ACC, role: 'acc', error: 'device error' }) + '\n' }, { now: cached.t + 1 });
+        local.run({ topic: 'local', payload: reading(ACC, cached.t + 2, { temp: 24 }) }, { now: cached.t + 2 });
+        const third = local.run({ topic: 'local', payload: JSON.stringify({ kind: 'error', id: PLATE, role: 'plate', error: 'device error' }) + '\n' }, { now: cached.t + 3 });
+        return {
+            cached: { t: cached.t, temp: cached.temp, raw: cached.dps['1'] },
+            outputs: output.result[0].length,
+            warnings: [first.warnings, second.warnings, third.warnings]
+        };
+    };
+    // Golden behavior is from origin/master 4be8b0cdf4a922cc51b3f3d9ee4d66aa764f2eda.
+    await assertFlagOffMatchesMaster('hp-local-sensor-retry', masterGolden, replay);
+
+    const enabled = localSensorTool(t, [], { id: PLATE, autoBeacon: false, initialLast, enabled: true });
+    assert.equal(enabled.output().some(line => line.kind === 'reading'), false,
+        'the enabled reader rejects a cached temperature inconsistent with raw DP 1');
+    assert.equal(enabled.output().find(line => line.kind === 'error').error, 'invalid cached temperature');
+});
+
+test('battery-only PIR readings remain cached without advancing freshness or clearing warnings', async t => {
+    const id = 'pir-battery-only-on';
+    const pirSeenAt = NOW - 10000;
+    const tool = localSensorTool(t, [{ get: () => ({ dps: { '2': 'high' } }) }], {
+        role: 'dev', id, pirDp: '101', dps: { '101': { code: 'pir_state' }, '2': { code: 'battery_state' } },
+        initialLast: { [id]: { t: pirSeenAt, role: 'dev', id, dps: { '101': 'pir', '2': 'middle' },
+            reportedDps: { '101': 'pir' }, pirSeenAt } }
+    });
+    await tool.advance(6000);
+    const battery = tool.output().find(line => line.kind === 'reading' && !line.cached);
+    assert.ok(battery, JSON.stringify(tool.output()));
+    assert.equal(battery.reportedDps['2'], 'high');
+    assert.equal(battery.dps['2'], 'high');
+    assert.equal(battery.dps['101'], 'pir', 'the previous PIR state remains cached');
+    assert.equal(battery.pirSeenAt, pirSeenAt, 'a battery report does not advance PIR freshness');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(tool.root, 'last.json'), 'utf8'))[id].pirSeenAt, pirSeenAt);
+
+    const local = loadLocalNode();
+    const error = JSON.stringify({ kind: 'error', id, role: 'dev', error: 'device error' }) + '\n';
+    assert.equal(local.run({ topic: 'local', payload: error }, { now: NOW }).warnings.length, 1);
+    local.run({ topic: 'local', payload: reading(id, battery.t, battery) }, { now: battery.t });
+    assert.equal(local.run({ topic: 'local', payload: error }, { now: battery.t + 1 }).warnings.length, 0,
+        'a battery-only report does not clear the PIR warning');
+
+    local.run({ topic: 'local', payload: reading(id, battery.t + 1000, {
+        role: 'dev', pirDp: '101', reportedDps: { '101': 'none' }
+    }) }, { now: battery.t + 1000 });
+    assert.equal(local.run({ topic: 'local', payload: error }, { now: battery.t + 1001 }).warnings.length, 1,
+        'only a fresh valid PIR state clears and re-arms the warning');
 });
 
 test('invalid temperature DPs never publish or refresh heat-pump freshness; genuine zero recovers warnings', async t => {
@@ -674,7 +680,7 @@ test('invalid temperature DPs never publish or refresh heat-pump freshness; genu
     const gx = fixture();
     gx.local(reading(PLATE, NOW, { temp: 18 }));
     const original = { ...gx.state('plate') };
-    const warnings = loadNode('46 Heat pump local sensors.js');
+    const warnings = loadLocalNode();
     const errorLine = JSON.stringify({ kind: 'error', id: PLATE, role: 'plate', error: 'no data (read timed out)' }) + '\n';
     assert.equal(warnings.run({ topic: 'local', payload: errorLine }, { now: NOW }).warnings.length, 1);
 

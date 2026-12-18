@@ -12,13 +12,12 @@ const ID = 'test-motion-sensor';
 const NOW = Date.parse('2026-11-14T13:00:00Z');
 const meta = { [ID]: { name: 'Motion Sensor', battery: true, cloudOnline: true, dps: { 101: { code: 'pir_state' } } } };
 
-async function run(pages, { previous = {}, files = new Map(), now = NOW, localReading = null,
-    metadata = meta, id = ID, rawEvents = false, shadowProperties = [{ dp_id: 101, value: 'none', time: NOW }] } = {}) {
+async function run(pages, { previous = {}, files = new Map(), now = NOW, localReading = null, rawEvents = false } = {}) {
     files = new Map(files);
     files.set(DIR + 'tuya-cloud.json', JSON.stringify({ accessId: 'test-id', accessSecret: 'test-secret', endpoint: 'https://example.invalid' }));
-    files.set(DIR + 'tuya-devices-meta.json', JSON.stringify(metadata));
-    files.set(DIR + 'tuya-devices-cloud.json', JSON.stringify({ at: 0, devices: { [id]: previous } }));
-    files.set(DIR + 'tuya-local-sensors-last.json', JSON.stringify(localReading ? { [id]: localReading } : {}));
+    files.set(DIR + 'tuya-devices-meta.json', JSON.stringify(meta));
+    files.set(DIR + 'tuya-devices-cloud.json', JSON.stringify({ at: 0, devices: { [ID]: previous } }));
+    files.set(DIR + 'tuya-local-sensors-last.json', JSON.stringify(localReading ? { [ID]: localReading } : {}));
     const requests = [];
     const diagnostics = [];
     let page = 0;
@@ -47,7 +46,7 @@ async function run(pages, { previous = {}, files = new Map(), now = NOW, localRe
             requests.push(request);
             let result;
             if (request.pathname === '/v1.0/token') result = { access_token: 'test-token' };
-            else if (request.pathname.endsWith('/shadow/properties')) result = { properties: shadowProperties };
+            else if (request.pathname.endsWith('/shadow/properties')) result = { properties: [{ dp_id: 101, value: 'none', time: now }] };
             else {
                 assert.equal(request.pathname, '/v2.1/cloud/thing/' + ID + '/report-logs');
                 assert.equal(request.searchParams.get('codes'), 'pir_state');
@@ -171,42 +170,6 @@ test('battery-only local wakes do not suppress PIR history fallback, but real PI
     assert.equal(local.requests.length, 0);
 });
 
-test('battery-only room wakes do not suppress cloud fallback for a stale temperature', async () => {
-    const roomMeta = { [ID]: { name: 'Room sensor', battery: true, cloudOnline: true,
-        dps: { 101: { code: 'temp_current' }, 102: { code: 'battery_percentage' } } } };
-    const stale = await run([], { metadata: roomMeta, localReading: {
-        t: NOW, temperatureObservedAt: NOW - 2 * 24 * 3600000, dps: { 101: '210', 102: 88 }, reportedDps: { 102: 88 }
-    } });
-    assert.ok(stale.requests.some(request => request.pathname.endsWith('/shadow/properties')),
-        'the new activity timestamp cannot hide an old temperature from the cloud fallback');
-
-    const fresh = await run([], { metadata: roomMeta, localReading: {
-        t: NOW, temperatureObservedAt: NOW, dps: { 101: '210', 102: 88 }, reportedDps: { 101: '210' }
-    } });
-    assert.equal(fresh.requests.length, 0, 'a fresh local temperature still suppresses cloud polling');
-});
-
-test('cloud room temperature keeps its DP observation time separate from device activity', async () => {
-    const roomMeta = { [ID]: { name: 'Room sensor', battery: true, cloudOnline: true,
-        dps: { 101: { code: 'temp_current' }, 102: { code: 'battery_percentage' } } } };
-    const temperatureAt = NOW - 2 * 24 * 3600000;
-    const result = await run([], { metadata: roomMeta, shadowProperties: [
-        { dp_id: 101, value: '210', time: temperatureAt },
-        { dp_id: 102, value: 5, time: NOW }
-    ] });
-    const device = result.state.devices[ID];
-    assert.equal(device.t, NOW, 'device activity still follows its newest property');
-    assert.deepEqual(device.dpObservedAt, { 101: temperatureAt, 102: NOW });
-    assert.deepEqual(device.temperatureObservedAtByDp, { 101: temperatureAt });
-    assert.equal(device.temperatureObservedAt, temperatureAt);
-
-    const unknown = await run([], { metadata: roomMeta, shadowProperties: [
-        { dp_id: 101, value: '210' }, { dp_id: 102, value: 5, time: NOW }
-    ] });
-    assert.equal(unknown.state.devices[ID].temperatureObservedAt, 0);
-    assert.deepEqual(unknown.state.devices[ID].temperatureObservedAtByDp, {});
-});
-
 test('setup recognizes a sleeping PIR sensor and preserves its known endpoint while asleep', async () => {
     const files = new Map();
     const setup = fs.readFileSync(path.join(__dirname, '..', 'tools', 'tuya-devices-setup.js'), 'utf8');
@@ -255,9 +218,6 @@ test('known-IP PIR listener waits for PIR after a battery-first packet and share
     let probes = 0;
     let now = NOW;
     const locks = new Map();
-    let nextFd = 0;
-    const lockFiles = new Map();
-    const openFiles = new Map();
     function worker() {
         const timers = [];
         let tick;
@@ -291,31 +251,15 @@ test('known-IP PIR listener waits for PIR after a battery-first packet and share
                 if (name !== 'fs') return require(name);
                 const missing = () => Object.assign(new Error('missing file'), { code: 'ENOENT' });
                 return {
-                    readFileSync: (file) => {
-                        if (lockFiles.has(file)) return lockFiles.get(file).token;
-                        if (!files.has(file)) throw missing();
-                        return files.get(file);
-                    },
-                    statSync: (file) => {
-                        if (lockFiles.has(file)) return { mtimeMs: lockFiles.get(file).mtimeMs };
-                        if (locks.has(file)) return { mtimeMs: locks.get(file).mtimeMs };
-                        throw missing();
-                    },
-                    unlinkSync: (file) => { if (!lockFiles.delete(file)) throw missing(); },
+                    readFileSync: (file) => { if (!files.has(file)) throw missing(); return files.get(file); },
+                    statSync: (file) => { if (!locks.has(file)) throw missing(); return { mtimeMs: locks.get(file) }; },
+                    unlinkSync: (file) => { if (!locks.delete(file)) throw missing(); },
                     openSync: (file) => {
-                        if (lockFiles.has(file)) throw Object.assign(new Error('locked'), { code: 'EEXIST' });
-                        lockFiles.set(file, { token: '', mtimeMs: now });
-                        const fd = ++nextFd;
-                        openFiles.set(fd, file);
-                        return fd;
-                    },
-                    writeSync: (fd, token) => { lockFiles.get(openFiles.get(fd)).token = token; },
-                    closeSync: (fd) => openFiles.delete(fd),
-                    mkdirSync: (file) => {
                         if (locks.has(file)) throw Object.assign(new Error('locked'), { code: 'EEXIST' });
-                        locks.set(file, { mtimeMs: now });
+                        locks.set(file, now);
+                        return 1;
                     },
-                    rmdirSync: (file) => { if (!locks.delete(file)) throw missing(); },
+                    closeSync() {},
                     writeFileSync: (file, value) => files.set(file, value),
                     promises: {
                         mkdir: async () => {},
@@ -324,11 +268,9 @@ test('known-IP PIR listener waits for PIR after a battery-first packet and share
                 };
             },
             Date: class extends Date { static now() { return now; } },
-            process: { argv: ['node', 'listener'], pid: process.pid, kill: process.kill.bind(process),
-                env: {}, stdout: { write: (text) => messages.push(JSON.parse(text)) }, exit() {} },
+            process: { argv: ['node', 'listener'], env: {}, stdout: { write: (text) => messages.push(JSON.parse(text)) }, exit() {} },
             setInterval: (fn) => { tick = fn; },
-            setTimeout: (fn, delay) => timers.push({ fn, delay }),
-            clearTimeout() {}
+            setTimeout: (fn, delay) => timers.push({ fn, delay })
         });
         return { tick: () => tick(), timers, messages, emitPir: (state = 'pir') => device.emit('data', { dps: { 101: state } }) };
     }
@@ -338,7 +280,6 @@ test('known-IP PIR listener waits for PIR after a battery-first packet and share
     assert.ok(!first.timers.some(timer => timer.delay === 1500), 'a battery packet must not end the PIR collection early');
     first.emitPir();
     first.timers.find((timer) => timer.delay === 1500).fn();
-    await new Promise(setImmediate);
     const reading = first.messages.find((message) => message.kind === 'reading');
     assert.equal(reading.dps['101'], 'pir');
     assert.equal(reading.dps['102'], 'high');
@@ -358,7 +299,6 @@ test('known-IP PIR listener waits for PIR after a battery-first packet and share
     await new Promise(setImmediate);
     first.emitPir();
     first.timers.findLast(timer => timer.delay === 1500).fn();
-    await new Promise(setImmediate);
     assert.equal(first.timers.filter(timer => timer.delay === 20000).length, 1, 'unchanged PIR requires no append');
     assert.equal(first.messages.filter(message => message.kind === 'reading').length, 2, 'the live reading still updates');
     now += 21000;
@@ -366,7 +306,6 @@ test('known-IP PIR listener waits for PIR after a battery-first packet and share
     await new Promise(setImmediate);
     first.emitPir('none');
     first.timers.findLast(timer => timer.delay === 1500).fn();
-    await new Promise(setImmediate);
     await first.timers.findLast(timer => timer.delay === 20000).fn();
     assert.deepEqual(files.get(event[0]).trim().split('\n').map(line => JSON.parse(line).dps['101']), ['pir', 'none']);
 });
