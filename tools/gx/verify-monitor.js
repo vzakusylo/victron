@@ -56,6 +56,19 @@ function quickHistory(dir, start, end) {
         });
 }
 
+function previousRotationManifest(dir, at) {
+    if (!fs.existsSync(dir)) return null;
+    const previous = fs.readdirSync(dir).filter(name => /^\d{13}\.json$/.test(name))
+        .map(name => ({ name, time: Number(name.slice(0, -5)) }))
+        .filter(row => row.time < at).sort((a, b) => b.time - a.time)[0];
+    if (!previous) return null;
+    try {
+        const row = read(path.join(dir, previous.name));
+        return row?.at === previous.time && row.rotationManifest?.at === row.at ?
+            row.rotationManifest : null;
+    } catch { return null; }
+}
+
 function archivedWarnings(quick) {
     const counts = new Map();
     for (const row of quick) for (const check of row.checks) {
@@ -137,7 +150,8 @@ function monitor(mode, config, run = execFileSync, now) {
         const capture = captureGX(config.sshHost, mode === 'daily', run);
         if (!Number.isSafeInteger(capture.at) || Math.abs(capture.at - (now ?? Date.now())) > 180000) throw new Error('GX clock diverges');
         phase = 'quick verification';
-        report = quickReport(capture, deploy, { nodeLogIgnore: config.nodeLogIgnore });
+        report = quickReport(capture, deploy, { nodeLogIgnore: config.nodeLogIgnore,
+            previousRotationManifest: previousRotationManifest(quickDir, capture.at) });
         if (capture.transportRetry === 'GX_DISCONNECTED') report.transportRetry = capture.transportRetry;
         if (pollError) report.error = pollError;
         write(path.join(quickDir, `${capture.at}.json`), report);
@@ -154,7 +168,8 @@ function monitor(mode, config, run = execFileSync, now) {
             const end = Math.floor(capture.at / HOUR) * HOUR;
             const baselines = baselineWindows(config);
             const evidence = { apply: deploy?.url ?? null, archive: path.relative(dir, archive), files: Object.keys(files).sort(),
-                quick: path.relative(dir, quickDir), missing: capture.unavailable, baselinesUnavailable: baselines.unavailable };
+                quick: path.relative(dir, quickDir), missing: capture.unavailable,
+                rotationManifest: report.rotationManifest, baselinesUnavailable: baselines.unavailable };
             const ledgerFile = path.join(archive, 'ledger.json');
             const quick = quickHistory(quickDir, end - DAY, end);
             const failed = [...new Set(quick.flatMap(row => row.checks.filter(check => check.level === 'FAIL').map(check => check.id)))];
@@ -238,4 +253,4 @@ if (require.main === module) {
     }
 }
 
-module.exports = { monitor, quickHistory, archivedWarnings };
+module.exports = { monitor, quickHistory, previousRotationManifest, archivedWarnings };
