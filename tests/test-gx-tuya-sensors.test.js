@@ -457,6 +457,42 @@ test('flag-ON reader publishes battery-only data without refreshing heat-pump te
     assert.equal(invalidReader.output().some(line => line.kind === 'error'), true);
 });
 
+test('battery-only reports preserve the temperature cache across ON and ON-to-OFF restarts', async t => {
+    const temperatureReader = localSensorTool(t, [{
+        get: () => ({ dps: { '1': '220', '2': '50' } })
+    }], { id: PLATE, enabled: true });
+    await temperatureReader.advance(500);
+    const temperature = temperatureReader.output().find(line => line.kind === 'reading' && !line.cached);
+    assert.ok(temperature);
+    const lastPath = path.join(temperatureReader.root, 'last.json');
+    const cachedBeforeBattery = JSON.parse(fs.readFileSync(lastPath, 'utf8'))[PLATE];
+    assert.equal(cachedBeforeBattery.temp, 22);
+    assert.equal(cachedBeforeBattery.t, temperature.t);
+
+    const lockPath = path.join(temperatureReader.root, 'locks', 'tuya-local-read-' + encodeURIComponent(PLATE) + '.lock');
+    const expiredAt = new Date(NOW - 30000);
+    fs.utimesSync(lockPath, expiredAt, expiredAt);
+    const batteryReader = localSensorTool(t, [{
+        get: () => ({ dps: { '3': 'high' } })
+    }], { id: PLATE, root: temperatureReader.root, enabled: true });
+    const onRestart = batteryReader.output().find(line => line.kind === 'reading' && line.cached);
+    assert.equal(onRestart.temp, 22);
+    assert.equal(onRestart.t, temperature.t);
+    await batteryReader.advance(6000);
+    const battery = batteryReader.output().find(line => line.kind === 'reading' && !line.cached);
+    assert.equal(battery.bat, 'high');
+    assert.equal(battery.temp, null);
+    assert.deepEqual(JSON.parse(fs.readFileSync(lastPath, 'utf8'))[PLATE], cachedBeforeBattery,
+        'battery-only data is published but does not replace the persistent temperature cache');
+
+    const offRestart = localSensorTool(t, [], {
+        id: PLATE, root: temperatureReader.root, enabled: false, autoBeacon: false
+    });
+    const replay = offRestart.output().find(line => line.kind === 'reading' && line.cached);
+    assert.equal(replay.temp, 22, 'OFF restart still replays the last temperature');
+    assert.equal(replay.t, temperature.t, 'OFF replay retains the temperature observation timestamp');
+});
+
 test('cached heat-pump readings must agree with raw DP 1 and keep their observation timestamp', t => {
     const invalidAt = NOW - 10000;
     const malformedDps = [null, 0, [], ['unused', 0], {}, { '2': '50' }];

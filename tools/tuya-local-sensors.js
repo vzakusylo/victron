@@ -476,8 +476,12 @@ function publishReading(id, beacon, dps) {
     k.role === 'dev' ? { temp: null, hum: null, bat: null } : decode(dps));
     if (HP_SENSOR_RETRY_ENABLED && k.pirDp) r.pirDp = k.pirDp;
     if (k.pirDp) r.pirSeenAt = ['pir', 'none'].includes(dps[k.pirDp]) ? r.t : (last[id] && last[id].pirSeenAt) || 0;
-    last[id] = Object.assign({}, r, { kind: undefined, cached: undefined });
-    try { fs.writeFileSync(LAST, JSON.stringify(last, null, 1)); } catch (e) { /* no cache */ }
+    const cacheTemperature = !HP_SENSOR_RETRY_ENABLED || !['acc', 'plate'].includes(k.role) ||
+        temperatureDp(dps['1']) !== null;
+    if (cacheTemperature) {
+        last[id] = Object.assign({}, r, { kind: undefined, cached: undefined });
+        try { fs.writeFileSync(LAST, JSON.stringify(last, null, 1)); } catch (e) { /* no cache */ }
+    }
     if (k.role === 'dev') queueEvent(r, dps, k);
     out(r);
 }
