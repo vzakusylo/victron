@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const { compare } = require('../tools/perf/compare-live');
 const { candidateWindows, createCapture, readInputs, splitEpochs, snapshotRows, suggest } = require('../tools/perf/export-live');
 
@@ -25,13 +26,18 @@ const snapshots = ({ at = start, count = 13, step = 10 * 60000, pid = 767, since
         contextSizes: { secretLike: 'not exported' }, heapHistory: [{ heapUsed: 3 }], logText: 'not exported'
     }));
 
-function withTempFile(contents, callback) {
+function withTempDirectory(callback) {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'perf-export-live-'));
-    const file = path.join(directory, 'snapshots.jsonl');
-    try {
+    try { return callback(directory); }
+    finally { fs.rmSync(directory, { recursive: true, force: true }); }
+}
+
+function withTempFile(contents, callback) {
+    return withTempDirectory(directory => {
+        const file = path.join(directory, 'snapshots.jsonl');
         fs.writeFileSync(file, contents);
         return callback(file);
-    } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+    });
 }
 
 function attestation() {
@@ -111,7 +117,7 @@ test('attestation is comparator-validated and only validated allowlisted metadat
 
     const invalid = [
         data => { data.viewerSeconds = { host: 'private-host' }; },
-        data => { data.flags['private.host'] = true; },
+        data => { data.flags['private-host'] = true; },
         data => { data.revision.sha = 'private-host'; },
         data => { data.revision.privateHost = 'private-host'; },
         data => { data.revision.post298Verified = true; data.revision.post298EvidenceSha = 'private-host'; },
@@ -125,6 +131,22 @@ test('attestation is comparator-validated and only validated allowlisted metadat
         assert.throws(() => createCapture({ rows, from, to, attestation: candidate }), error =>
             error instanceof Error && !error.message.includes('private-host'));
     }
+});
+
+test('does not echo unsupported attestation keys to stderr', () => {
+    withTempDirectory(directory => {
+        const input = path.join(directory, 'snapshots.jsonl');
+        const attestFile = path.join(directory, 'attestation.json');
+        const output = path.join(directory, 'capture.json');
+        fs.writeFileSync(input, snapshots().map(row => JSON.stringify(row)).join('\n') + '\n');
+        fs.writeFileSync(attestFile, JSON.stringify({ ...attestation(), 'private-host.invalid': 'private-host' }));
+        const result = spawnSync(process.execPath, [path.join(__dirname, '..', 'tools', 'perf', 'export-live.js'),
+            '--in', input, '--from', new Date(start).toISOString(), '--to', new Date(start + 2 * 60 * 60 * 1000).toISOString(),
+            '--attest', attestFile, '--out', output], { encoding: 'utf8' });
+        assert.equal(result.status, 1);
+        assert.equal(result.stderr.trim(), 'Live performance export failed: Unsupported or undefined attestation field');
+        assert.doesNotMatch(result.stderr, /private-host/);
+    });
 });
 
 test('suggests equal-length windows from one stable PID/process epoch', () => {
@@ -143,15 +165,16 @@ test('suggests equal-length windows from one stable PID/process epoch', () => {
     });
 });
 
-test('bounds suggested windows before the next epoch and every suggestion exports', () => {
-    const first = snapshots({ count: 23, step: 5 * 60000 });
-    const restartAt = start + 119 * 60000;
-    const second = snapshots({ at: restartAt, since: restartAt - 60000, pid: 768, count: 25, step: 5 * 60000 });
+test('bounds suggested windows by the next process start despite delayed sampling', () => {
+    const first = snapshots({ at: start + 10 * 60 * 60000, count: 23, step: 5 * 60000 });
+    const restartAt = start + 11 * 60 * 60000 + 58 * 60000;
+    const firstAfterRestart = start + 12 * 60 * 60000 + 5 * 60000;
+    const second = snapshots({ at: firstAfterRestart, since: restartAt, pid: 768, count: 49, step: 5 * 60000 });
     const rows = [...first, ...second];
     const groups = splitEpochs(snapshotRows(rows)).groups;
     assert.equal(groups.length, 2);
-    const bounded = candidateWindows(groups[0], 0, groups[1].rows[0].at);
-    assert.equal(bounded.some(window => window.from === start + 60 * 60000 && window.to === start + 120 * 60000), false);
+    const bounded = candidateWindows(groups[0], 0, groups[1].since);
+    assert.equal(bounded.some(window => window.from === start + 11 * 60 * 60000 && window.to === start + 12 * 60 * 60000), false);
 
     withTempFile(rows.map(row => JSON.stringify(row)).join('\n') + '\n', file => {
         const report = suggest([file]);
@@ -178,10 +201,10 @@ test('rejects duplicate JSON object keys in JSONL input', () => {
     withTempFile('{"at":1,"at":2}\n', file => {
         assert.throws(() => readInputs([file]), /Duplicate JSON object key/);
     });
+});
 
-    test('parses each nonblank JSONL line as exactly one complete object', () => {
-        for (const contents of ['{"at":1,\n"since":2}\n', '{"at":1} {"at":2}\n']) {
-            withTempFile(contents, file => assert.throws(() => readInputs([file]), /Malformed capture JSON/));
-        }
-    });
+test('parses each nonblank JSONL line as exactly one complete object', () => {
+    for (const contents of ['{"at":1,\n"since":2}\n', '{"at":1} {"at":2}\n']) {
+        withTempFile(contents, file => assert.throws(() => readInputs([file]), /Malformed capture JSON/));
+    }
 });

@@ -101,9 +101,9 @@ function lowerBound(candidates, at, key = 'from') {
     return low;
 }
 
-function candidateWindows(group, groupIndex, nextEpochFirstAt = Infinity) {
+function candidateWindows(group, groupIndex, nextProcessSince = Infinity) {
     const candidates = [], rows = group.rows, starts = [];
-    const maximumWindowEnd = Math.min(rows.at(-1).at + MAX_GAP_MS, nextEpochFirstAt - 1);
+    const maximumWindowEnd = Math.min(rows.at(-1).at + MAX_GAP_MS, nextProcessSince - 1);
     let previousHour = null;
     for (let index = 0; index < rows.length; index++) {
         const hour = Math.floor(rows[index].at / 3600000);
@@ -125,7 +125,11 @@ function candidateWindows(group, groupIndex, nextEpochFirstAt = Infinity) {
 function suggest(files) {
     const rows = snapshotRows(readInputs(files));
     const { groups, breaks } = splitEpochs(rows);
-    const candidates = groups.flatMap((group, index) => candidateWindows(group, index, groups[index + 1]?.rows[0].at));
+    const candidates = groups.flatMap((group, index) => {
+        const next = groups[index + 1];
+        const nextProcessSince = next && (next.pid !== group.pid || next.since !== group.since) ? next.since : Infinity;
+        return candidateWindows(group, index, nextProcessSince);
+    });
     const durationGroups = new Map();
     for (const candidate of candidates) {
         const key = JSON.stringify([candidate.durationMs, candidate.pid, candidate.since]);

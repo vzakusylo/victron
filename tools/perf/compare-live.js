@@ -1,9 +1,17 @@
 'use strict';
 
 const fs = require('node:fs');
+const path = require('node:path');
 const { TextDecoder } = require('node:util');
+const vm = require('node:vm');
 const evidenceSchema = require('../gx/evidence-schema');
 const { rssEvidence } = require('../gx/verify-ledger');
+const root = path.join(__dirname, '..', '..');
+const { featureRegistry } = vm.runInNewContext([
+    fs.readFileSync(path.join(root, 'lib', 'feature-flags.js'), 'utf8'),
+    '({ featureRegistry })'
+].join('\n'));
+const REGISTERED_FLAG_IDS = new Set(Object.keys(featureRegistry()));
 
 const MAX_CAPTURE_BYTES = 16 * 1024 * 1024;
 const MAX_GAP_SECONDS = 15 * 60;
@@ -293,7 +301,8 @@ function validateFlags(flags) {
     for (const key in flags) {
         if (!Object.prototype.hasOwnProperty.call(flags, key)) continue;
         if (++count > MAX_FLAG_ENTRIES) fail('Capture exceeds maximum feature flag count');
-        if (key.length > MAX_FLAG_KEY_LENGTH || !/^[a-z0-9-]+$/.test(key) || typeof flags[key] !== 'boolean') {
+        if (key.length > MAX_FLAG_KEY_LENGTH || !/^[a-z0-9-]+$/.test(key) ||
+            !REGISTERED_FLAG_IDS.has(key) || typeof flags[key] !== 'boolean') {
             fail('Invalid or incomplete feature flag state');
         }
     }
@@ -306,7 +315,8 @@ function isPlainRecord(value) {
 }
 
 function validateWindowMetadata(window, sampleCount, strictFields = false) {
-    if (!isPlainRecord(window)) fail('Invalid window metadata');
+    if (strictFields && !isPlainRecord(window)) fail('Invalid window metadata');
+    if (!window || typeof window !== 'object' || Array.isArray(window)) fail('Invalid window timestamps');
     if (strictFields) {
         for (const key of Object.keys(window)) {
             if (!WINDOW_FIELDS.has(key) || window[key] === undefined) fail(`Unsupported or undefined window field: ${key}`);
@@ -388,7 +398,7 @@ function validateWindowMetadata(window, sampleCount, strictFields = false) {
 function validateWindowAttestation(attestation, { from, to, sampleCount }) {
     if (!isPlainRecord(attestation)) fail('Attestation must be a JSON object');
     for (const key of Object.keys(attestation)) {
-        if (!ATTESTATION_FIELDS.has(key) || attestation[key] === undefined) fail(`Unsupported or undefined attestation field: ${key}`);
+        if (!ATTESTATION_FIELDS.has(key) || attestation[key] === undefined) fail('Unsupported or undefined attestation field');
     }
     return validateWindowMetadata({ ...attestation, from, to }, sampleCount, true).w;
 }
