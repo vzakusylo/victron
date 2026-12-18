@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { captureGX, quickReport, nodeLogPatterns, filesOf, featureRegistry } = require('./verify-24h');
-const { makeLedger } = require('./verify-ledger');
+const { makeLedger, missingQuickIntervals } = require('./verify-ledger');
 const { latestApply } = require('./verify-deploy-run');
 const { buildDigest, readInputs } = require('./monitor-24h');
 
@@ -43,8 +43,7 @@ function quickHistory(dir, start, end) {
                 if (row?.at === time && Array.isArray(row.checks)) {
                     const transport = row.error?.phase === 'read-only GX capture';
                     row.checks = row.checks.map(check => check?.level === 'FAIL' &&
-                        (transport && check.id === 'monitor' && check.detail === 'read-only GX capture failed' ||
-                        check.id === 'node-log' && /^\d+ errors, \d+ warnings; coverage unknown$/.test(check.detail)) ?
+                        transport && check.id === 'monitor' && check.detail === 'read-only GX capture failed' ?
                         { ...check, level: 'WARN' } : check);
                     if (transport) row.status = row.checks.some(check => check?.level === 'FAIL') ? 'FAIL' : 'INCONCLUSIVE';
                     if (row.checks.every(check =>
@@ -88,7 +87,8 @@ function summary(report, ledger) {
         ...(ledger ? ['', `Setpoint warnings: ${Object.entries(ledger.setpointWarningsByReason)
             .map(([reason, count]) => `${reason}=${count}`).join(', ') || 'none'}`,
         ...[...ledger.flagRows, ledger.gridLiveEncode].map(row =>
-            `${row.id}: ${row.checks.status}${row.cohort ? ` (${row.cohort})` : ''}${row.reason ? ` — ${row.reason}` : ''}`)] : [])
+            `${row.id}: ${row.checks.status}${row.cohort ? ` (${row.cohort})` : ''}${row.reason ? ` — ${row.reason}` : ''}`),
+        `Setpoint superseded: ${ledger.supersededFeedbackCount}`] : [])
     ].join('\n') + '\n';
 }
 
@@ -150,8 +150,12 @@ function monitor(mode, config, run = execFileSync, now) {
             if (failed.length) report = { ...report, status: 'FAIL', checks: [...report.checks,
                 { id: 'archived-health', level: 'FAIL', detail: `Failed checks in the daily window: ${failed.join(', ')}` }] };
             const missed = quick.filter(row => row.error?.phase === 'read-only GX capture').length;
-            if (missed) report = { ...report, status: failed.length || report.status === 'FAIL' ? 'FAIL' : 'WARN',
-                checks: [...report.checks, { id: 'archived-capture', level: 'WARN', detail: `${missed} quick captures unavailable` }] };
+            const missingIntervals = missingQuickIntervals(quick, end - DAY, end);
+            if (missed || missingIntervals) report = { ...report, status: failed.length || report.status === 'FAIL' ? 'FAIL' : 'WARN',
+                checks: [...report.checks,
+                    ...(missed ? [{ id: 'archived-capture', level: 'WARN', detail: `${missed} quick captures unavailable` }] : []),
+                    ...(missingIntervals ? [{ id: 'archived-intervals', level: 'WARN',
+                        detail: `${missingIntervals} quick capture intervals missing` }] : [])] };
             ledger = makeLedger({ files, report, quick, registry: featureRegistry(),
                 baselines: baselines.windows, evidence, end });
             write(ledgerFile, ledger);

@@ -23,6 +23,39 @@ function intervalCoverage(intervals, start, end) {
     }
     return { valid: largestGapMs <= 15 * MIN && missingMs <= 25 * MIN, largestGapMs, missingMs };
 }
+function deduplicateQuick(quick) {
+    const rows = new Map();
+    const duplicateTimes = [];
+    for (const [index, row] of quick.entries()) {
+        const key = valid(row?.at) ? row.at : `invalid:${index}`;
+        const previous = rows.get(key);
+        if (!previous) { rows.set(key, row); continue; }
+        duplicateTimes.push(row?.at);
+        const levels = { INFO: 0, PASS: 1, WARN: 2, FAIL: 3 };
+        const checks = new Map((previous.checks ?? []).map(check => [check.id, check]));
+        for (const check of row.checks ?? []) {
+            const old = checks.get(check.id);
+            if (!old || (levels[check.level] ?? 0) > (levels[old.level] ?? 0)) checks.set(check.id, check);
+        }
+        rows.set(key, { ...previous, checks: [...checks.values()], duplicateRevision: previous.applied?.sha !== row.applied?.sha ||
+            previous.applied?.d !== row.applied?.d || previous.applied?.i !== row.applied?.i });
+    }
+    return { rows: [...rows.values()].sort((a, b) => (a.at ?? 0) - (b.at ?? 0)),
+        duplicates: duplicateTimes.length, duplicateTimes };
+}
+function missingQuickIntervals(rows, start, end) {
+    const interval = 15 * MIN;
+    const times = [...new Set(rows.filter(row => valid(row?.at) && row.at >= start && row.at <= end + interval / 2 &&
+        row.error?.phase !== 'read-only GX capture' && !row.checks?.some(check => check.id === 'revision' &&
+            check.level === 'WARN' && /^(?:Malformed|Unreadable) quick report$/.test(check.detail)))
+        .map(row => row.at))].sort((a, b) => a - b);
+    const intervals = Math.ceil((end - start) / interval), covered = new Set();
+    for (const at of times) {
+        const index = Math.round((at - start) / interval);
+        if (index >= 1 && index <= intervals && Math.abs(at - (start + index * interval)) <= interval / 2) covered.add(index);
+    }
+    return intervals - covered.size;
+}
 function rssEvidence(rows, start, end) {
     const segments = [];
     for (const row of rows) {
@@ -44,6 +77,7 @@ function rssEvidence(rows, start, end) {
 }
 function records(files, pattern, timestamp = 'at') {
     const unique = new Map();
+    const duplicates = [];
     let malformed = false;
     for (const [name, buffer] of Object.entries(files)) {
         if (!pattern.test(name)) continue;
@@ -55,32 +89,46 @@ function records(files, pattern, timestamp = 'at') {
                 typeof row.rule === 'string' || (row.rule === undefined && row.kind === 'flag' &&
                     typeof row.text === 'string' && /^defrost flag (ON|OFF) \(.+\)$/.test(row.text))));
         malformed ||= parsed.malformed;
-        for (const row of parsed.rows) unique.set(`${row[timestamp]}:${row.rule ?? ''}`, { ...row, at: row[timestamp] });
+        for (const row of parsed.rows) {
+            const key = `${row[timestamp]}:${row.rule ?? ''}`;
+            if (unique.has(key)) duplicates.push(row[timestamp]);
+            else unique.set(key, { ...row, at: row[timestamp] });
+        }
     }
-    return { rows: [...unique.values()].sort((a, b) => a.at - b.at), malformed };
+    return { rows: [...unique.values()].sort((a, b) => a.at - b.at), malformed, duplicates };
 }
 
 function matchingPolls(quick, start, end, deploy) {
-    const inWindow = quick.filter(row => valid(row?.at) && row.at >= start && row.at <= end);
+    const unique = deduplicateQuick(quick);
+    const inWindow = unique.rows.filter(row => valid(row?.at) && row.at >= start && row.at <= end);
     const matched = inWindow.filter(row => row.applied?.sha === deploy.sha &&
         row.applied?.d === deploy.d && row.applied?.i === deploy.i &&
         row.checks.some(check => check.id === 'revision' && check.level === 'PASS'));
-    return { matched, valid: matched.length > 0 && matched.length === inWindow.length &&
+    const duplicateCount = unique.duplicateTimes.filter(at => valid(at) && at >= start && at <= end).length;
+    return { matched, duplicateCount, valid: duplicateCount === 0 && matched.length > 0 && matched.length === inWindow.length &&
         inWindow.every(row => !row.checks.some(check => check.id === 'flags' && check.level === 'FAIL')) };
 }
 
 function observe(files, quick, start, end, deploy, missing = []) {
     const within = row => row.at >= start && row.at <= end;
-    const { matched: polls, valid: revisionPollEvidenceValid } = matchingPolls(quick, start, end, deploy);
+    const { matched: polls, valid: revisionPollEvidenceValid, duplicateCount } = matchingPolls(quick, start, end, deploy);
+    const uniqueQuick = deduplicateQuick(quick).rows;
     const performance = records(files, /^perf-/);
     const summaries = records(files, /^grid-summary\//);
     const automations = records(files, /^automations\//, 't');
-    const invalidPerf = performance.malformed || missing.some(item => /^perf(?:[-/:])/.test(item));
-    const invalidGrid = summaries.malformed || missing.some(item => /^grid-(?:summary|live)(?:[/:])/.test(item));
-    const perf = invalidPerf ? [] : performance.rows.filter(within);
+    const perfRows = performance.rows.filter(within);
+    const hasPerfRevision = perfRows.some(row => ['sha', 'd', 'i'].some(key => Object.hasOwn(row, key)));
+    const perfRevisionValid = !hasPerfRevision || perfRows.every(row => row.sha === deploy.sha && row.d === deploy.d && row.i === deploy.i);
+    const duplicatePerf = performance.duplicates.some(at => at >= start && at <= end);
+    const duplicateGrid = summaries.duplicates.some(at => at >= start && at <= end);
+    const duplicateAutomations = automations.duplicates.some(at => at >= start && at <= end);
+    const invalidPerf = performance.malformed || duplicatePerf || !perfRevisionValid || missing.some(item => /^perf(?:[-/:])/.test(item));
+    const invalidGrid = summaries.malformed || duplicateGrid || missing.some(item => /^grid-(?:summary|live)(?:[/:])/.test(item));
+    const perf = invalidPerf ? [] : perfRows;
     const grid = invalidGrid ? [] : summaries.rows.filter(within);
     const cadence = polls.filter(row => schema.cadence(row.cadenceP95Ms) &&
         row.checks.some(check => check.id === 'cadence' && check.level === 'PASS'));
+    const missingIntervals = missingQuickIntervals(uniqueQuick, start, end);
     const metrics = {}, coverage = {}, nodeIntervals = [], blockIntervals = [];
     let nodeCalls = 0, nodeSync = 0, nodeMs = 0, blockCalls = 0, blockSync = 0;
     const findNode = row => Array.isArray(row.nodes) ? row.nodes.find(node => node?.name === 'Battery + Grid Controller') : null;
@@ -97,17 +145,24 @@ function observe(files, quick, start, end, deploy, missing = []) {
     }
     coverage.node01SyncMsPerSecond = intervalCoverage(nodeIntervals, start, end);
     coverage.gridOutputStageSyncMsPerCall = intervalCoverage(blockIntervals, start, end);
+    coverage.performanceRevision = { valid: perfRevisionValid };
+    coverage.performanceDuplicates = { valid: !duplicatePerf, count: performance.duplicates.filter(at => at >= start && at <= end).length };
     if (coverage.node01SyncMsPerSecond.valid && nodeCalls > 0) metrics.node01SyncMsPerSecond = nodeSync / (nodeMs / 1000);
     if (coverage.gridOutputStageSyncMsPerCall.valid && blockCalls > 0) metrics.gridOutputStageSyncMsPerCall = blockSync / blockCalls;
-    coverage.cadenceP95Ms = { valid: cadence.length === polls.length && sampled(cadence, start, end, 20 * MIN) };
+    coverage.cadenceP95Ms = { valid: cadence.length === polls.length && sampled(cadence, start, end, 20 * MIN) &&
+        missingIntervals === 0 };
     if (coverage.cadenceP95Ms.valid) metrics.cadenceP95Ms = quantile(cadence.map(row => row.cadenceP95Ms), 0.95);
     const feedback = polls.map(row => ({ at: row.at, level: row.checks.find(check => check.id === 'setpoint')?.level }));
     const feedbackErrors = automations.rows.filter(row => within(row) && row.rule === 'grid_feedback');
-    coverage.setpointFeedbackFailures = { valid: !automations.malformed && !missing.some(item => /^automations[:/]/.test(item)) &&
+    coverage.setpointFeedbackFailures = { valid: !automations.malformed && !duplicateAutomations && revisionPollEvidenceValid &&
+        missingIntervals === 0 &&
+        !missing.some(item => /^automations[:/]/.test(item)) &&
         sampled(feedback, start, end, 20 * MIN) &&
         feedback.every(row => ['PASS', 'FAIL'].includes(row.level)) };
-    metrics.setpointFeedbackFailures = feedbackErrors.length + quick.filter(row => valid(row?.at) && within(row) &&
+    metrics.setpointFeedbackFailures = feedbackErrors.length + uniqueQuick.filter(row => valid(row?.at) && within(row) &&
         row.checks.some(check => check.id === 'setpoint' && check.level === 'FAIL')).length;
+    metrics.setpointFeedbackSuperseded = uniqueQuick.filter(row => within(row) &&
+        row.checks.some(check => check.id === 'setpoint' && check.reason === 'superseded')).length;
     const rss = rssEvidence(perf, start, end);
     coverage.sustainedRssGrowthBytes = { valid: rss.valid };
     if (rss.growth !== null) metrics.sustainedRssGrowthBytes = rss.growth;
@@ -115,12 +170,16 @@ function observe(files, quick, start, end, deploy, missing = []) {
     const overTierFraction = sampled(comparableGrid, start, end, 10 * MIN) ?
         comparableGrid.filter(row => Math.max(row.maxGridW, row.maxLoadW) > row.tierW).length / comparableGrid.length : null;
     const malformed = [invalidPerf && 'perf', invalidGrid && 'grid summary',
-        automations.malformed && 'automations'].filter(Boolean);
+        (automations.malformed || duplicateAutomations) && 'automations'].filter(Boolean);
     const flagChecks = polls.map(row => row.checks.find(check => check.id === 'flags')?.level);
     const failures = flagChecks.filter(level => level === 'FAIL').length;
     const flagCheckFailures = failures || (polls.length && flagChecks.every(level => level === 'PASS') ? 0 : null);
+    coverage.quickPolls = { valid: sampled(polls, start, end, 20 * MIN) && revisionPollEvidenceValid &&
+        duplicateCount === 0 && missingIntervals === 0,
+        missingIntervals, duplicates: duplicateCount };
     return { start, end, sha: deploy.sha, d: deploy.d, i: deploy.i, sampleTimes: perf.map(row => row.at), metrics, coverage, malformed,
-        revisionPollCount: polls.length, revisionPollEvidenceValid, flagCheckFailures,
+        revisionPollCount: polls.length, revisionPollEvidenceValid, duplicateQuickPollCount: coverage.quickPolls.duplicates,
+        missingQuickIntervals: missingIntervals, flagCheckFailures,
         callsPerSecond: coverage.node01SyncMsPerSecond.valid && nodeCalls > 0 ? nodeCalls / (nodeMs / 1000) : null, overTierFraction };
 }
 
@@ -137,11 +196,15 @@ function stampedBaseline(window, end) {
 
 function encodeFlagEvidence(window) {
     return Number.isSafeInteger(window?.revisionPollCount) && window.revisionPollCount > 0 &&
-        window.revisionPollEvidenceValid === true && window.flagCheckFailures === 0;
+        window.revisionPollEvidenceValid === true && window.flagCheckFailures === 0 &&
+        window.coverage?.quickPolls?.valid === true && window.missingQuickIntervals === 0 &&
+        window.duplicateQuickPollCount === 0;
 }
 
 function makeLedger({ files, report, quick, registry, baselines, evidence, end }) {
     const start = end - DAY;
+    const uniqueQuick = deduplicateQuick(quick);
+    const quickRows = uniqueQuick.rows;
     const confirmed = report.checks.find(check => check.id === 'revision')?.level === 'PASS';
     const journalHealthy = report.checks.find(check => check.id === 'flags')?.level === 'PASS';
     const deploy = report.deploy;
@@ -152,8 +215,8 @@ function makeLedger({ files, report, quick, registry, baselines, evidence, end }
     const feedbackFailures = records(files, /^automations\//, 't').rows.filter(row =>
         row.at >= feedbackStart && row.at <= report.at && row.rule === 'grid_feedback').length;
     const failureEvidence = feedbackFailures ? { metrics: { setpointFeedbackFailures: feedbackFailures } } : null;
-    const polls = windowValid ? quick.filter(row => row.at >= start && row.at <= end) : [];
-    const diagnosticPolls = quick.filter(row => valid(row?.at) && row.at >= feedbackStart && row.at <= end);
+    const polls = windowValid ? quickRows.filter(row => valid(row?.at) && row.at >= start && row.at <= end) : [];
+    const diagnosticPolls = quickRows.filter(row => valid(row?.at) && row.at >= feedbackStart && row.at <= end);
     const setpointPolls = diagnosticPolls.flatMap(row => {
         const check = row.checks.find(item => item.id === 'setpoint');
         if (!check) return [];
@@ -174,7 +237,8 @@ function makeLedger({ files, report, quick, registry, baselines, evidence, end }
         const changes = history.filter(entry => (entry.changedAt ?? entry.deployedAt) > start &&
             (entry.changedAt ?? entry.deployedAt) <= end);
         const cohort = !changes.length && typeof atStart?.enabled === 'boolean' ? atStart.enabled ? 'ON' : 'OFF' : null;
-        const consistent = !!cohort && sampled(polls, start, end, 20 * MIN) && polls.every(row =>
+        const consistent = !!cohort && window?.coverage.quickPolls.valid === true &&
+            sampled(polls, start, end, 20 * MIN) && polls.every(row =>
             row.applied?.sha === deploy.sha && row.applied?.d === deploy.d && row.applied?.i === deploy.i &&
             row.checks.find(check => check.id === 'revision')?.level === 'PASS' &&
             row.checks.find(check => check.id === 'flags')?.level === 'PASS' &&
@@ -189,7 +253,8 @@ function makeLedger({ files, report, quick, registry, baselines, evidence, end }
         const baseline = baselines[flag.id];
         const sameRevision = stampedBaseline(baseline, end) && baseline.sha === deploy?.sha && baseline.cohort === 'OFF';
         const baselineFlags = sameRevision && baseline.coverage?.flagStateEvidence?.valid === true &&
-            baseline.coverage.flagStateEvidence.cohort === 'OFF';
+            baseline.coverage.flagStateEvidence.cohort === 'OFF' && baseline.coverage?.quickPolls?.valid === true &&
+            baseline.missingQuickIntervals === 0 && baseline.duplicateQuickPollCount === 0;
         const match = sameRevision ? { ...baseline, sampleTimes: baselineFlags ? baseline.sampleTimes : [], coverage: { ...baseline.coverage,
             flagStateEvidence: { valid: baselineFlags } } } : null;
         const contract = flag.acceptance;
@@ -222,7 +287,10 @@ function makeLedger({ files, report, quick, registry, baselines, evidence, end }
     const candidate = /^d#\d+$/.test(deploy?.d) && Number(deploy.d.slice(2)) >= 313 && encodeFlagEvidence(window) ? window : null;
     const base = stampedBaseline(encode, end) && encode.d === 'd#312' && encode.sha !== deploy?.sha &&
         encodeFlagEvidence(encode) ? encode : null;
-    return { deploy, applied: report.applied, observation: { start, end }, feedbackFailures,
+    const supersededFeedbackCount = setpointPolls.filter(poll => poll.reason === 'superseded').length;
+    return { deploy, applied: report.applied, observation: { start, end }, feedbackFailures, supersededFeedbackCount,
+        duplicateQuickPollCount: uniqueQuick.duplicateTimes.filter(at => valid(at) && at >= start && at <= end).length,
+        missingQuickIntervals: missingQuickIntervals(polls, start, end),
         setpointPolls, setpointWarningsByReason, flagRows, gridLiveEncode: {
         id: 'PERF-GRIDLIVE-ENCODE', window, evidence: { ...evidence, baseline: base?.evidence ?? null }, thresholds: gridLiveChecks,
         checks: evaluateChecks(gridLiveChecks, candidate ?? (window && { ...window, sampleTimes: [] }), base),
@@ -231,4 +299,4 @@ function makeLedger({ files, report, quick, registry, baselines, evidence, end }
     } };
 }
 
-module.exports = { observe, makeLedger, rssEvidence };
+module.exports = { observe, makeLedger, rssEvidence, matchingPolls, missingQuickIntervals };

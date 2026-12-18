@@ -161,3 +161,33 @@ test('host CPU warns on three of five low-idle samples and ranks process deltas 
     assert.equal(record(8, 20).level, 'OK');
     assert.equal(record(10, 20), null);
 });
+
+test('host CPU counter gaps, resets, duplicate and stale samples clear the window without interpolation', () => {
+    const { recordGxCpu } = helper('gx-cpu-health.js', 'recordGxCpu');
+    const state = {};
+    const sample = (total, idle, timestamp) => recordGxCpu(state,
+        { total, idle, processes: new Map() }, timestamp);
+    assert.equal(sample(100, 50, at), null);
+    assert.equal(state.reason, 'baseline');
+    assert.equal(sample(100, 50, at + 1000), null);
+    assert.equal(state.reason, 'stale');
+    assert.equal(sample(110, 55, at + 1000), null);
+    assert.equal(state.reason, 'duplicate');
+    assert.equal(sample(120, 60, at + 2000).idlePct, 50);
+    assert.equal(state.samples.length, 1);
+    assert.equal(sample(5, 2, at + 3000), null);
+    assert.equal(state.reason, 'reset');
+    assert.deepEqual(state.samples, []);
+    assert.equal(sample(15, 9, at + 4000).idlePct, 70);
+    assert.equal(sample(25, 17, at + 100000), null);
+    assert.equal(state.reason, 'gap');
+    assert.deepEqual(state.samples, []);
+    assert.equal(sample(35, 24, at + 101000).idlePct, 70);
+});
+
+test('aggregate CPU parsing rejects negative and unsafe counters', () => {
+    const { gxCpuCounters } = helper('gx-cpu-health.js', 'gxCpuCounters');
+    for (const raw of ['cpu 1 0 0 -1', `cpu ${Number.MAX_SAFE_INTEGER} 1 0 0`, 'cpu 1 0']) {
+        assert.throws(() => gxCpuCounters(raw), /CPU counter/);
+    }
+});

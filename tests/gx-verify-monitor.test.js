@@ -173,7 +173,7 @@ test('fake SSH and GitHub artifacts: read-only quick checks, daily archive and s
     capture = fixture();
     const daily = monitor('daily', config, run, at);
     assert.equal(daily.code, 2);
-    assert.equal(daily.report.health.status, 'PASS');
+    assert.equal(daily.report.health.status, 'WARN');
     assert.equal(daily.report.acceptance.status, 'INCONCLUSIVE');
     assert.equal(daily.report.status, 'INCONCLUSIVE');
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'daily.json'))).exitCode, 2);
@@ -181,8 +181,9 @@ test('fake SSH and GitHub artifacts: read-only quick checks, daily archive and s
     assert.equal(daily.ledger.flagRows[0].deployedOff, true);
     assert.equal(daily.ledger.flagRows[0].checks.status, 'INCONCLUSIVE');
     assert.ok(fs.existsSync(path.join(dir, daily.ledger.flagRows[0].evidence.archive, 'feature-flags.jsonl')));
+    assert.match(daily.text, /WARN archived-intervals: 96 quick capture intervals missing/);
     assert.match(messages.at(-1).text, /Node-RED errors:/);
-    assert.match(messages.at(-1).text, /Health: PASS\nAcceptance: INCONCLUSIVE/);
+    assert.match(messages.at(-1).text, /Health: WARN\nAcceptance: INCONCLUSIVE/);
     assert.match(messages.at(-1).text, /Setpoint warnings: none/);
     assert.match(messages.at(-1).subject, /INCONCLUSIVE$/);
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'ledger.json'))).deploy.id, 20);
@@ -210,6 +211,7 @@ test('fake SSH and GitHub artifacts: read-only quick checks, daily archive and s
     const afterStartupOutage = monitor('daily', config, run, at);
     assert.equal(afterStartupOutage.code, 2);
     assert.match(afterStartupOutage.text, /WARN archived-capture: 1 quick captures unavailable/);
+    assert.match(afterStartupOutage.text, /WARN archived-intervals: 96 quick capture intervals missing/);
     assert.doesNotMatch(afterStartupOutage.text, /FAIL archived-health/);
     f(startupPoll, { at: at - MIN, status: 'FAIL', error: { phase: 'read-only GX capture' }, checks: [
         { id: 'monitor', level: 'FAIL', detail: 'read-only GX capture failed' },
@@ -221,8 +223,7 @@ test('fake SSH and GitHub artifacts: read-only quick checks, daily archive and s
     assert.match(afterBmsFault.text, /FAIL archived-health: Failed checks in the daily window: bms-driver/);
     const covered = fixture();
     const logFile = 'node-red/current';
-    covered.files[logFile] = encode(Buffer.from(covered.files[logFile], 'base64').toString() +
-        log(at, '[error] controller lost state; coverage unknown'));
+    covered.files[logFile] = encode(log(at, '[error] controller lost state; coverage unknown'));
     const coveredReport = quickReport(covered, deploy);
     assert.match(coveredReport.checks.find(row => row.id === 'node-log').detail, /coverage unknown$/);
     const legacyPoll = path.join(dir, 'quick', `${at - 2 * MIN}.json`);
@@ -237,8 +238,8 @@ test('fake SSH and GitHub artifacts: read-only quick checks, daily archive and s
     fs.unlinkSync(startupPoll);
     capture.at++;
     const afterLegacyLog = monitor('daily', config, run, at);
-    assert.equal(afterLegacyLog.code, 2);
-    assert.doesNotMatch(afterLegacyLog.text, /FAIL archived-health/);
+    assert.equal(afterLegacyLog.code, 1);
+    assert.match(afterLegacyLog.text, /FAIL archived-health: Failed checks in the daily window: node-log/);
     fs.unlinkSync(legacyPoll);
     for (let offset = 0; offset < 4; offset++) fs.unlinkSync(path.join(dir, 'quick', `${capture.at - offset}.json`));
     capture = fixture(true);
@@ -247,10 +248,10 @@ test('fake SSH and GitHub artifacts: read-only quick checks, daily archive and s
     capture.files['perf-2026-12-14.jsonl'] = encode('{"at":');
     const acceptanceFail = monitor('daily', config, run, at);
     assert.equal(acceptanceFail.code, 1);
-    assert.equal(acceptanceFail.report.health.status, 'PASS');
+    assert.equal(acceptanceFail.report.health.status, 'WARN');
     assert.equal(acceptanceFail.report.acceptance.status, 'FAIL');
     assert.equal(acceptanceFail.report.status, 'FAIL');
-    assert.match(messages.at(-1).text, /Health: PASS\nAcceptance: FAIL/);
+    assert.match(messages.at(-1).text, /Health: WARN\nAcceptance: FAIL/);
     assert.match(messages.at(-1).subject, /FAIL$/);
     capture = fixture(true);
     capture.at += 2;
@@ -282,7 +283,7 @@ test('fake SSH and GitHub artifacts: read-only quick checks, daily archive and s
     capture.at += 5;
     const unavailableBaseline = monitor('daily', { ...config, baselineReports: { [flag]: badBaseline } }, run, at);
     assert.equal(unavailableBaseline.code, 2);
-    assert.equal(unavailableBaseline.report.health.status, 'PASS');
+    assert.equal(unavailableBaseline.report.health.status, 'WARN');
     assert.equal(unavailableBaseline.report.acceptance.status, 'INCONCLUSIVE');
     const lateApply = start + HOUR;
     const cache = path.join(dir, 'applied-run.json');
@@ -451,10 +452,15 @@ test('ledger evaluates an ON window only against matching measured OFF evidence'
     assert.equal(unrelatedOnly.window.flagCheckFailures, null);
     assert.equal(unrelatedOnly.checks.status, 'INCONCLUSIVE');
     const mixed = makeLedger({ ...args, quick: [...quick.slice(0, 42), unrelatedPoll, ...quick.slice(42)], baselines }).gridLiveEncode;
-    assert.equal(mixed.window.revisionPollCount, quick.length);
+    assert.equal(mixed.window.revisionPollCount, quick.length - 1);
+    assert.equal(mixed.window.duplicateQuickPollCount, 1);
     assert.equal(mixed.window.flagCheckFailures, 0);
     assert.equal(mixed.window.revisionPollEvidenceValid, false);
     assert.equal(mixed.checks.status, 'INCONCLUSIVE');
+    const duplicate = makeLedger({ ...args, quick: [...quick, quick[42]], baselines }).gridLiveEncode;
+    assert.equal(duplicate.window.duplicateQuickPollCount, 1);
+    assert.equal(duplicate.window.revisionPollEvidenceValid, false);
+    assert.equal(duplicate.checks.status, 'INCONCLUSIVE');
     assert.equal(ledger.flagRows[0].enabled, true);
     const broken = makeLedger({ ...args, quick: quick.slice(10), baselines: { [flag]: baseline } });
     assert.equal(broken.flagRows[0].checks.status, 'INCONCLUSIVE');
@@ -528,6 +534,16 @@ test('ledger evaluates an ON window only against matching measured OFF evidence'
         'perf-2026-12-14.jsonl': Buffer.from(jsonl(perf)) } });
     assert.equal(gapped.flagRows[0].window.coverage.gridOutputStageSyncMsPerCall.largestGapMs, 20 * MIN);
     assert.equal(gapped.flagRows[0].checks.status, 'INCONCLUSIVE');
+    const mixedRevisionPerf = perf.map((row, index) => index === 40 ?
+        { ...row, sha: 'c'.repeat(40), d: deploy.d, i: deploy.i } : row);
+    const mixedRevision = makeLedger({ ...args, baselines, files: { ...files,
+        'perf-2026-12-14.jsonl': Buffer.from(jsonl(mixedRevisionPerf)) } }).gridLiveEncode;
+    assert.equal(mixedRevision.window.coverage.performanceRevision.valid, false);
+    assert.equal(mixedRevision.checks.status, 'INCONCLUSIVE');
+    const duplicatePerf = makeLedger({ ...args, baselines, files: { ...files,
+        'perf-2026-12-14.jsonl': Buffer.from(jsonl([...perf, perf[40]])) } }).gridLiveEncode;
+    assert.equal(duplicatePerf.window.coverage.performanceDuplicates.valid, false);
+    assert.equal(duplicatePerf.checks.status, 'INCONCLUSIVE');
     const gappedBaseline = { ...baseline, coverage: { ...gapped.flagRows[0].window.coverage,
         flagStateEvidence: baseline.coverage.flagStateEvidence } };
     assert.equal(makeLedger({ ...args, baselines: { [flag]: gappedBaseline } }).flagRows[0].checks.status, 'INCONCLUSIVE');
@@ -560,6 +576,63 @@ test('rotated coverage cannot hide a missing recent record in the current log', 
         assert.equal(logs.level, 'WARN');
         assert.match(logs.detail, /coverage unknown/);
     }
+});
+
+test('overlapping rotation evidence is deduplicated while observed errors remain failures', () => {
+    const capture = fixture();
+    const repeated = log(deploy.at, '[info] Started flows') + log(at - MIN, '[error] synthetic controller failure');
+    capture.files['node-red/@400000000000000000000000.s'] = encode(repeated);
+    capture.files['node-red/current'] = encode(repeated);
+    const oldDuplicateCount = repeated.split('\n').filter(line => /\[error\]/.test(line)).length * 2;
+    const report = quickReport(capture, deploy);
+    const check = report.checks.find(row => row.id === 'node-log');
+    assert.equal(oldDuplicateCount, 2, 'old replay counted the overlapping error twice');
+    assert.equal(check.level, 'FAIL');
+    assert.match(check.detail, /^1 errors,/);
+    assert.match(check.detail, /2 duplicate log lines removed/);
+
+    capture.files = { 'node-red/current': encode(log(at - MIN, '[error] synthetic controller failure')) };
+    const oldCoverage = at - MIN <= deploy.at;
+    const oldLevel = oldCoverage && oldDuplicateCount ? 'FAIL' : 'WARN';
+    const partial = quickReport(capture, deploy).checks.find(row => row.id === 'node-log');
+    assert.equal(oldLevel, 'WARN', 'previous verdict discounted errors when coverage was unknown');
+    assert.equal(partial.level, 'FAIL', 'new verdict preserves a genuine error despite unknown coverage');
+    assert.match(partial.detail, /coverage unknown/);
+});
+
+test('CPU diagnostics distinguish elevated load, unavailable counters and stale counters', () => {
+    const check = capture => quickReport(capture, deploy).checks.find(row => row.id === 'cpu');
+    const row = capture => {
+        const name = 'perf-2026-12-15.jsonl';
+        const perf = JSON.parse(Buffer.from(capture.files[name], 'base64').toString());
+        return { name, perf };
+    };
+    const unavailable = fixture();
+    const unavailablePerf = row(unavailable);
+    unavailablePerf.perf.cpu = null;
+    unavailable.files[unavailablePerf.name] = encode(JSON.stringify(unavailablePerf.perf));
+    assert.equal(check(unavailable).reason, 'unavailable');
+
+    const stale = fixture();
+    const stalePerf = row(stale);
+    stalePerf.perf.cpu.at = at - 16 * MIN;
+    stale.files[stalePerf.name] = encode(JSON.stringify(stalePerf.perf));
+    assert.equal(check(stale).reason, 'stale');
+
+    const elevated = fixture();
+    elevated.runtime.loadPerCore = 1;
+    const cpuLoad = quickReport(elevated, deploy).checks.find(item => item.id === 'cpu-load');
+    assert.equal(cpuLoad.level, 'WARN');
+    assert.equal(cpuLoad.reason, 'elevated');
+    assert.equal(check(elevated).level, 'PASS');
+});
+
+test('daily evidence counts missing capture intervals instead of inferring a complete window', () => {
+    const { missingQuickIntervals } = require('../tools/gx/verify-ledger');
+    const quick = Array.from({ length: 97 }, (_, index) => ({ at: start + index * 15 * MIN }));
+    assert.equal(missingQuickIntervals(quick, start, end), 0);
+    assert.equal(missingQuickIntervals(quick.filter((_, index) => index !== 48), start, end), 1);
+    assert.equal(missingQuickIntervals([], start, end), 96);
 });
 
 test('a rotated listing or replaced current inode during collection invalidates log coverage', () => {
@@ -672,15 +745,16 @@ test('setpoint evidence needs a fresh post-apply write and a later sampled read-
     }
 });
 
-test('unknown log coverage reports errors without failing and redacts previews', () => {
+test('unknown log coverage preserves observed failures and redacts previews', () => {
     const capture = fixture();
     capture.files['node-red/current'] = encode(log(at - MIN, '[error] controller token=synthetic-secret'));
     const report = quickReport(capture, { ...deploy, at: at + MIN });
     assert.equal(report.checks.find(check => check.id === 'revision').level, 'WARN');
     const check = report.checks.find(check => check.id === 'node-log');
-    assert.equal(check.level, 'WARN');
+    assert.equal(check.level, 'FAIL');
     assert.match(check.detail, /coverage unknown.*controller token=\[redacted\]/);
     assert.doesNotMatch(check.detail, /synthetic-secret/);
+    assert.equal(report.status, 'FAIL');
 });
 
 test('verified logs warn on SA1 connectivity errors but fail on unrelated errors', () => {
@@ -941,6 +1015,9 @@ test('ledger retains setpoint poll reasons and counts warning reasons with legac
         { at: start + 60 * MIN, level: 'WARN', reason: 'unknown' }
     ]);
     assert.deepEqual(ledger.setpointWarningsByReason, { pending: 1, superseded: 1, unknown: 2 });
+    assert.equal(ledger.supersededFeedbackCount, 1);
+    assert.equal(ledger.gridLiveEncode.window.metrics.setpointFeedbackFailures, 0);
+    assert.equal(ledger.gridLiveEncode.window.metrics.setpointFeedbackSuperseded, 1);
 });
 
 test('ledger retains post-apply setpoint warnings when the deployment leaves only a partial observation window', () => {
