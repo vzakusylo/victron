@@ -187,6 +187,14 @@ test('hp-local-sensor-retry OFF skips PIR metadata lookup for unrelated devices'
         devices: { unrelated: { dps: { '1': null } } } });
     assert.equal(tool.output()[0].kind, 'start');
     assert.equal(tool.output().some(line => line.kind === 'error'), false);
+
+    assert.throws(() => localSensorTool(t, [], { enabled: false, autoBeacon: false,
+        devices: { eligible: { battery: true, key: 'fixture-key', dps: { '1': null } } } }),
+    error => error.name === 'TypeError' && /Cannot read properties of null/.test(error.message),
+    'OFF retains master behavior for an eligible device with a null DP descriptor');
+    const enabled = localSensorTool(t, [], { enabled: true, autoBeacon: false,
+        devices: { eligible: { battery: true, key: 'fixture-key', dps: { '1': null } } } });
+    assert.equal(enabled.output()[0].kind, 'start', 'ON safely ignores malformed descriptors');
 });
 
 function reading(id, t, fields = {}) {
@@ -487,6 +495,36 @@ test('Node 46 revalidates an in-flight OFF-reader temperature after the flag tur
     assert.equal(state.flow.get('heatPump').plate.lastTempAt, zeroAt);
     assert.equal(local.run({ topic: 'local', payload: error }, { now: NOW + 3 }).warnings.length, 1,
         'a valid raw zero temperature clears and re-arms the warning');
+});
+
+test('Node 46 rejects invalid reported DP 1 after OFF-to-ON while keeping battery-only reports', async t => {
+    const oldReader = localSensorTool(t, [{ get: () => ({ dps: { '1': 'bad', '2': '50' } }) }], {
+        id: PLATE, enabled: false
+    });
+    await oldReader.advance(500);
+    const legacy = oldReader.output().find(line => line.kind === 'reading' && !line.cached);
+    assert.ok(legacy);
+    assert.equal(legacy.temp, null);
+    assert.equal(legacy.reportedDps['1'], 'bad');
+
+    const local = loadLocalNode(false);
+    const baselineAt = NOW - 1000;
+    const baseline = local.run({ topic: 'local', payload: reading(PLATE, baselineAt, { temp: 23 }) }, { now: baselineAt });
+    assert.equal(baseline.result[0][0].payload.data.dps.temp, 23);
+    assert.equal(local.flow.get('localSensors').plate, baselineAt);
+
+    local.global.set('featureFlags', { 'hp-local-sensor-retry': { enabled: true } });
+    const rejected = local.run({ topic: 'local', payload: JSON.stringify(legacy) + '\n' }, { now: legacy.t });
+    assert.equal(rejected.result, null, 'invalid DP 1 is rejected even though OFF decoded temp as null');
+    assert.equal(local.flow.get('localSensors').plate, baselineAt);
+
+    const batteryAt = legacy.t + 1;
+    const batteryOnly = { kind: 'reading', id: PLATE, role: 'plate', t: batteryAt, temp: null,
+        reportedDps: { '2': 'high' }, cached: false };
+    const accepted = local.run({ topic: 'local', payload: JSON.stringify(batteryOnly) + '\n' }, { now: batteryAt });
+    assert.equal(accepted.result[0][0].payload.data.dps.temp, undefined,
+        'a report without DP 1 is not rejected by the temperature validator');
+    assert.equal(local.flow.get('localSensors').plate, batteryAt);
 });
 
 test('invalid PIR follow-ups cancel completion and preserve collection for a later valid state', async t => {

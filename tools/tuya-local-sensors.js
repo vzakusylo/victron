@@ -154,7 +154,9 @@ for (const id of Object.keys(ALL)) {
     const device = ALL[id];
     if (!keys[id] && device.battery && device.key) {
         const dps = device.dps || {};
-        const pirDp = Object.keys(dps).find((dp) => dps[dp]?.code === 'pir_state');
+        const pirDp = HP_SENSOR_RETRY_ENABLED
+            ? Object.keys(dps).find((dp) => dps[dp]?.code === 'pir_state')
+            : Object.keys(ALL[id].dps || {}).find((dp) => ALL[id].dps[dp].code === 'pir_state');
         keys[id] = { role: 'dev', key: device.key, name: device.name, ip: device.ip, version: device.version,
             pirDp, ...(HP_SENSOR_RETRY_ENABLED ? { dps } : {}) };
     }

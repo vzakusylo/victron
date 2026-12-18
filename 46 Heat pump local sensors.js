@@ -130,9 +130,12 @@ for (const ln of lines) {
             continue;
         }
     }
-    if (HP_SENSOR_RETRY_ENABLED && !j.cached && j.temp !== null && j.temp !== undefined) {
+    if (HP_SENSOR_RETRY_ENABLED && !j.cached && j.reportedDps &&
+        typeof j.reportedDps === 'object' && !Array.isArray(j.reportedDps) &&
+        Object.hasOwn(j.reportedDps, '1')) {
         const decoded = rawTemperatureFromDps(j.reportedDps);
-        if (decoded === null || decoded === undefined || typeof j.temp !== 'number' || !Number.isFinite(j.temp) || j.temp !== decoded) {
+        if (decoded === null || decoded === undefined || j.temp !== null && j.temp !== undefined &&
+            (typeof j.temp !== 'number' || !Number.isFinite(j.temp) || j.temp !== decoded)) {
             node.warn('Heat pump local sensors: live temperature does not match raw DP');
             continue;
         }
