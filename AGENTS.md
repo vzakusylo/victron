@@ -1,8 +1,9 @@
 # AGENTS.md
 
 All coding agents (Claude Code, GitHub Copilot, others) follow [CLAUDE.md](CLAUDE.md): structure, commands and rules.
-Copilot-specific rules: [.github/copilot-instructions.md](.github/copilot-instructions.md). Tasks and progress:
-[BACKLOG.md](BACKLOG.md) only.
+Copilot-specific rules are in [.github/copilot-instructions.md](.github/copilot-instructions.md).
+
+Follow the [coordination protocol](https://github.com/vzakusylo/victron-private/blob/main/planning/coordination/protocol.md). Before starting work here, the task owner must commit and push the ACTIVE assignment to the [private backlog](https://github.com/vzakusylo/victron-private/blob/main/BACKLOG.md) and verify it on remote main. Workers confirm the claim directly or through the owner. Report changes to that owner. Keep assignments and evidence private.
 
 See [Development and rollout](docs/dev-process.md) for the end-to-end process.
 

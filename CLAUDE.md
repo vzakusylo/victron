@@ -6,18 +6,19 @@ tools, tests and docs. `camera-ai/` is a separate project with its own README an
 
 ## Start of every session (before any work)
 
+Follow the [coordination protocol](https://github.com/vzakusylo/victron-private/blob/main/planning/coordination/protocol.md). Before starting work here, the task owner must commit and push the ACTIVE assignment to the [private backlog](https://github.com/vzakusylo/victron-private/blob/main/BACKLOG.md) and verify it on remote main. Workers confirm the claim directly or through the owner. Report changes to that owner. Keep assignments and evidence private.
+
 See [Development and rollout](docs/dev-process.md) for the end-to-end process.
 
 1. `git fetch origin`; master tip and `d#` / `i#` (`node tools/flows.js version`); what the GX runs (last Deploy GX code run).
 2. Open PRs and checks: `gh pr list --state open`, `gh pr checks <N>`.
-3. **Herdr**: `herdr status` → `running`, else start `herdr` in its own terminal tab via `run_in_terminal` so Claude can `read_terminal` it (never restart a running server
-   without the owner). `herdr agent list`, then `read` every worker.
-4. `BACKLOG.md`: in progress / next. Then tell the owner in a few lines what is running.
+3. From a managed Herdr session, check assigned workers only. Otherwise use the coordinator for a short status delta.
+4. Report blockers and changed decisions. Avoid repeated logs and duplicate polling.
 
 Full rules (from Claude's memory and the owner's decisions): **[docs/claude-operating-guide.md](docs/claude-operating-guide.md)**.
 **Self-improvement:** when the process costs time or fails, fix it, then update the rule (this file, the guide,
 `docs/agent-workflow.md`, `.github/copilot-instructions.md`, a skill or memory) in the same session and add a line to
-**[docs/agent-process-log.md](docs/agent-process-log.md)**, the dated log of what is going on.
+the [private operations log](https://github.com/vzakusylo/victron-private/blob/main/planning/coordination/operations.md) through the assigned owner.
 
 ## Where things are
 
@@ -37,7 +38,7 @@ Full rules (from Claude's memory and the owner's decisions): **[docs/claude-oper
 | `.github/workflows/` | `check`, `pr-tests`, `test-gx` (scenarios), `claude-code-review`, `deploy-gx-code`, `deploy-victron` |
 | `config/` | Device configs and install notes (serialbattery, MultiPlus) |
 | `docs/` | How things work (design, deploy, Test GX). `docs/archive/` = old handoffs, read only |
-| `BACKLOG.md` | **The one file for tasks, plans, test plans, open PRs, deploy state and progress** |
+| [private backlog](https://github.com/vzakusylo/victron-private/blob/main/BACKLOG.md) | Active assignments, status and links to briefs, plans and checks |
 
 Big nodes: `40 Heat pump automations.js` (header, state, load, ui, tick; the parts are in `lib/heat-pump/`: `curves`,
 `heating-decide`, `dhw-helpers`, `dhw-tick`, `heating-tick`, `kick`) and `01 Battery + Grid Controller.js` (main flow;
@@ -72,8 +73,7 @@ node tools/test-gx/run-scenarios.js --file heating-review.yml   # scenarios of o
    `scenarios`. Never push to `master` directly; merge commits. **One open PR at a time:**
    rebase the branch on `origin/master` right before opening its PR (force-with-lease only for that); see the
    operating guide §2a.
-4. **Tasks live only in `BACKLOG.md`:** add the task before the branch, set "in progress" with branch / PR, move to Done
-   with PR and `d#` in the same PR as the work.
+4. Only the task owner writes private status. Record acceptance and required live checks before DONE.
 5. **Deploys:** a green Test GX run on a master push deploys that commit to the live GX automatically
    (`deploy-gx-code.yml`, env `victron-gx-auto`). Manual: Actions → Deploy GX code, dry run then apply, owner approval.
    The whole-flow deploy stops on drift from the recorded common Git baseline. Review field names with

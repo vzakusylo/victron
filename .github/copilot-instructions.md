@@ -8,12 +8,9 @@ At the start of a new large or cross-cutting task in this repository, tell the u
 - Still never, without an explicit owner request in the task text: push to `master`, access or deploy to the live GX, read the real GX backup or secrets, remove a Docker data volume, delete a remote branch.
 - Real backups, substitution maps and keys stay outside the repository and the Docker image.
 
-# Tasks, plans and progress: one file
+# Private coordination
 
-`BACKLOG.md` is the only place for tasks, plans, test plans (unit, Test GX, e2e), open PRs, deploy state and progress.
-Do not create other task or plan files. In the same PR as the work: add the task if it is new, set it to
-"in progress" with the branch / PR when you start, and move it to Done with the PR number and `d#` when you finish.
-Findings of an investigation go into the task's row or a sub-section of `BACKLOG.md`.
+Follow the [coordination protocol](https://github.com/vzakusylo/victron-private/blob/main/planning/coordination/protocol.md). Before starting work here, the task owner must commit and push the ACTIVE assignment to the [private backlog](https://github.com/vzakusylo/victron-private/blob/main/BACKLOG.md) and verify it on remote main. Workers confirm the claim directly or through the owner. Report changes to that owner. Keep assignments and evidence private.
 
 # Workflow with the reviewer
 

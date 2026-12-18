@@ -1,6 +1,6 @@
 # Development and rollout
 
-1. Track the task, acceptance criteria, test plan and progress in `BACKLOG.md`, the single source of truth. Claude plans the change and writes the brief; a Herdr worker implements it on a dedicated branch and worktree.
+1. Follow the [coordination protocol](https://github.com/vzakusylo/victron-private/blob/main/planning/coordination/protocol.md). Before starting work here, the task owner must commit and push the ACTIVE assignment to the [private backlog](https://github.com/vzakusylo/victron-private/blob/main/BACKLOG.md) and verify it on remote main. Workers confirm the claim directly or through the owner. Report changes to that owner. Keep assignments and evidence private.
 2. Claude reviews the diff. Run Astra review rounds until APPROVE, addressing findings between rounds. Keep only one PR open at a time; while another PR is active, keep work on its own branch.
 3. Before opening the PR, fetch and rebase on current `origin/master`. Regenerate flows with `node tools/flows.js sync` for node changes (one `d#` bump), and bump `i#` once for infrastructure changes. Run the flow and infrastructure checks and unit tests. CI runs the required checks and Test GX scenarios. Address review feedback and resolve all threads before enabling merge-commit auto-merge.
 4. A green Test GX run on master triggers automatic GX deployment. Verify the successful apply run and applied SHA and versions; neither a merge nor a skipped deploy is proof of deployment. Ship new behavior behind a registered flag that defaults OFF.

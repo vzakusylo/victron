@@ -60,7 +60,7 @@ This page is the single description of the Claude / Copilot loop. It does not re
 | Document | What it owns |
 |---|---|
 | [Herdr workflow guide](herdr-workflow.md) | How to organize any project over Herdr |
-| [`BACKLOG.md`](../BACKLOG.md) | **All tasks, plans, test plans, open PRs, deploy state and progress** (the one task file) |
+| [private backlog](https://github.com/vzakusylo/victron-private/blob/main/BACKLOG.md) | Assignments and progress. One writer per task. |
 | [`.github/copilot-instructions.md`](../.github/copilot-instructions.md) | Copilot's kickoff rule, Test GX access-scope checklist, short version of the rules below and the report template |
 | [Development & deployment](development.md) | `NN *.js` ↔ `flows.json` sync, `d#` version, checks before a deploy |
 | [Test GX](test-gx.md) | Test GX build, emulator API, Known limitations |
@@ -141,7 +141,7 @@ Branch: <where to work>, <where to commit>, <when to open the PR>, <next branch>
 
 - **Latest master first:** every new task starts with `git fetch origin` and `git switch -c <branch> origin/master`
   (also in a reused worker worktree); never on a stale `master` or the previous task's branch. Briefs say it as step 1.
-- **Conflict check** before every new task and every push: no file / area overlap with open PRs, Herdr worker branches, queued briefs and BACKLOG "in progress"; shared counters (`d#`, `i#`, BACKLOG) only with a merge of master + re-bump; else queue it. Details: `docs/claude-operating-guide.md` §2a.
+- **Conflict check** before every new task and every push: no file / area overlap with open PRs, Herdr worker branches, queued briefs and private ACTIVE assignments; shared counters (`d#`, `i#`) only with a merge of master + re-bump; else queue it. Details: `docs/claude-operating-guide.md` §2a.
 
 1. **One open PR at a time.** Branches may be built in parallel, but a PR opens only when no other PR is open. Right before opening it:
    - rebase on the latest `origin/master`;
@@ -166,9 +166,7 @@ Branch: <where to work>, <where to commit>, <when to open the PR>, <next branch>
 7. Live-GX access, deleting remote branches and removing Docker data volumes need an explicit owner request. Never push directly to `master`. Local Test GX calls (`/set`, `/fail`, `/reset`) within the assigned task do not require a separate request.
 8. Repository code, docs and commits are in English.
 9. Keep reports short: branch, SHA, PR, `d#` and `i#`, test count, what was not checked.
-10. Tasks and plans live only in [`BACKLOG.md`](../BACKLOG.md): a new task is added there before its branch, set to
-    "in progress" with the branch / PR when work starts, and moved to Done with the PR and `d#` in the same PR as the
-    work. No other task or plan files.
+10. Follow the [coordination protocol](https://github.com/vzakusylo/victron-private/blob/main/planning/coordination/protocol.md). Before starting work here, the task owner must commit and push the ACTIVE assignment to the [private backlog](https://github.com/vzakusylo/victron-private/blob/main/BACKLOG.md) and verify it on remote main. Workers confirm the claim directly or through the owner. Report changes to that owner. Keep assignments and evidence private.
 11. Infrastructure changes (paths listed in [`CLAUDE.md`](../CLAUDE.md)) bump `i#` once per PR:
     `node tools/infra-version.js bump "Short description"` and `node tools/infra-version.js check`.
     Only flow changes bump `d#`; a PR affecting both scopes bumps both counters. Pure docs and backlog need neither.

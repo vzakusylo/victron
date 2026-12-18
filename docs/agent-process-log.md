@@ -1,10 +1,10 @@
 # Agent process log
 
-One line per process event: agents started / stopped, rules changed, incidents, decisions. Newest first.
-Tasks themselves are tracked in `BACKLOG.md`; heat pump work in `docs/heat-pump-work-log.md`.
+Historical process events follow. Use the [private backlog](https://github.com/vzakusylo/victron-private/blob/main/BACKLOG.md) for new decisions and operations.
 
 | Date (UTC) | Event | Change / outcome |
 |---|---|---|
+| 2026-12-18 | Coordination v1 | Private assignments precede public work. The task owner records status. |
 | 2026-12-07 | Herdr workers can request help and get status prompts | The loop reports new `NEED-CLAUDE:` lines and asks quiet workers for status. Workers enable auto-merge after the review gate; the loop is the fallback. |
 | 2026-12-01 | The Herdr watch loop was run by hand for #216–#219, nudging idle workers until each PR merged | Recorded the owner rule and added `tools/herdr/watch-worker.ps1`. |
 | 2026-11-25 | Copilot worker model and reasoning effort are selected by task tier | Checked in the Herdr launcher and tier definitions; documented low effort by default, overrides, and the startup model check in #190. |
