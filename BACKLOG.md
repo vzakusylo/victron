@@ -240,6 +240,8 @@ Do not count this poll as healthy baseline time. No P0-04 activation.
 
 **Dec 18 11:15 UTC · P0-03 half-day review.** Of 50 reports showing b7c03ab6 applied, exclude the first for revision failure. The other 49 matched the deployment with timing OFF. Setpoints passed 50/50, but all 50 reports warned on node-log, 38 on cpu-load and 2 on cpu. No healthy OFF window yet. Daily FAIL and latest quick INCONCLUSIVE. GX journal confirms OFF. P0-04 has zero verified ON seconds.
 
+**Dec 18 · In progress on codex/p003-health.** Diagnose rotating Node-RED logs, plate sensor no-data events and missing CPU counters. Preserve genuine load warnings and require fresh evidence before P0-04.
+
 **Current owner · Codex.** Verify fresh capture coverage with a complete daily ledger.
 Keep a continuous stable revision and flag history. Check all setpoint reasons, controller
 timing, load, device logs, RSS and journal integrity. No retroactive passes or overrides.
