@@ -56,6 +56,18 @@ function quickHistory(dir, start, end) {
         });
 }
 
+function archivedWarnings(quick) {
+    const counts = new Map();
+    const eligible = new Set(['node-log', 'cpu', 'cpu-load']);
+    for (const row of quick) for (const check of row.checks) {
+        if (check.level !== 'WARN' || !eligible.has(check.id)) continue;
+        const reason = /^[a-z-]{1,32}$/.test(check.reason || '') ? check.reason : 'warning';
+        const key = `${check.id}:${reason}`;
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return [...counts].sort(([a], [b]) => a.localeCompare(b));
+}
+
 function baselineWindows(config) {
     const windows = Object.create(null);
     const unavailable = Object.create(null);
@@ -145,10 +157,14 @@ function monitor(mode, config, run = execFileSync, now) {
             const evidence = { apply: deploy?.url ?? null, archive: path.relative(dir, archive), files: Object.keys(files).sort(),
                 quick: path.relative(dir, quickDir), missing: capture.unavailable, baselinesUnavailable: baselines.unavailable };
             const ledgerFile = path.join(archive, 'ledger.json');
-            const quick = quickHistory(quickDir, end - DAY, capture.at);
+            const quick = quickHistory(quickDir, end - DAY, end);
             const failed = [...new Set(quick.flatMap(row => row.checks.filter(check => check.level === 'FAIL').map(check => check.id)))];
             if (failed.length) report = { ...report, status: 'FAIL', checks: [...report.checks,
                 { id: 'archived-health', level: 'FAIL', detail: `Failed checks in the daily window: ${failed.join(', ')}` }] };
+            const warnings = archivedWarnings(quick);
+            if (warnings.length) report = { ...report, status: report.status === 'FAIL' ? 'FAIL' : 'WARN',
+                checks: [...report.checks, { id: 'archived-evidence', level: 'WARN',
+                    detail: `Archived diagnostic warnings: ${warnings.map(([reason, count]) => `${reason}=${count}`).join(', ')}` }] };
             const missed = quick.filter(row => row.error?.phase === 'read-only GX capture').length;
             const missingIntervals = missingQuickIntervals(quick, end - DAY, end);
             if (missed || missingIntervals) report = { ...report, status: failed.length || report.status === 'FAIL' ? 'FAIL' : 'WARN',
@@ -223,4 +239,4 @@ if (require.main === module) {
     }
 }
 
-module.exports = { monitor };
+module.exports = { monitor, quickHistory, archivedWarnings };

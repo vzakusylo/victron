@@ -45,7 +45,7 @@ function deduplicateQuick(quick) {
 }
 function missingQuickIntervals(rows, start, end) {
     const interval = 15 * MIN;
-    const times = [...new Set(rows.filter(row => valid(row?.at) && row.at >= start && row.at <= end + interval / 2 &&
+    const times = [...new Set(rows.filter(row => valid(row?.at) && row.at >= start && row.at <= end &&
         row.error?.phase !== 'read-only GX capture' && !row.checks?.some(check => check.id === 'revision' &&
             check.level === 'WARN' && /^(?:Malformed|Unreadable) quick report$/.test(check.detail)))
         .map(row => row.at))].sort((a, b) => a - b);

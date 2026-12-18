@@ -22,14 +22,16 @@ const cpu = __perfProcess.gxCpuHealth ??= {};
 if (typeof fs.promises?.readdir === 'function' && !cpu.pending && (cpu.at === undefined || now - cpu.at >= 60000)) {
     cpu.at = now;
     cpu.pending = true;
+    cpu.pendingAt = now;
     readGxCpu(fs.promises).then(counters => {
-        cpu.result = recordGxCpu(cpu, counters, now);
+        cpu.result = recordGxCpu(cpu, counters, Date.now());
     }, error => {
         cpu.result = null;
         cpu.previous = undefined;
         cpu.samples = [];
+        cpu.reason = 'unavailable';
         node.warn('CPU health sample unavailable: ' + (error.code || error.name));
-    }).finally(() => { cpu.pending = false; });
+    }).finally(() => { cpu.pending = false; cpu.pendingAt = undefined; });
 }
 let storage = state.storage;
 if (!storage || now - storage.at >= 600000) {
@@ -97,7 +99,14 @@ const perf = {
     sizes: state.sizes || [],
     stallCount: __perfProcess.perfStalls?.count || 0,
     stalls: __perfProcess.perfStalls?.recent || [],
-    cpu: cpu.result && now - cpu.result.at <= 90000 ? cpu.result : null
+    cpu: cpu.result && now - cpu.result.at <= 90000 ? cpu.result : null,
+    cpuDiagnostic: {
+        at: now,
+        sampleAt: cpu.result?.at ?? null,
+        reason: cpu.result && now - cpu.result.at <= 90000 ? null :
+            cpu.result ? 'stale' : cpu.pending && now - (cpu.pendingAt ?? now) > 90000 ? 'gap' :
+                cpu.pending ? 'pending' : cpu.reason ?? 'baseline'
+    }
 };
 logPerfSnapshot(fs, __perfProcess, '/data/home/nodered/grid-control-logs/perf', now, perf, rows, text => node.warn(text));
 const gridUsage = flow.get('gridUsageSummary');

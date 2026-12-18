@@ -141,6 +141,79 @@ test('Health persists bounded, redacted perf snapshots at most once per ten minu
     assert.equal(Object.hasOwn(next, 'gridBlocks'), false);
 });
 
+test('Health snapshots expose delayed, rejected and recovered CPU samples through the snapshot path', async () => {
+    let now = Date.UTC(2026, 11, 5), reads = 0, delayFirst = true, releaseFirst, rejectNext = false;
+    class MutableDate extends Date {
+        constructor(...args) { super(...(args.length ? args : [now])); }
+        static now() { return now; }
+    }
+    const fakeFs = {
+        ...fs,
+        promises: {
+            readdir: async () => [],
+            readFile(filename) {
+                if (filename !== '/proc/stat') return Promise.reject(Object.assign(new Error('missing'), { code: 'ENOENT' }));
+                const sample = ++reads;
+                if (rejectNext) {
+                    rejectNext = false;
+                    return Promise.reject(Object.assign(new Error('unavailable'), { code: 'EIO' }));
+                }
+                const value = `cpu ${sample * 100} 0 0 ${sample * 50} 0 0 0 0\n`;
+                if (delayFirst) {
+                    delayFirst = false;
+                    return new Promise(resolve => { releaseFirst = () => resolve(value); });
+                }
+                return Promise.resolve(value);
+            }
+        }
+    };
+    const proc = {};
+    const warnings = [];
+    const node = { warn: message => warnings.push(message), error: message => warnings.push(message) };
+    const context = { get: () => undefined, set() {} };
+    const flow = { keys: () => [], get: () => undefined };
+    const env = { get: key => key === 'PERF_NODES_ENABLED' ? 'false' : undefined };
+    const gridClock = { hrtime: { bigint: () => BigInt(now) * 1000000n }, uptime: () => now / 1000 };
+    const handler = new Function('msg', 'node', 'context', 'flow', 'global', 'env', 'Date', 'Buffer',
+        'setTimeout', 'clearTimeout', 'gridClock', 'globalThis', 'fs', '__perfProcess',
+        readSource('66 Read deploy health.js'));
+    const snapshot = () => handler({ topic: 'health' }, node, context, flow, flow, env, MutableDate, Buffer,
+        () => {}, () => {}, gridClock, {}, fakeFs, proc).payload.perf;
+    const flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
+
+    assert.deepEqual(snapshot().cpuDiagnostic, { at: now, sampleAt: null, reason: 'pending' });
+    now += 95000;
+    assert.deepEqual(snapshot().cpuDiagnostic, { at: now, sampleAt: null, reason: 'gap' });
+    releaseFirst();
+    await flush();
+    now += 60000;
+    assert.equal(snapshot().cpuDiagnostic.reason, 'pending');
+    await flush();
+    now++;
+    let fresh = snapshot();
+    assert.equal(fresh.cpuDiagnostic.reason, null);
+    assert.equal(fresh.cpuDiagnostic.sampleAt, fresh.cpu.at);
+
+    now += 60000;
+    rejectNext = true;
+    snapshot();
+    await flush();
+    now++;
+    assert.deepEqual(snapshot().cpuDiagnostic, { at: now, sampleAt: null, reason: 'unavailable' });
+    assert.ok(warnings.some(message => message === 'CPU health sample unavailable: EIO'));
+
+    now += 60000;
+    snapshot();
+    await flush();
+    now += 60000;
+    snapshot();
+    await flush();
+    now++;
+    fresh = snapshot();
+    assert.equal(fresh.cpuDiagnostic.reason, null);
+    assert.equal(fresh.cpuDiagnostic.sampleAt, fresh.cpu.at);
+});
+
 test('live stage timers survive the performance JSONL writer and interval reader', () => {
     const { summarize } = require('../tools/perf/grid-replay-timing');
     const log = new Function(readSource('lib/perf-snapshot-log.js') + '\nreturn logPerfSnapshot;')();
@@ -158,9 +231,12 @@ test('live stage timers survive the performance JSONL writer and interval reader
             ['grid-power', 4600], ['grid-live-second'], ['grid-control-tick']]) {
             node.run({ topic, payload }, { now });
         }
-        log(disk, proc, 'perf', now, { enabled: true, since: proc.perfNodes.since, memory: [], sizes: [] },
+        log(disk, proc, 'perf', now, { enabled: true, since: proc.perfNodes.since, memory: [], sizes: [],
+            cpuDiagnostic: { at: now, sampleAt: null, reason: 'pending' } },
             [{ name, ...proc.perfNodes.nodes[name] }], assert.fail);
     }
+    assert.deepEqual(snapshots[0].cpuDiagnostic,
+        { at: 1796405700000, sampleAt: null, reason: 'pending' });
     const report = summarize(snapshots);
     assert.equal(report.seconds, 600);
     assert.equal(report.calls, 5);

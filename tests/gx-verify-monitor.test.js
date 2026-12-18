@@ -9,7 +9,7 @@ const { test } = require('node:test');
 const { EventEmitter } = require('node:events');
 const { loadNode } = require('./harness');
 const { monitor } = require('../tools/gx/verify-monitor');
-const { makeLedger } = require('../tools/gx/verify-ledger');
+const { makeLedger, missingQuickIntervals } = require('../tools/gx/verify-ledger');
 const { captureGX, quickReport, featureRegistry } = require('../tools/gx/verify-24h');
 const { latestApply } = require('../tools/gx/verify-deploy-run');
 const { capture: collect, copyNodeRedLogs } = require('../tools/gx/verify-remote');
@@ -188,23 +188,32 @@ test('fake SSH and GitHub artifacts: read-only quick checks, daily archive and s
     assert.match(messages.at(-1).subject, /INCONCLUSIVE$/);
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'ledger.json'))).deploy.id, 20);
     const dailyPoll = quickReport(fixture(), deploy);
-    const warningPoll = timestamp => ({ ...dailyPoll, at: timestamp, status: 'WARN', checks: dailyPoll.checks.map(check =>
-        check.id === 'setpoint' ? { ...check, level: 'WARN', detail: 'Setpoint read-back: pending verification', reason: 'pending' } : check) });
+    const warningPoll = (timestamp, cpuReason = 'unavailable') => ({ ...dailyPoll, at: timestamp, status: 'WARN', checks: dailyPoll.checks.map(check =>
+        check.id === 'setpoint' ? { ...check, level: 'WARN', detail: 'Setpoint read-back: pending verification', reason: 'pending' } :
+            ['node-log', 'cpu', 'cpu-load'].includes(check.id) ? { ...check, level: 'WARN',
+                reason: check.id === 'node-log' ? 'coverage-unknown' : check.id === 'cpu' ? cpuReason : 'elevated',
+                ...(check.id === 'cpu' && cpuReason === 'stale' ? { detail: 'CPU counters stale' } : {}) } : check) });
     f(path.join(dir, 'quick', `${end - HOUR}.json`), warningPoll(end - HOUR));
     const firstWarningMailCount = messages.length;
     capture.at += 40;
     const oneWarning = monitor('daily', config, run, at);
     assert.match(oneWarning.text, /Setpoint warnings: pending=1/);
-    assert.equal(messages.length, firstWarningMailCount);
-    f(path.join(dir, 'quick', `${end - 30 * MIN}.json`), warningPoll(end - 30 * MIN));
+    const archived = oneWarning.report.checks.find(check => check.id === 'archived-evidence');
+    assert.match(archived.detail, /cpu-load:elevated=1/);
+    assert.match(archived.detail, /cpu:unavailable=1/);
+    assert.match(archived.detail, /node-log:coverage-unknown=1/);
+    assert.equal(oneWarning.report.health.status, 'WARN', 'healthy final capture cannot erase earlier incomplete evidence');
+    assert.equal(messages.length, firstWarningMailCount + 1, 'new archived warning category changes the digest');
+    f(path.join(dir, 'quick', `${end - 30 * MIN}.json`), warningPoll(end - 30 * MIN, 'stale'));
     capture.at++;
     const twoWarnings = monitor('daily', config, run, at);
     assert.match(twoWarnings.text, /Setpoint warnings: pending=2/);
-    assert.equal(messages.length, firstWarningMailCount, 'warning count changes do not resend mail when health is unchanged');
+    assert.match(twoWarnings.report.checks.find(check => check.id === 'archived-evidence').detail, /cpu:stale=1/);
+    assert.equal(messages.length, firstWarningMailCount + 1, 'warning count changes do not resend mail when health is unchanged');
     fs.unlinkSync(path.join(dir, 'quick', `${end - HOUR}.json`));
     fs.unlinkSync(path.join(dir, 'quick', `${end - 30 * MIN}.json`));
-    const startupPoll = path.join(dir, 'quick', `${at - MIN}.json`);
-    f(startupPoll, { at: at - MIN, status: 'FAIL', error: { phase: 'read-only GX capture' },
+    const startupPoll = path.join(dir, 'quick', `${end - MIN}.json`);
+    f(startupPoll, { at: end - MIN, status: 'FAIL', error: { phase: 'read-only GX capture' },
         checks: [{ id: 'monitor', level: 'FAIL', detail: 'read-only GX capture failed' }] });
     capture = fixture();
     capture.at += 20;
@@ -213,7 +222,7 @@ test('fake SSH and GitHub artifacts: read-only quick checks, daily archive and s
     assert.match(afterStartupOutage.text, /WARN archived-capture: 1 quick captures unavailable/);
     assert.match(afterStartupOutage.text, /WARN archived-intervals: 96 quick capture intervals missing/);
     assert.doesNotMatch(afterStartupOutage.text, /FAIL archived-health/);
-    f(startupPoll, { at: at - MIN, status: 'FAIL', error: { phase: 'read-only GX capture' }, checks: [
+    f(startupPoll, { at: end - MIN, status: 'FAIL', error: { phase: 'read-only GX capture' }, checks: [
         { id: 'monitor', level: 'FAIL', detail: 'read-only GX capture failed' },
         { id: 'bms-driver', level: 'FAIL', detail: 'SerialBattery disconnected' }
     ] });
@@ -226,11 +235,11 @@ test('fake SSH and GitHub artifacts: read-only quick checks, daily archive and s
     covered.files[logFile] = encode(log(at, '[error] controller lost state; coverage unknown'));
     const coveredReport = quickReport(covered, deploy);
     assert.match(coveredReport.checks.find(row => row.id === 'node-log').detail, /coverage unknown$/);
-    const legacyPoll = path.join(dir, 'quick', `${at - 2 * MIN}.json`);
-    f(legacyPoll, { at: at - 2 * MIN, status: 'FAIL', checks: [
+    const legacyPoll = path.join(dir, 'quick', `${end - 2 * MIN}.json`);
+    f(legacyPoll, { at: end - 2 * MIN, status: 'FAIL', checks: [
         { id: 'node-log', level: 'FAIL', detail: '7 errors, 20 warnings; coverage unknown' }
     ] });
-    f(startupPoll, { ...coveredReport, at: at - MIN });
+    f(startupPoll, { ...coveredReport, at: end - MIN });
     capture.at++;
     const afterLogFault = monitor('daily', config, run, at);
     assert.equal(afterLogFault.code, 1);
@@ -579,7 +588,7 @@ test('rotated coverage cannot hide a missing recent record in the current log', 
 });
 
 test('overlapping rotation evidence is deduplicated while observed errors remain failures', () => {
-    const capture = fixture();
+    let capture = fixture();
     const repeated = log(deploy.at, '[info] Started flows') + log(at - MIN, '[error] synthetic controller failure');
     capture.files['node-red/@400000000000000000000000.s'] = encode(repeated);
     capture.files['node-red/current'] = encode(repeated);
@@ -598,6 +607,27 @@ test('overlapping rotation evidence is deduplicated while observed errors remain
     assert.equal(oldLevel, 'WARN', 'previous verdict discounted errors when coverage was unknown');
     assert.equal(partial.level, 'FAIL', 'new verdict preserves a genuine error despite unknown coverage');
     assert.match(partial.detail, /coverage unknown/);
+
+    capture = fixture();
+    const sameFile = log(at - MIN, '[error] repeated synthetic failure');
+    capture.files['node-red/@400000000000000000000000.s'] = encode(sameFile + sameFile);
+    capture.files['node-red/current'] = encode(sameFile);
+    const sameFileCheck = quickReport(capture, deploy).checks.find(row => row.id === 'node-log');
+    assert.equal(sameFileCheck.level, 'FAIL');
+    assert.match(sameFileCheck.detail, /^2 errors,/);
+    assert.match(sameFileCheck.detail, /1 duplicate log lines removed/);
+});
+
+test('a missing middle rotation makes otherwise intact apply and current endpoints inconclusive', () => {
+    const capture = fixture();
+    capture.files['node-red/@400000000000000000000000.s'] =
+        encode(log(deploy.at, '[info] Started flows') + log(deploy.at + 5 * MIN, '[info] early runtime'));
+    capture.files['node-red/@500000000000000000000000.s'] = encode(log(at - 20 * MIN, '[info] late runtime'));
+    capture.files['node-red/current'] = encode(log(at - MIN, '[info] current runtime'));
+    const check = quickReport(capture, deploy).checks.find(row => row.id === 'node-log');
+    assert.equal(check.level, 'WARN');
+    assert.equal(check.reason, 'coverage-unknown');
+    assert.match(check.detail, /minute gap between retained log files/);
 });
 
 test('CPU diagnostics distinguish elevated load, unavailable counters and stale counters', () => {
@@ -628,11 +658,14 @@ test('CPU diagnostics distinguish elevated load, unavailable counters and stale 
 });
 
 test('daily evidence counts missing capture intervals instead of inferring a complete window', () => {
-    const { missingQuickIntervals } = require('../tools/gx/verify-ledger');
     const quick = Array.from({ length: 97 }, (_, index) => ({ at: start + index * 15 * MIN }));
     assert.equal(missingQuickIntervals(quick, start, end), 0);
     assert.equal(missingQuickIntervals(quick.filter((_, index) => index !== 48), start, end), 1);
     assert.equal(missingQuickIntervals([], start, end), 96);
+    assert.equal(missingQuickIntervals([...quick.slice(0, -1), { at: end - 2 * MIN }], start, end), 0,
+        'offset captures inside the window still fill their scheduled slot');
+    assert.equal(missingQuickIntervals([...quick.slice(0, -1), { at: end + 1 }], start, end), 1,
+        'a post-window capture cannot fill the last interval');
 });
 
 test('a rotated listing or replaced current inode during collection invalidates log coverage', () => {

@@ -121,21 +121,44 @@ function quickReport(capture, deploy, options = {}) {
     check('node-red', r.identity?.disabled === false, 'Admin API reachable; grid controller loaded', 'Admin API or active controller unavailable');
     const parsedLog = name => (text(files, name) ?? '').split('\n')
         .map(line => ({ at: logTime(line), line })).filter(row => row.at !== null && row.at <= at);
-    const current = parsedLog('node-red/current');
-    const availableLogs = [...current, ...Object.keys(files).filter(name => name.startsWith('node-red/@')).flatMap(parsedLog)];
-    const uniqueLines = new Set();
+    const logFiles = ['node-red/current', ...Object.keys(files).filter(name => name.startsWith('node-red/@'))]
+        .filter(name => files[name] !== undefined).map(name => ({ name, rows: parsedLog(name) }));
+    const current = logFiles.find(file => file.name === 'node-red/current')?.rows ?? [];
+    const byLine = new Map();
+    for (const file of logFiles) for (const row of file.rows) {
+        if (!byLine.has(row.line)) byLine.set(row.line, new Map());
+        const occurrences = byLine.get(row.line);
+        if (!occurrences.has(file.name)) occurrences.set(file.name, []);
+        occurrences.get(file.name).push(row);
+    }
     let duplicateLogLines = 0;
-    const logs = availableLogs.filter(row => {
-        if (uniqueLines.has(row.line)) { duplicateLogLines++; return false; }
-        uniqueLines.add(row.line);
-        return true;
-    });
+    const logs = [];
+    for (const occurrences of byLine.values()) {
+        const sources = [...occurrences.values()];
+        const representative = sources.sort((a, b) => b.length - a.length)[0];
+        const retained = representative.length;
+        duplicateLogLines += sources.reduce((sum, rows) => sum + rows.length, 0) - retained;
+        logs.push(...representative);
+    }
+    logs.sort((a, b) => a.at - b.at);
     const logCaptureFailures = capture.unavailable.filter(name => /^(?:node-red\/|node-red-venus:)/.test(name));
+    const logStart = validDeploy ? deploy.at - LOG_AGE : at - LOG_AGE;
+    const logSegments = logFiles.map(file => file.rows.filter(row => row.at >= logStart)
+        .map(row => row.at).sort((a, b) => a - b))
+        .filter(times => times.length).map(times => ({ start: times[0], end: times.at(-1) }))
+        .sort((a, b) => a.start - b.start);
+    let largestLogGap = 0, coveredLogEnd = null;
+    for (const segment of logSegments) {
+        if (coveredLogEnd !== null && segment.start > coveredLogEnd) {
+            largestLogGap = Math.max(largestLogGap, segment.start - coveredLogEnd);
+        }
+        coveredLogEnd = Math.max(coveredLogEnd ?? 0, segment.end);
+    }
     const applyMarker = validDeploy && logs.some(row => row.at >= deploy.at - LOG_AGE && row.at <= deploy.at + LOG_AGE &&
         /Started (?:modified nodes|flows)/i.test(row.line));
     const covered = validDeploy && applyMarker &&
         current.some(row => fresh(row.at, at, LOG_AGE)) &&
-        logCaptureFailures.length === 0;
+        logCaptureFailures.length === 0 && largestLogGap <= LOG_AGE;
     const since = validDeploy ? logs.filter(row => row.at >= deploy.at) :
         logs.filter(row => fresh(row.at, at, LOG_AGE));
     const errors = new Map(), known = new Map();
@@ -162,6 +185,7 @@ function quickReport(capture, deploy, options = {}) {
         [`${totalErrors} errors, ${ignored ? `${ignored} ignored errors, ` : ''}${warns} warnings; ${covered ? 'deploy coverage present' : 'coverage unknown'}`,
             ...(duplicateLogLines ? [`${duplicateLogLines} duplicate log lines removed`] : []),
             ...(logCaptureFailures.length ? [`${logCaptureFailures.length} log capture failures`] : []),
+            ...(largestLogGap > LOG_AGE ? [`${Math.ceil(largestLogGap / 60000)} minute gap between retained log files`] : []),
             ...details].join('; '), !covered ? 'coverage-unknown' : totalErrors ? 'observed-errors' : undefined);
     const flags = {};
     try {
@@ -234,15 +258,22 @@ function quickReport(capture, deploy, options = {}) {
         `One-minute load per core ${r.loadPerCore.toFixed(2)}${r.loadPerCore >= 1 ? ' (elevated)' : ''}`,
     !loadAvailable ? 'unavailable' : r.loadPerCore >= 1 ? 'elevated' : undefined);
     const cpuRow = last?.cpu;
+    const cpuDiagnostic = last?.cpuDiagnostic;
+    const cpuDiagnosticFresh = schema.count(cpuDiagnostic?.at) && cpuDiagnostic.at <= at &&
+        fresh(cpuDiagnostic.at, at, LOG_AGE) && ['baseline', 'duplicate', 'gap', 'pending', 'reset', 'stale', 'unavailable']
+            .includes(cpuDiagnostic.reason);
+    const cpuDiagnosticReason = cpuDiagnosticFresh ? cpuDiagnostic.reason : null;
     const cpuAt = nonnegative(cpuRow?.at) ? cpuRow.at : null;
-    const cpuStale = cpuAt !== null && cpuAt < at - 15 * 60000;
+    const cpuStale = cpuDiagnosticReason === 'stale' || cpuAt !== null && cpuAt < at - 15 * 60000;
     const cpuFuture = cpuAt !== null && cpuAt > at;
     const idle = !cpuStale && !cpuFuture && cpuAt !== null ? cpuRow.idlePct : null;
     const cpuAvailable = schema.percent(idle);
     const cpuLevel = !cpuAvailable || idle < 10 ? 'WARN' : 'PASS';
     const cpuDetail = cpuStale ? 'CPU counters stale' : !cpuAvailable ? 'CPU counters unavailable' :
         `GX CPU busy ${(100 - idle).toFixed(1)}%${idle < 10 ? ' (elevated)' : ''}`;
-    add('cpu', cpuLevel, cpuDetail, cpuStale ? 'stale' : !cpuAvailable ? 'unavailable' : idle < 10 ? 'elevated' : undefined);
+    add('cpu', cpuLevel, !cpuAvailable && cpuDiagnosticReason && !['baseline', 'pending', 'unavailable'].includes(cpuDiagnosticReason) ?
+        `${cpuDetail} (${cpuDiagnosticReason})` : cpuDetail,
+    cpuStale ? 'stale' : !cpuAvailable ? 'unavailable' : idle < 10 ? 'elevated' : undefined);
     check('disk', schema.fraction(r.disk?.fraction) && r.disk.fraction >= 0.1 &&
         schema.count(r.disk?.bytes) && r.disk.bytes >= 100 * 1048576,
         `${schema.count(r.disk?.bytes) ? Math.floor(r.disk.bytes / 1048576) : '?'} MiB free`,
