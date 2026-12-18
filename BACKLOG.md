@@ -236,6 +236,8 @@ Do not count this poll as healthy baseline time. No P0-04 activation.
 
 **Dec 17 22:30 UTC · revision gate cleared.** The scheduled poll matched 790dee87 and moved from FAIL to INCONCLUSIVE. Six of six setpoints passed, cadence p95 2,129 ms. Only node-log warned this poll. Daily coverage is incomplete and timing remains OFF.
 
+**Dec 18 00:45 UTC · baseline blocked.** #335 merged and GX matches the b7c03ab6 artifact. Omarchy verifier 790dee87, both timers active. The Dec 17 daily window failed with 19 unavailable quick captures, revision failures and one BMS driver failure on older 79231026. Latest BMS check passed. All eight setpoint checks on b7c03ab6 passed, no warning reasons. Latest quick INCONCLUSIVE due to node-log. Runtime and journal confirm OFF. Require a new healthy full day on this revision. Historical #298 still inconclusive.
+
 **Current owner · Codex.** Verify fresh capture coverage with a complete daily ledger.
 Keep a continuous stable revision and flag history. Check all setpoint reasons, controller
 timing, load, device logs, RSS and journal integrity. No retroactive passes or overrides.
