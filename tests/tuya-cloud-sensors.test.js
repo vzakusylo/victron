@@ -259,7 +259,11 @@ test('known-IP PIR listener waits for PIR after a battery-first packet and share
                         if (!files.has(file)) throw missing();
                         return files.get(file);
                     },
-                    statSync: (file) => { if (!lockFiles.has(file)) throw missing(); return { mtimeMs: lockFiles.get(file).mtimeMs }; },
+                    statSync: (file) => {
+                        if (lockFiles.has(file)) return { mtimeMs: lockFiles.get(file).mtimeMs };
+                        if (locks.has(file)) return { mtimeMs: locks.get(file).mtimeMs };
+                        throw missing();
+                    },
                     unlinkSync: (file) => { if (!lockFiles.delete(file)) throw missing(); },
                     openSync: (file) => {
                         if (lockFiles.has(file)) throw Object.assign(new Error('locked'), { code: 'EEXIST' });
@@ -283,7 +287,8 @@ test('known-IP PIR listener waits for PIR after a battery-first packet and share
                 };
             },
             Date: class extends Date { static now() { return now; } },
-            process: { argv: ['node', 'listener'], env: {}, stdout: { write: (text) => messages.push(JSON.parse(text)) }, exit() {} },
+            process: { argv: ['node', 'listener'], pid: process.pid, kill: process.kill.bind(process),
+                env: {}, stdout: { write: (text) => messages.push(JSON.parse(text)) }, exit() {} },
             setInterval: (fn) => { tick = fn; },
             setTimeout: (fn, delay) => timers.push({ fn, delay }),
             clearTimeout() {}

@@ -35,11 +35,12 @@ const EVENT_DIR = process.env.TUYA_EVENT_DIR || '/data/home/nodered/grid-control
 const LIB = process.env.TUYAPI || '/data/home/nodered/.node-red/node_modules/tuyapi';
 const LIFE_MS = (Number(process.argv[2]) || 630) * 1000;
 const COLLECT_MS = 6000;      // stay connected at most this long (battery)
-const WAKE_WINDOW_MS = 3000;   // 2 s observed response window plus a 1 s margin
+const WAKE_WINDOW_MS = 3000;   // retry budget only; does not shorten the collection window
 const QUIET_MS = 20000;       // ignore further beacons of the same wake
 const READ_ATTEMPTS = 2;
 const RETRY_BACKOFF_MS = 100;
 const DISCONNECT_MS = 1000;
+const TAKEOVER_ORPHAN_MS = 2 * 60 * 1000;
 const LOCK_DIR = process.env.TUYA_LOCAL_LOCK_DIR || '/tmp';
 const BEACON_KEY = crypto.createHash('md5').update('yGAdlopoPVldABfn').digest();
 
@@ -93,8 +94,15 @@ function decodeBeacon(m) {
     return null;
 }
 
+function temperatureDp(raw) {
+    if (typeof raw === 'number') return Number.isFinite(raw) ? raw / 10 : null;
+    if (typeof raw !== 'string' || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw.trim())) return null;
+    const value = Number(raw);
+    return Number.isFinite(value) ? value / 10 : null;
+}
+
 function decode(dps) {
-    const temp = Number.isFinite(Number(dps['1'])) ? Number(dps['1']) / 10 : null;
+    const temp = temperatureDp(dps['1']);
     const hum = Number.isFinite(Number(dps['2'])) ? Number(dps['2']) : null;
     const bat = typeof dps['3'] === 'string' ? dps['3'] : (Number.isFinite(Number(dps['4'])) ? Number(dps['4']) : null);
     return { temp, hum, bat };
@@ -169,22 +177,92 @@ function claim(id) {
         try { fs.writeSync(fd, token); } finally { fs.closeSync(fd); }
         return { file, token };
     };
+    const takeover = file + '.takeover';
+    const ownerFile = path.join(takeover, 'owner');
+    const readOwner = (dir) => {
+        let text;
+        try { text = fs.readFileSync(path.join(dir, 'owner'), 'utf8'); }
+        catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+        try {
+            const owner = JSON.parse(text);
+            return Number.isInteger(owner.pid) && typeof owner.token === 'string' ? owner : null;
+        } catch (e) { return null; }
+    };
+    const alive = (pid) => {
+        try { process.kill(pid, 0); return true; }
+        catch (e) { return e.code === 'EPERM'; }
+    };
+    const releaseTakeover = (owner) => {
+        if (!owner) return;
+        let current;
+        try { current = readOwner(takeover); }
+        catch (e) { out({ kind: 'error', id, error: 'sensor lock takeover cleanup: ' + safeError(e) }); return; }
+        if (!current || current.pid !== owner.pid || current.token !== owner.token) return;
+        try {
+            fs.unlinkSync(ownerFile);
+            fs.rmdirSync(takeover);
+        } catch (e) { if (e.code !== 'ENOENT') out({ kind: 'error', id, error: 'sensor lock takeover cleanup: ' + safeError(e) }); }
+    };
+    const removeOrphan = (dir) => {
+        try { fs.unlinkSync(path.join(dir, 'owner')); }
+        catch (e) { if (e.code !== 'ENOENT') throw e; }
+        try { fs.rmdirSync(dir); }
+        catch (e) { if (e.code !== 'ENOENT') throw e; }
+    };
+    const acquireTakeover = () => {
+        const owner = { pid: process.pid, token: crypto.randomBytes(16).toString('hex') };
+        const create = () => {
+            fs.mkdirSync(takeover, { mode: 0o700 });
+            const fd = fs.openSync(ownerFile, 'wx', 0o600);
+            try { fs.writeSync(fd, JSON.stringify(owner)); } finally { fs.closeSync(fd); }
+            return owner;
+        };
+        try { return create(); }
+        catch (e) {
+            if (e.code !== 'EEXIST') throw e;
+        }
+        let age;
+        try { age = Date.now() - fs.statSync(takeover).mtimeMs; }
+        catch (e) {
+            if (e.code === 'ENOENT') {
+                try { return create(); } catch (createError) { if (createError.code === 'EEXIST') return null; throw createError; }
+            }
+            throw e;
+        }
+        const previous = readOwner(takeover);
+        if (previous ? alive(previous.pid) : age < TAKEOVER_ORPHAN_MS) return null;
+        const orphan = takeover + '.orphan-' + process.pid + '-' + owner.token;
+        try { fs.renameSync(takeover, orphan); }
+        catch (e) { if (e.code === 'ENOENT' || e.code === 'EEXIST') return null; throw e; }
+        try {
+            const moved = readOwner(orphan);
+            const changed = previous
+                ? !moved || moved.pid !== previous.pid || moved.token !== previous.token
+                : moved !== null;
+            if (changed || moved && alive(moved.pid)) {
+                try { fs.renameSync(orphan, takeover); }
+                catch (restoreError) { if (restoreError.code !== 'EEXIST' && restoreError.code !== 'ENOENT') throw restoreError; }
+                return null;
+            }
+            try { return create(); }
+            catch (e) { if (e.code === 'EEXIST') return null; throw e; }
+        } finally { removeOrphan(orphan); }
+    };
     try {
         return create();
     } catch (e) {
         if (e.code !== 'EEXIST') { out({ kind: 'error', id, error: 'sensor read lock: ' + safeError(e) }); return null; }
     }
-    const takeover = file + '.takeover';
-    try { fs.mkdirSync(takeover, { mode: 0o700 }); }
-    catch (e) {
-        if (e.code !== 'EEXIST') out({ kind: 'error', id, error: 'sensor lock takeover: ' + safeError(e) });
-        return null;
-    }
+    let owner;
     try {
+        owner = acquireTakeover();
+        if (!owner) return null;
         let stale = false;
         try { stale = Date.now() - fs.statSync(file).mtimeMs >= QUIET_MS; }
         catch (e) { if (e.code !== 'ENOENT') throw e; }
         if (!stale) return null;
+        const current = readOwner(takeover);
+        if (!current || current.pid !== owner.pid || current.token !== owner.token) return null;
         try { fs.unlinkSync(file); }
         catch (e) { if (e.code !== 'ENOENT') throw e; }
         try { return create(); }
@@ -195,10 +273,7 @@ function claim(id) {
     } catch (e) {
         out({ kind: 'error', id, error: 'sensor lock takeover: ' + safeError(e) });
         return null;
-    } finally {
-        try { fs.rmdirSync(takeover); }
-        catch (e) { if (e.code !== 'ENOENT') out({ kind: 'error', id, error: 'sensor lock takeover cleanup: ' + safeError(e) }); }
-    }
+    } finally { releaseTakeover(owner); }
 }
 
 function readAttempt(id, beacon) {
@@ -217,7 +292,7 @@ function readAttempt(id, beacon) {
         const detachError = () => dev.removeListener('error', onError);
         const hasData = () => k.role === 'dev'
             ? (k.pirDp ? ['pir', 'none'].includes(dps[k.pirDp]) : Object.keys(dps).length > 0)
-            : dps['1'] !== undefined;
+            : ['acc', 'plate'].includes(k.role) && temperatureDp(dps['1']) !== null;
         const finish = (why, retry = false) => {
             if (finished) return;
             finished = true;
@@ -258,9 +333,11 @@ function readAttempt(id, beacon) {
             if (finished) return;
             if (!d || typeof d !== 'object' || !d.dps) return;
             Object.assign(dps, d.dps);
-            if (k.role === 'dev' && (k.pirDp ? ['pir', 'none'].includes(dps[k.pirDp]) : Object.keys(dps).length > 0)) {
+            if (k.role === 'dev' && k.pirDp && ['pir', 'none'].includes(dps[k.pirDp])) {
                 if (!completion) completion = setTimeout(() => finish(), 1500);
-            } else if (dps['1'] !== undefined && dps['2'] !== undefined && !completion) {
+            } else if (k.role === 'dev' && !k.pirDp && Object.keys(dps).length > 0 && !completion) {
+                completion = setTimeout(() => finish(), 1500);
+            } else if (['acc', 'plate'].includes(k.role) && temperatureDp(dps['1']) !== null && dps['2'] !== undefined && !completion) {
                 completion = setTimeout(() => finish(), 500);
             }
         };
@@ -271,8 +348,7 @@ function readAttempt(id, beacon) {
         dev.on('data', take);
         dev.on('dp-refresh', take);
         dev.on('error', onError);
-        const wakeAt = Number.isFinite(beacon.receivedAt) ? beacon.receivedAt : Date.now();
-        timeout = setTimeout(() => finish(lastError || 'read timed out'), Math.min(COLLECT_MS, Math.max(0, wakeAt + WAKE_WINDOW_MS - Date.now())));
+        timeout = setTimeout(() => finish(lastError || 'read timed out'), COLLECT_MS);
         Promise.resolve().then(() => dev.connect()).then(() => {
             if (finished) return;
             return Promise.resolve(dev.get({ schema: true })).then(take)
@@ -301,6 +377,7 @@ function publishReading(id, beacon, dps) {
     const allDps = k.role === 'dev' ? Object.assign({}, prev, dps) : dps;
     const r = Object.assign({ kind: 'reading', t: Date.now(), role: k.role, id, ip: beacon.ip, version: beacon.version, dps: allDps, reportedDps: dps, cached: false },
         k.role === 'dev' ? { temp: null, hum: null, bat: null } : decode(dps));
+    if (k.pirDp) r.pirDp = k.pirDp;
     if (k.pirDp) r.pirSeenAt = ['pir', 'none'].includes(dps[k.pirDp]) ? r.t : (last[id] && last[id].pirSeenAt) || 0;
     last[id] = Object.assign({}, r, { kind: undefined, cached: undefined });
     try { fs.writeFileSync(LAST, JSON.stringify(last, null, 1)); } catch (e) { /* no cache */ }
@@ -324,6 +401,7 @@ function read(id, beacon, lock) {
                 reason = result.error;
                 if (!result.retry || attempt + 1 === READ_ATTEMPTS || Date.now() + RETRY_BACKOFF_MS >= deadline) break;
                 await new Promise((resolve) => setTimeout(resolve, RETRY_BACKOFF_MS));
+                if (Date.now() >= deadline) break;
             }
             out({ kind: 'error', role: keys[id].role, id, error: 'no data (' + reason + ')' });
         } finally { delete busy[id]; }

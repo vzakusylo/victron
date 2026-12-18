@@ -115,6 +115,8 @@ function localSensorTool(t, behaviors, {
         Buffer,
         process: {
             argv: ['node', 'tuya-local-sensors.js', '60'],
+            pid: process.pid,
+            kill: process.kill.bind(process),
             env: { TUYAPI: 'fixture-tuyapi', TUYA_LOCAL_KEYS: keys, TUYA_LOCAL_LAST: last,
                 TUYA_LOCAL_LOCK_DIR: lockDir, TUYA_EVENT_DIR: path.join(root, 'events') },
             stdout: { write: text => output.push(text) },
@@ -301,7 +303,7 @@ test('late disconnect errors stay handled until asynchronous socket closure', as
             closeDelay: 100
         },
     ]);
-    await tool.advance(3000);
+    await tool.advance(6000);
     tool.trigger();
     await tool.advance(0);
     assert.equal(tool.stats().instances.length, 1, 'the pending handshake remains exclusive during cleanup');
@@ -335,6 +337,54 @@ test('recoverable query errors are followed by pushed plate, room and PIR readin
         assert.equal(output.filter(line => line.kind === 'reading').length, 1, item.role);
         assert.equal(output.some(line => line.kind === 'error'), false, item.role);
     }
+});
+
+test('delayed pushes remain inside the full six-second collection window', async t => {
+    const cases = [
+        { role: 'plate', dps: { '1': '221', '2': '49' }, finishAfter: 500 },
+        { role: 'dev', dps: { '1': '221', '2': '49' }, finishAfter: 1500 },
+        { role: 'dev', pirDp: '101', dps: { '101': 'pir' }, finishAfter: 1500 }
+    ];
+    for (const [index, item] of cases.entries()) {
+        const tool = localSensorTool(t, [{
+            get: dev => { dev.emit('error', 'json obj data unvalid'); return null; },
+            pushes: [{ after: 3500, data: { dps: item.dps } }]
+        }], { role: item.role, id: 'delayed-sensor-' + index, pirDp: item.pirDp });
+        await tool.advance(3000);
+        assert.equal(tool.output().filter(line => line.kind === 'reading' || line.kind === 'error').length, 0,
+            item.role + ' should still be collecting');
+        await tool.advance(3500 + item.finishAfter - 3000);
+        const output = tool.output();
+        assert.equal(output.filter(line => line.kind === 'reading').length, 1, item.role);
+        assert.equal(output.some(line => line.kind === 'error'), false, item.role);
+    }
+});
+
+test('PIR devices ignore temperature and humidity DPs until a valid PIR state arrives', async t => {
+    const tool = localSensorTool(t, [{
+        get: () => ({ dps: { '1': '221', '2': '49' } }),
+        pushes: [{ after: 900, data: { dps: { '101': 'pir' } } }]
+    }], { role: 'dev', id: 'late-pir', pirDp: '101' });
+    await tool.advance(2300);
+    assert.equal(tool.output().filter(line => line.kind === 'reading').length, 0,
+        'the 1.5-second PIR completion delay starts only after valid PIR data');
+    await tool.advance(200);
+    const output = tool.output();
+    assert.equal(output.filter(line => line.kind === 'reading').length, 1);
+    assert.equal(output.find(line => line.kind === 'reading').reportedDps['101'], 'pir');
+    assert.equal(output.some(line => line.kind === 'error'), false);
+});
+
+test('an invalid temperature DP does not stop collection of a later valid push', async t => {
+    const tool = localSensorTool(t, [{
+        get: () => ({ dps: { '1': null, '2': '50' } }),
+        pushes: [{ after: 900, data: { dps: { '1': '237', '2': '51' } } }]
+    }], { role: 'plate', id: PLATE });
+    await tool.advance(1400);
+    const output = tool.output();
+    assert.equal(output.filter(line => line.kind === 'reading').length, 1);
+    assert.equal(output.find(line => line.kind === 'reading').temp, 23.7);
+    assert.equal(output.some(line => line.kind === 'error'), false);
 });
 
 test('overlapping local sensor listeners share the per-device connection lock', async t => {
@@ -372,6 +422,9 @@ test('two listeners serialize takeover of an expired wake lock', async t => {
     const lockDir = path.join(first.root, 'locks');
     const lockFile = path.join(lockDir, 'tuya-local-read-fixture-sensor.lock');
     fs.writeFileSync(lockFile, 'expired-owner');
+    const takeover = lockFile + '.takeover';
+    fs.mkdirSync(takeover);
+    fs.writeFileSync(path.join(takeover, 'owner'), JSON.stringify({ pid: 2147483647, token: 'terminated-reader' }));
     const old = new Date(NOW - 60_000);
     fs.utimesSync(lockFile, old, old);
     first.trigger();
@@ -383,11 +436,15 @@ test('two listeners serialize takeover of an expired wake lock', async t => {
     assert.equal(first.stats().active + second.stats().active, 0);
     assert.equal(first.output().filter(line => line.kind === 'reading').length +
         second.output().filter(line => line.kind === 'reading').length, 1);
+    assert.equal(fs.existsSync(takeover), false, 'the abandoned takeover gate is recovered and removed');
 });
 
-test('a sleeping sensor produces one final warning without retrying beyond its wake deadline', async t => {
+test('a sleeping sensor produces one final warning after the collection window without retrying', async t => {
     const tool = localSensorTool(t, [{}]);
-    await tool.advance(3000);
+    await tool.advance(5999);
+    assert.equal(tool.output().filter(line => line.kind === 'error').length, 0,
+        'the wake deadline limits retries, not the collection window');
+    await tool.advance(1);
     const errors = tool.output().filter(line => line.kind === 'error');
     assert.equal(errors.length, 1);
     assert.match(errors[0].error, /no data \(read timed out\)/);
@@ -420,8 +477,8 @@ test('constructor failures are caught and late get results cannot publish after 
     assert.match(errors[0].error, /sensor read failed \(device error\)/);
     assert.equal(constructor.stats().disconnects, 0);
 
-    const late = localSensorTool(t, [{ getDelay: 3500, getResult: { dps: { '1': '221' } } }]);
-    await late.advance(3500);
+    const late = localSensorTool(t, [{ getDelay: 6500, getResult: { dps: { '1': '221' } } }]);
+    await late.advance(6500);
     assert.equal(late.output().filter(line => line.kind === 'reading').length, 0);
     assert.equal(late.output().filter(line => line.kind === 'error').length, 1);
     assert.equal(late.stats().pendingTimers, 1, 'late data cannot schedule a completion timer after cleanup');
@@ -468,4 +525,75 @@ test('warning throttles are per sensor and only fresh valid readings recover the
     local.run({ topic: 'local', payload: reading(PLATE, recoveredPlateAt, { temp: 33 }) }, { now: recoveredPlateAt });
     assert.equal(local.run({ topic: 'local', payload: error(PLATE, 'plate') }, { now: recoveredPlateAt + 1 }).warnings.length, 1,
         'a fresh valid plate temperature re-arms the plate warning');
+});
+
+test('room-device warnings recover only from fresh reported DPs and PIR warnings require PIR state', () => {
+    const local = loadNode('46 Heat pump local sensors.js');
+    const room = 'room-sensor-1';
+    const error = id => JSON.stringify({ kind: 'error', id, role: 'dev', error: 'device error' }) + '\n';
+    assert.equal(local.run({ topic: 'local', payload: error(room) }, { now: NOW }).warnings.length, 1);
+    const cached = reading(room, NOW + 1000, { role: 'dev', cached: true, dps: { 1: '21' }, reportedDps: { 1: '21' } });
+    local.run({ topic: 'local', payload: cached }, { now: NOW + 1000 });
+    const mergedOnly = reading(room, NOW + 2000, { role: 'dev', dps: { 1: '21' }, reportedDps: {} });
+    local.run({ topic: 'local', payload: mergedOnly }, { now: NOW + 2000 });
+    const invalid = reading(room, NOW + 3000, { role: 'dev', reportedDps: { 1: null, 2: ' ' } });
+    local.run({ topic: 'local', payload: invalid }, { now: NOW + 3000 });
+    assert.equal(local.run({ topic: 'local', payload: error(room) }, { now: NOW + 4000 }).warnings.length, 0,
+        'cached, merged-only and invalid reports cannot clear the warning throttle');
+    local.run({ topic: 'local', payload: reading(room, NOW + 5000,
+        { role: 'dev', reportedDps: { 1: '21.4', 2: 48 } }) }, { now: NOW + 5000 });
+    assert.equal(local.run({ topic: 'local', payload: error(room) }, { now: NOW + 5001 }).warnings.length, 1,
+        'a fresh valid room report re-arms its warning');
+
+    const pir = 'pir-sensor-2';
+    assert.equal(local.run({ topic: 'local', payload: error(pir) }, { now: NOW + 6000 }).warnings.length, 1);
+    local.run({ topic: 'local', payload: reading(pir, NOW + 7000, {
+        role: 'dev', pirDp: '101', dps: { 101: 'pir', 102: 'high' }, reportedDps: { 102: 'high' }
+    }) }, { now: NOW + 7000 });
+    assert.equal(local.run({ topic: 'local', payload: error(pir) }, { now: NOW + 8000 }).warnings.length, 0,
+        'merged historical PIR state cannot clear the warning');
+    local.run({ topic: 'local', payload: reading(pir, NOW + 9000, {
+        role: 'dev', pirDp: '101', dps: { 101: 'none' }, reportedDps: { 101: 'none' }
+    }) }, { now: NOW + 9000 });
+    assert.equal(local.run({ topic: 'local', payload: error(pir) }, { now: NOW + 9001 }).warnings.length, 1,
+        'a fresh reported PIR state re-arms its warning');
+});
+
+test('invalid temperature DPs never publish or refresh heat-pump freshness; genuine zero recovers warnings', async t => {
+    const invalidValues = [null, '', true, false, 'not-a-temperature'];
+    const gx = fixture();
+    gx.local(reading(PLATE, NOW, { temp: 18 }));
+    const original = { ...gx.state('plate') };
+    const warnings = loadNode('46 Heat pump local sensors.js');
+    const errorLine = JSON.stringify({ kind: 'error', id: PLATE, role: 'plate', error: 'no data (read timed out)' }) + '\n';
+    assert.equal(warnings.run({ topic: 'local', payload: errorLine }, { now: NOW }).warnings.length, 1);
+
+    for (const [index, value] of invalidValues.entries()) {
+        const tool = localSensorTool(t, [{ get: () => ({ dps: { '1': value, '2': '50' } }) }], { role: 'plate', id: PLATE });
+        await tool.advance(6000);
+        const output = tool.output();
+        assert.equal(output.filter(line => line.kind === 'reading').length, 0, JSON.stringify(value));
+        assert.equal(output.filter(line => line.kind === 'error').length, 1, JSON.stringify(value));
+        if (index === 0) {
+            const failure = JSON.stringify(output.find(line => line.kind === 'error')) + '\n';
+            gx.local(failure, NOW + 6000);
+            assert.equal(gx.state('plate').lastData, original.lastData);
+            assert.equal(gx.state('plate').lastTempAt, original.lastTempAt);
+            assert.equal(gx.summary().plateTemp, 18);
+            assert.equal(warnings.run({ topic: 'local', payload: failure }, { now: NOW + 1 }).warnings.length, 0,
+                'an invalid reading cannot clear a throttled warning');
+        }
+    }
+
+    const zero = localSensorTool(t, [{ get: () => ({ dps: { '1': 0, '2': '50' } }) }], { role: 'plate', id: PLATE });
+    await zero.advance(500);
+    const validZero = zero.output().find(line => line.kind === 'reading');
+    assert.ok(validZero);
+    assert.equal(validZero.temp, 0);
+    gx.local(JSON.stringify(validZero) + '\n', validZero.t);
+    assert.equal(gx.state('plate').lastTempAt, validZero.t);
+    assert.equal(gx.summary().plateTemp, 0);
+    warnings.run({ topic: 'local', payload: JSON.stringify(validZero) + '\n' }, { now: validZero.t });
+    assert.equal(warnings.run({ topic: 'local', payload: errorLine }, { now: validZero.t + 1 }).warnings.length, 1,
+        'a valid zero-degree report is accepted and re-arms the warning');
 });

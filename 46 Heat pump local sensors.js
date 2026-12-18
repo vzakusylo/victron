@@ -30,6 +30,7 @@
 // 4. d#210: a JSON null line no longer drops the rest of the chunk (TGX7-LOCAL-NULL).
 // 5. Copy the buffered tail so it cannot retain the whole stdout chunk.
 // 6. Bound transient connection retries to the observed wake window and isolate per-sensor recovery warnings.
+// 7. d#334: retain full collection, validate temperature/PIR reports, recover crashed takeover gates, and clear fresh room warnings.
 // ==========================
 
 const SENSORS = {
@@ -87,8 +88,19 @@ for (const ln of lines) {
             lastMotionAt: value === 'pir' ? j.t : previous.lastMotionAt || 0 });
         continue;
     }
+    if (j.role === 'dev' && j.id) {
+        if (j.cached) continue;
+        const reported = j.reportedDps;
+        const validPir = j.pirDp && reported && ['pir', 'none'].includes(reported[j.pirDp]);
+        const validReport = reported && typeof reported === 'object' && !Array.isArray(reported) &&
+            Object.values(reported).some((value) => typeof value === 'string' ? value.trim() !== '' :
+                typeof value === 'number' ? Number.isFinite(value) : typeof value === 'boolean');
+        if (j.pirDp ? validPir : validReport) clearWarning(j.id, 'dev');
+        continue;
+    }
     if (!SENSORS[j.id]) continue;
     const s = SENSORS[j.id];
+    if (j.temp !== null && j.temp !== undefined && (typeof j.temp !== 'number' || !Number.isFinite(j.temp))) continue;
     if (lastT[s.role] && j.t <= lastT[s.role]) continue;
     lastT[s.role] = j.t;
     local[s.role] = j.t;
