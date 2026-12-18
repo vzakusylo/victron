@@ -19,7 +19,8 @@ const PLATE = 'bfe949ce996182ffb9b1zl';
 const LOCAL_TOOL = fs.readFileSync(path.join(__dirname, '..', 'tools', 'tuya-local-sensors.js'), 'utf8');
 
 function localSensorTool(t, behaviors, {
-    root: sharedRoot, role = 'plate', id = 'fixture-sensor', pirDp, fsModule = require('fs'), autoBeacon = true
+    root: sharedRoot, role = 'plate', id = 'fixture-sensor', pirDp, dps = {}, initialLast = {}, initialNow = NOW,
+    fsModule = require('fs'), autoBeacon = true
 } = {}) {
     const root = sharedRoot || fs.mkdtempSync(path.join(os.tmpdir(), 'tuya-local-sensor-test-'));
     if (!sharedRoot) t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -27,14 +28,14 @@ function localSensorTool(t, behaviors, {
     const last = path.join(root, 'last.json');
     const lockDir = path.join(root, 'locks');
     fs.mkdirSync(lockDir, { recursive: true });
-    fs.writeFileSync(keys, JSON.stringify({ [id]: { role, key: 'fixture-key', ...(pirDp ? { pirDp } : {}) } }));
-    fs.writeFileSync(last, JSON.stringify({}));
+    fs.writeFileSync(keys, JSON.stringify({ [id]: { role, key: 'fixture-key', ...(pirDp ? { pirDp } : {}), dps } }));
+    if (!sharedRoot || Object.keys(initialLast).length) fs.writeFileSync(last, JSON.stringify(initialLast));
 
     const beaconKey = crypto.createHash('md5').update('yGAdlopoPVldABfn').digest();
     const cipher = crypto.createCipheriv('aes-128-ecb', beaconKey, null);
     const encrypted = Buffer.concat([cipher.update(JSON.stringify({ gwId: id, ip: 'fixture-host', version: '3.3' })), cipher.final()]);
     const beacon = Buffer.concat([Buffer.from('000055aa', 'hex'), Buffer.alloc(16), encrypted, Buffer.alloc(8)]);
-    let now = NOW, timerId = 0, instanceIndex = 0, active = 0, maxActive = 0, disconnects = 0;
+    let now = initialNow, timerId = 0, instanceIndex = 0, active = 0, maxActive = 0, disconnects = 0;
     const timers = new Map(), instances = [], output = [];
     const setTimeout = (callback, delay) => {
         const id = ++timerId;
@@ -385,6 +386,103 @@ test('an invalid temperature DP does not stop collection of a later valid push',
     assert.equal(output.filter(line => line.kind === 'reading').length, 1);
     assert.equal(output.find(line => line.kind === 'reading').temp, 23.7);
     assert.equal(output.some(line => line.kind === 'error'), false);
+});
+
+test('cached heat-pump readings must agree with raw DP 1 and keep their observation timestamp', t => {
+    const invalidAt = NOW - 10000;
+    const invalid = localSensorTool(t, [], { id: PLATE, autoBeacon: false,
+        initialLast: { [PLATE]: { t: invalidAt, temp: 0, dps: { '1': null } } } });
+    assert.equal(invalid.output().filter(line => line.kind === 'reading').length, 0);
+    assert.equal(invalid.output().find(line => line.kind === 'error').error, 'invalid cached temperature');
+
+    const cachedAt = NOW - 5000;
+    const valid = localSensorTool(t, [], { id: PLATE, autoBeacon: false,
+        initialLast: { [PLATE]: { t: cachedAt, temp: 0, dps: { '1': 0 } } } });
+    const replay = valid.output().find(line => line.kind === 'reading');
+    assert.equal(replay.temp, 0);
+    assert.equal(replay.t, cachedAt, 'cache replay retains the original observation time');
+
+    const gx = fixture();
+    gx.local(reading(PLATE, NOW, { temp: 18, dps: { '1': '180' } }));
+    const result = gx.local(reading(PLATE, NOW + 1000, { temp: 0, cached: true, dps: { '1': null } }), NOW + 1000);
+    assert.equal(result, null, 'an inconsistent cached replay is discarded by Node 46');
+    assert.equal(gx.state('plate').lastData, NOW, 'Node 46 cannot refresh the controller with an inconsistent cache');
+});
+
+test('room reads wait for a valid temperature DP and recover after invalid follow-up packets', async t => {
+    const dps = { '1': { code: 'temp_current', scale: 1 } };
+    const invalidOnly = localSensorTool(t, [{
+        get: () => ({ dps: { '1': null } }),
+        pushes: [{ after: 3500, data: { dps: { '1': '218' } } }]
+    }], { role: 'dev', id: 'room-invalid-only', dps });
+    await invalidOnly.advance(1600);
+    assert.equal(invalidOnly.output().filter(line => line.kind === 'reading' || line.kind === 'error').length, 0,
+        'an invalid-only response does not complete the read');
+    await invalidOnly.advance(3400);
+    assert.equal(invalidOnly.output().find(line => line.kind === 'reading').reportedDps['1'], '218');
+    assert.equal(invalidOnly.output().some(line => line.kind === 'error'), false);
+
+    const noUsableData = localSensorTool(t, [{ get: () => ({ dps: { '1': null } }) }], {
+        role: 'dev', id: 'room-no-valid-dps', dps
+    });
+    await noUsableData.advance(6000);
+    assert.equal(noUsableData.output().filter(line => line.kind === 'reading').length, 0);
+    assert.match(noUsableData.output().find(line => line.kind === 'error').error, /no data \(read timed out\)/);
+
+    const room = localSensorTool(t, [{
+        get: () => ({ dps: { '1': '220' } }),
+        pushes: [
+            { after: 200, data: { dps: { '1': null } } },
+            { after: 900, data: { dps: { '1': '218' } } }
+        ]
+    }], { role: 'dev', id: 'room-invalid-followup', dps });
+    await room.advance(1600);
+    assert.equal(room.output().filter(line => line.kind === 'reading' || line.kind === 'error').length, 0,
+        'an invalid follow-up cancels the premature completion timer');
+    await room.advance(800);
+    assert.equal(room.output().find(line => line.kind === 'reading').reportedDps['1'], '218');
+    assert.equal(room.output().some(line => line.kind === 'error'), false);
+});
+
+test('invalid PIR follow-ups cancel completion and preserve collection for a later valid state', async t => {
+    const tool = localSensorTool(t, [{
+        get: () => ({ dps: { '101': 'pir' } }),
+        pushes: [
+            { after: 200, data: { dps: { '101': null } } },
+            { after: 900, data: { dps: { '101': 'none' } } }
+        ]
+    }], { role: 'dev', id: 'pir-invalid-followup', pirDp: '101', dps: { '101': { code: 'pir_state' } } });
+    await tool.advance(1600);
+    assert.equal(tool.output().filter(line => line.kind === 'reading' || line.kind === 'error').length, 0);
+    await tool.advance(800);
+    const result = tool.output().find(line => line.kind === 'reading');
+    assert.equal(result.reportedDps['101'], 'none');
+    assert.equal(tool.output().some(line => line.kind === 'error'), false);
+});
+
+test('room temperature observation time is unchanged by a later battery-only wake', async t => {
+    const id = 'room-temperature-timestamp';
+    const observedAt = Date.now();
+    const batteryAt = observedAt + DAY;
+    const dps = { '1': { code: 'temp_current', scale: 1 }, '2': { code: 'battery_percentage' } };
+    const temperature = localSensorTool(t, [{ get: () => ({ dps: { '1': '214', '2': 90 } }) }], {
+        role: 'dev', id, dps, autoBeacon: false, initialNow: observedAt
+    });
+    temperature.trigger();
+    await temperature.advance(1500);
+    const original = temperature.output().find(line => line.kind === 'reading');
+    assert.ok(original, JSON.stringify(temperature.output()));
+    assert.equal(original.temperatureObservedAt, original.t);
+
+    const battery = localSensorTool(t, [{ get: () => ({ dps: { '2': 88 } }) }], {
+        root: temperature.root, role: 'dev', id, dps, autoBeacon: false, initialNow: batteryAt
+    });
+    battery.trigger();
+    await battery.advance(1500);
+    const update = battery.output().filter(line => line.kind === 'reading' && !line.cached).at(-1);
+    assert.ok(update, JSON.stringify(battery.output()));
+    assert.equal(update.t, batteryAt + 1500);
+    assert.equal(update.temperatureObservedAt, original.t);
 });
 
 test('overlapping local sensor listeners share the per-device connection lock', async t => {

@@ -51,6 +51,7 @@
 //    (IP found by its MAC in the ARP table) no longer shows the note "IP not found".
 // 8. d#179: pir_state (motion sensor in front of the toilet, Smart Life category tdq) shown as Motion: motion / no motion;
 //    tools/tuya-local-sensors.js logs every wake to grid-control-logs/sensor-events/YYYY-MM-DD.jsonl.
+// 9. d#336: room temperature freshness and cloud fallback use temperature observation time, not battery activity.
 // ==========================
 
 const CFG_DIR = '/data/home/nodered/grid-control-config';
@@ -69,6 +70,7 @@ const CODES = {
     add_ele: ['Energy', 'kWh'], forward_energy_total: ['Energy total', 'kWh'], total_forward_energy: ['Energy total', 'kWh']
 };
 const BATTERY_CODES = ['battery_state', 'battery_percentage', 'va_battery', 'battery_value'];
+const TEMP_CODES = new Set(['temp_current', 'va_temperature', 'temp_value']);
 const STALE_MS = 5 * 60 * 1000;
 const SENSOR_STALE_H = 24;
 const SMOKE_STALE_H = 48;                  // smoke detectors (ywbj) report about once a day
@@ -199,6 +201,24 @@ function batteryInfo(bat) {
     return { text: p + ' %', low: p <= LOW_BAT_PCT };
 }
 
+function numericDp(value) {
+    if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+    if (typeof value !== 'string' || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim())) return null;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+}
+
+function temperatureObservedAt(record, meta, now) {
+    if (!record) return 0;
+    const stored = record.temperatureObservedAt;
+    if (Number.isFinite(stored) && stored > 0 && stored <= now) return stored;
+    const reported = record.reportedDps;
+    const observed = reported && typeof reported === 'object' && !Array.isArray(reported) &&
+        Object.entries(meta.dps || {}).some(([dp, def]) => def && TEMP_CODES.has(def.code) &&
+            Object.hasOwn(reported, dp) && numericDp(reported[dp]) !== null);
+    return observed && Number.isFinite(record.t) && record.t > 0 && record.t <= now ? record.t : 0;
+}
+
 const VEBUS_STATE = { 0: 'Off', 1: 'Low power', 2: 'Fault', 3: 'Bulk', 4: 'Absorption', 5: 'Float', 6: 'Storage', 7: 'Equalize', 8: 'Passthru', 9: 'Inverting', 10: 'Power assist', 11: 'Power supply', 252: 'External control' };
 
 function tuyaDevices(now, last) {
@@ -288,11 +308,17 @@ function smartLifeDevices(now, meta, poll, last, cloud) {
         if (m.node || shown.includes(m.name)) continue;          // already a card above (34 / 46)
         const lr = m.battery ? (last[id] || null) : (poll[id] || null);
         const cr = m.battery ? ((cloud || {})[id] || null) : null;
-        const fromCloud = !!(cr && cr.t && (!lr || !lr.t || (now - lr.t > SENSOR_STALE_H * 3600 * 1000 && cr.t > lr.t)));   // local first
+        const staleH = m.category === 'ywbj' ? SMOKE_STALE_H : SENSOR_STALE_H;
+        const hasTemperature = Object.values(m.dps || {}).some(def => def && TEMP_CODES.has(def.code));
+        const localObservedAt = m.battery && hasTemperature ? temperatureObservedAt(lr, m, now)
+            : lr && Number.isFinite(lr.t) ? lr.t : 0;
+        const fromCloud = !!(cr && cr.t && (!lr || !localObservedAt ||
+            (now - localObservedAt > SENSOR_STALE_H * 3600 * 1000 && cr.t > localObservedAt)));   // local first
         const r = fromCloud ? cr : lr;
         const t = r && r.t ? r.t : 0;
-        const staleH = m.category === 'ywbj' ? SMOKE_STALE_H : SENSOR_STALE_H;
         const online = !!t && now - t <= (m.battery ? staleH * 3600 * 1000 : POLL_STALE_MS);
+        const tempAt = m.battery && hasTemperature ? (fromCloud ? t : localObservedAt) : t;
+        const temperatureOnline = !!tempAt && tempAt <= now && now - tempAt <= (m.battery ? staleH * 3600 * 1000 : POLL_STALE_MS);
         const values = [];
         let battery = null;
         const dps = (r && r.dps) || {};
@@ -320,7 +346,7 @@ function smartLifeDevices(now, meta, poll, last, cloud) {
             link: fromCloud ? 'Tuya cloud (no local beacon)' : (m.battery ? 'Tuya local, wakes on change' : 'Tuya local (Wi-Fi)'),
             source: fromCloud ? 'cloud' : 'local', staleH, state: online ? 'CONNECTED' : 'OFFLINE',
             lastData: t, ageS: t ? Math.round((now - t) / 1000) : null, online, values, battery, note,
-            alert: m.battery && m.cloudOnline
+            alert: m.battery && m.cloudOnline, temperatureObservedAt: tempAt, temperatureOnline
         });
     }
     return out.sort((a, b) => (a.group === b.group ? a.name.localeCompare(b.name) : a.group.localeCompare(b.group)));
@@ -497,8 +523,8 @@ if (msg.topic === 'read') {
         for (const v of temperatures) {
             model.temperatureSensors.push({ key: (d.group === 'air' ? 'air-monitor' : d.id) + ':' + v.k, name: d.name + ' / ' + v.k,
                 value: v.v === null ? null : Number(String(v.v).replace(/\s*°C$/, '')),
-                t: (d.group === 'air' ? d.temperatureObservedAt : d.lastData) || 0,
-                online: !!d.online, source: d.link || d.group });
+                t: d.temperatureObservedAt ?? d.lastData ?? 0,
+                online: d.temperatureOnline ?? !!d.online, source: d.link || d.group });
         }
     }
     const pirIds = Object.keys(p.meta).filter((id) => Object.values(p.meta[id].dps || {}).some((dp) => dp.code === 'pir_state'));

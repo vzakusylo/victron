@@ -31,6 +31,28 @@ test('temperature chart includes Stair, excludes Temp hp and joins readings only
     assert.doesNotMatch(template, /<circle ng-repeat="p in r\.points/);
 });
 
+test('room temperature freshness and cloud fallback ignore newer battery-only activity', () => {
+    const now = t;
+    const temperatureAt = now - 2 * 86400000;
+    const meta = { room: { name: 'Living room', battery: true, cloudOnline: true,
+        dps: { 1: { code: 'temp_current', scale: 1 }, 2: { code: 'battery_percentage' } } } };
+    const local = { room: { t: now, temperatureObservedAt: temperatureAt,
+        dps: { 1: '200', 2: 88 }, reportedDps: { 2: 88 } } };
+    const payload = `@@ROOM_EXCLUSIONS\n${roomPolicy(meta)}\n@@META\n${JSON.stringify(meta)}\n@@LAST\n${JSON.stringify(local)}\n@@DBUSJSON {"services":[]}`;
+    const result = loadNode('50 Devices model.js').run({ topic: 'read', payload }, { now }).result[0].payload;
+    const room = result.temperatureSensors.find(sensor => sensor.key === 'room:Temperature');
+    assert.equal(room.t, temperatureAt);
+    assert.equal(room.online, false, 'the device wake must not make its old temperature fresh');
+
+    const cloudAt = now - 3600000;
+    const withCloud = loadNode('50 Devices model.js').run({ topic: 'read', payload:
+        payload.replace('@@DBUSJSON', `@@CLOUD\n${JSON.stringify({ devices: { room: { t: cloudAt, dps: { 1: 221, 2: 88 } } } })}\n@@DBUSJSON`)
+    }, { now }).result[0].payload.temperatureSensors.find(sensor => sensor.key === 'room:Temperature');
+    assert.equal(withCloud.t, cloudAt);
+    assert.equal(withCloud.online, true);
+    assert.equal(withCloud.value, 22.1);
+});
+
 function roomPolicy(meta = {}) {
     const request = loadNode('50 Devices model.js').run({ topic: 'tick' }, { now: t }).result[1];
     // Unwrap the outer sh -c argument, then execute only its local Node classifier, not the device polling.

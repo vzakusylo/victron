@@ -31,6 +31,7 @@
 // 5. Copy the buffered tail so it cannot retain the whole stdout chunk.
 // 6. Bound transient connection retries to the observed wake window and isolate per-sensor recovery warnings.
 // 7. d#334: retain full collection, validate temperature/PIR reports, recover crashed takeover gates, and clear fresh room warnings.
+// 8. d#336: reject cached heat-pump temperatures inconsistent with their original raw DP.
 // ==========================
 
 const SENSORS = {
@@ -45,6 +46,12 @@ function clearWarning(id, role) {
     delete warnings[warningKey(id, role)];
     if (role === 'acc' || role === 'plate') delete warnings[warningKey('', role)];
     context.set('warningAt', warnings);
+}
+function rawTemperature(raw) {
+    if (typeof raw === 'number') return Number.isFinite(raw) ? raw / 10 : null;
+    if (typeof raw !== 'string' || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw.trim())) return null;
+    const value = Number(raw);
+    return Number.isFinite(value) ? value / 10 : null;
 }
 
 if (msg.topic === 'local' && (msg.payload === undefined || msg.payload === '' || typeof msg.payload === 'number' || msg.payload === 'tick')) {
@@ -100,6 +107,13 @@ for (const ln of lines) {
     }
     if (!SENSORS[j.id]) continue;
     const s = SENSORS[j.id];
+    if (j.cached) {
+        const decoded = j.dps && rawTemperature(j.dps['1']);
+        if (decoded === null || decoded === undefined || typeof j.temp !== 'number' || !Number.isFinite(j.temp) || j.temp !== decoded) {
+            node.warn('Heat pump local sensors: cached temperature does not match raw DP');
+            continue;
+        }
+    }
     if (j.temp !== null && j.temp !== undefined && (typeof j.temp !== 'number' || !Number.isFinite(j.temp))) continue;
     if (lastT[s.role] && j.t <= lastT[s.role]) continue;
     lastT[s.role] = j.t;

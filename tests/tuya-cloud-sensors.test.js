@@ -12,12 +12,13 @@ const ID = 'test-motion-sensor';
 const NOW = Date.parse('2026-11-14T13:00:00Z');
 const meta = { [ID]: { name: 'Motion Sensor', battery: true, cloudOnline: true, dps: { 101: { code: 'pir_state' } } } };
 
-async function run(pages, { previous = {}, files = new Map(), now = NOW, localReading = null, rawEvents = false } = {}) {
+async function run(pages, { previous = {}, files = new Map(), now = NOW, localReading = null,
+    metadata = meta, id = ID, rawEvents = false } = {}) {
     files = new Map(files);
     files.set(DIR + 'tuya-cloud.json', JSON.stringify({ accessId: 'test-id', accessSecret: 'test-secret', endpoint: 'https://example.invalid' }));
-    files.set(DIR + 'tuya-devices-meta.json', JSON.stringify(meta));
-    files.set(DIR + 'tuya-devices-cloud.json', JSON.stringify({ at: 0, devices: { [ID]: previous } }));
-    files.set(DIR + 'tuya-local-sensors-last.json', JSON.stringify(localReading ? { [ID]: localReading } : {}));
+    files.set(DIR + 'tuya-devices-meta.json', JSON.stringify(metadata));
+    files.set(DIR + 'tuya-devices-cloud.json', JSON.stringify({ at: 0, devices: { [id]: previous } }));
+    files.set(DIR + 'tuya-local-sensors-last.json', JSON.stringify(localReading ? { [id]: localReading } : {}));
     const requests = [];
     const diagnostics = [];
     let page = 0;
@@ -168,6 +169,21 @@ test('battery-only local wakes do not suppress PIR history fallback, but real PI
     assert.equal(fallback.events.length, 1);
     const local = await run([], { localReading: { t: NOW, pirSeenAt: NOW, reportedDps: { 101: 'pir' } } });
     assert.equal(local.requests.length, 0);
+});
+
+test('battery-only room wakes do not suppress cloud fallback for a stale temperature', async () => {
+    const roomMeta = { [ID]: { name: 'Room sensor', battery: true, cloudOnline: true,
+        dps: { 101: { code: 'temp_current' }, 102: { code: 'battery_percentage' } } } };
+    const stale = await run([], { metadata: roomMeta, localReading: {
+        t: NOW, temperatureObservedAt: NOW - 2 * 24 * 3600000, dps: { 101: '210', 102: 88 }, reportedDps: { 102: 88 }
+    } });
+    assert.ok(stale.requests.some(request => request.pathname.endsWith('/shadow/properties')),
+        'the new activity timestamp cannot hide an old temperature from the cloud fallback');
+
+    const fresh = await run([], { metadata: roomMeta, localReading: {
+        t: NOW, temperatureObservedAt: NOW, dps: { 101: '210', 102: 88 }, reportedDps: { 101: '210' }
+    } });
+    assert.equal(fresh.requests.length, 0, 'a fresh local temperature still suppresses cloud polling');
 });
 
 test('setup recognizes a sleeping PIR sensor and preserves its known endpoint while asleep', async () => {

@@ -20,6 +20,7 @@
 //   again at every start (cached: true), so the page has values after a restart.
 // Output: one JSON line per event, never the keys:
 //   { kind: 'start', t, devices }   { kind: 'reading', t, role, id, ip, version, temp, hum, bat, dps, cached }
+//   Room-device readings also carry temperatureObservedAt, separate from the device activity time t.
 //   { kind: 'error', t, role, error }
 'use strict';
 const fs = require('fs');
@@ -94,11 +95,46 @@ function decodeBeacon(m) {
     return null;
 }
 
-function temperatureDp(raw) {
-    if (typeof raw === 'number') return Number.isFinite(raw) ? raw / 10 : null;
+const TEMP_DP_CODES = new Set(['temp_current', 'va_temperature', 'temp_value']);
+function numericDp(raw) {
+    if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
     if (typeof raw !== 'string' || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw.trim())) return null;
     const value = Number(raw);
-    return Number.isFinite(value) ? value / 10 : null;
+    return Number.isFinite(value) ? value : null;
+}
+function temperatureDp(raw) {
+    const value = numericDp(raw);
+    return value === null ? null : value / 10;
+}
+
+function validDp(k, dp, value) {
+    const code = k.dps && k.dps[dp] && k.dps[dp].code;
+    if (dp === String(k.pirDp || '') || code === 'pir_state') return value === 'pir' || value === 'none';
+    if (['acc', 'plate'].includes(k.role) && dp === '1') return temperatureDp(value) !== null;
+    if (TEMP_DP_CODES.has(code)) return numericDp(value) !== null;
+    return typeof value === 'boolean' || typeof value === 'number' && Number.isFinite(value) ||
+        typeof value === 'string' && value.trim() !== '';
+}
+
+function validDps(k, dps) {
+    const valid = {};
+    for (const [dp, value] of Object.entries(dps)) if (validDp(k, dp, value)) valid[dp] = value;
+    return valid;
+}
+
+function invalidatesCompletion(k, dps) {
+    if (['acc', 'plate'].includes(k.role) && Object.hasOwn(dps, '1') && temperatureDp(dps['1']) === null) return true;
+    if (k.role === 'dev' && k.pirDp && Object.hasOwn(dps, k.pirDp) && !validDp(k, k.pirDp, dps[k.pirDp])) return true;
+    if (k.role === 'dev' && !k.pirDp) {
+        return Object.entries(dps).some(([dp, value]) => TEMP_DP_CODES.has(k.dps && k.dps[dp] && k.dps[dp].code) &&
+            numericDp(value) === null);
+    }
+    return false;
+}
+
+function hasReportedTemperature(k, dps) {
+    return Object.entries(dps || {}).some(([dp, value]) =>
+        TEMP_DP_CODES.has(k.dps && k.dps[dp] && k.dps[dp].code) && numericDp(value) !== null);
 }
 
 function decode(dps) {
@@ -114,10 +150,16 @@ if (!keys) { out({ kind: 'error', error: 'no key file' }); process.exit(1); }
 // tools/tuya-devices-setup.js, role 'dev'; their raw DPs are decoded by "Devices model" (50).
 const ALL = readJson(process.env.TUYA_DEVICES || DIR + 'tuya-devices.json', {});
 for (const id of Object.keys(ALL)) {
-    if (!keys[id] && ALL[id].battery && ALL[id].key) keys[id] = {
-        role: 'dev', key: ALL[id].key, name: ALL[id].name, ip: ALL[id].ip, version: ALL[id].version,
-        pirDp: Object.keys(ALL[id].dps || {}).find((dp) => ALL[id].dps[dp].code === 'pir_state')
+    const device = ALL[id];
+    const pirDp = Object.keys(device.dps || {}).find((dp) => device.dps[dp].code === 'pir_state');
+    if (!keys[id] && device.battery && device.key) keys[id] = {
+        role: 'dev', key: device.key, name: device.name, ip: device.ip, version: device.version,
+        pirDp, dps: device.dps || {}
     };
+    else if (keys[id] && keys[id].role === 'dev') {
+        keys[id].dps = keys[id].dps || device.dps || {};
+        keys[id].pirDp = keys[id].pirDp || pirDp;
+    }
 }
 let TuyAPI;
 try { TuyAPI = require(LIB); } catch (e) { out({ kind: 'error', error: 'tuyapi not found: ' + safeError(e) }); process.exit(1); }
@@ -125,7 +167,17 @@ try { TuyAPI = require(LIB); } catch (e) { out({ kind: 'error', error: 'tuyapi n
 const last = readJson(LAST, {});
 out({ kind: 'start', devices: Object.keys(keys).map((id) => keys[id].role) });
 for (const id of Object.keys(last)) {
-    if (keys[id]) out(Object.assign({}, last[id], { kind: 'reading', cached: true, t: last[id].t }));
+    if (!keys[id]) continue;
+    if (['acc', 'plate'].includes(keys[id].role)) {
+        const record = last[id];
+        const decoded = record && record.dps && temperatureDp(record.dps['1']);
+        if (!Number.isFinite(record && record.t) || decoded === null || decoded === undefined ||
+            typeof record.temp !== 'number' || !Number.isFinite(record.temp) || record.temp !== decoded) {
+            out({ kind: 'error', role: keys[id].role, id, error: 'invalid cached temperature' });
+            continue;
+        }
+    }
+    out(Object.assign({}, last[id], { kind: 'reading', cached: true, t: last[id].t }));
 }
 
 const busy = {};
@@ -331,13 +383,19 @@ function readAttempt(id, beacon) {
         };
         const take = (d) => {
             if (finished) return;
-            if (!d || typeof d !== 'object' || !d.dps) return;
-            Object.assign(dps, d.dps);
-            if (k.role === 'dev' && k.pirDp && ['pir', 'none'].includes(dps[k.pirDp])) {
-                if (!completion) completion = setTimeout(() => finish(), 1500);
-            } else if (k.role === 'dev' && !k.pirDp && Object.keys(dps).length > 0 && !completion) {
+            if (!d || typeof d !== 'object' || !d.dps || typeof d.dps !== 'object' || Array.isArray(d.dps)) return;
+            if (completion && invalidatesCompletion(k, d.dps)) {
+                clear(completion);
+                completion = null;
+            }
+            const reported = validDps(k, d.dps);
+            Object.assign(dps, reported);
+            if (k.role === 'dev' && k.pirDp && ['pir', 'none'].includes(reported[k.pirDp]) && !completion) {
                 completion = setTimeout(() => finish(), 1500);
-            } else if (['acc', 'plate'].includes(k.role) && temperatureDp(dps['1']) !== null && dps['2'] !== undefined && !completion) {
+            } else if (k.role === 'dev' && !k.pirDp && Object.keys(reported).length > 0 && !completion) {
+                completion = setTimeout(() => finish(), 1500);
+            } else if (['acc', 'plate'].includes(k.role) && Object.keys(reported).length > 0 &&
+                temperatureDp(dps['1']) !== null && dps['2'] !== undefined && !completion) {
                 completion = setTimeout(() => finish(), 500);
             }
         };
@@ -373,10 +431,18 @@ function releaseLock(lock) {
 function publishReading(id, beacon, dps) {
     const k = keys[id];
     // a wake does not always push every DP: keep the DPs of the last reading that this one lacks
-    const prev = last[id] && last[id].dps ? last[id].dps : {};
+    const previous = last[id] || {};
+    const prev = previous.dps || {};
     const allDps = k.role === 'dev' ? Object.assign({}, prev, dps) : dps;
-    const r = Object.assign({ kind: 'reading', t: Date.now(), role: k.role, id, ip: beacon.ip, version: beacon.version, dps: allDps, reportedDps: dps, cached: false },
-        k.role === 'dev' ? { temp: null, hum: null, bat: null } : decode(dps));
+    const t = Date.now();
+    const temperatureObservedAt = k.role === 'dev'
+        ? (hasReportedTemperature(k, dps) ? t : Number.isFinite(previous.temperatureObservedAt) && previous.temperatureObservedAt > 0
+            ? previous.temperatureObservedAt
+            : hasReportedTemperature(k, previous.reportedDps) && Number.isFinite(previous.t) ? previous.t : 0)
+        : undefined;
+    const r = Object.assign({ kind: 'reading', t, role: k.role, id, ip: beacon.ip, version: beacon.version, dps: allDps,
+        reportedDps: dps, cached: false },
+    k.role === 'dev' ? { temp: null, hum: null, bat: null, temperatureObservedAt } : decode(dps));
     if (k.pirDp) r.pirDp = k.pirDp;
     if (k.pirDp) r.pirSeenAt = ['pir', 'none'].includes(dps[k.pirDp]) ? r.t : (last[id] && last[id].pirSeenAt) || 0;
     last[id] = Object.assign({}, r, { kind: undefined, cached: undefined });

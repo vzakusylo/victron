@@ -37,12 +37,31 @@ if (Date.now() - (prev.at || 0) < EVERY_MS && !process.argv.includes('--now')) p
 const meta = readJson(DIR + 'tuya-devices-meta.json', {});
 const local = readJson(DIR + 'tuya-local-sensors-last.json', {});
 const cfg = readJson(DIR + 'tuya-cloud.json', null);
+const TEMP_DP_CODES = new Set(['temp_current', 'va_temperature', 'temp_value']);
+function numericDp(value) {
+    if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+    if (typeof value !== 'string' || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim())) return null;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+}
+function temperatureObservedAt(record, device, now) {
+    if (!record) return 0;
+    const stored = record.temperatureObservedAt;
+    if (Number.isFinite(stored) && stored > 0 && stored <= now) return stored;
+    const reported = record.reportedDps;
+    const observed = reported && typeof reported === 'object' && !Array.isArray(reported) &&
+        Object.entries(device.dps || {}).some(([dp, def]) => def && TEMP_DP_CODES.has(def.code) &&
+            Object.hasOwn(reported, dp) && numericDp(reported[dp]) !== null);
+    return observed && Number.isFinite(record.t) && record.t > 0 && record.t <= now ? record.t : 0;
+}
 
 const ids = Object.keys(meta).filter((id) => {
     const m = meta[id] || {};
     const l = local[id];
     const pirDp = Object.keys(m.dps || {}).find((dp) => m.dps[dp].code === 'pir_state');
-    const localT = l && (pirDp ? l.pirSeenAt || (['pir', 'none'].includes((l.reportedDps || {})[pirDp]) ? l.t : 0) : l.t);
+    const hasTemperature = Object.values(m.dps || {}).some(def => def && TEMP_DP_CODES.has(def.code));
+    const localT = l && (pirDp ? l.pirSeenAt || (['pir', 'none'].includes((l.reportedDps || {})[pirDp]) ? l.t : 0)
+        : hasTemperature ? temperatureObservedAt(l, m, Date.now()) : l.t);
     return m.battery && !m.node && m.cloudOnline && !HEAT_PUMP_SENSORS.includes(m.name) && !(localT && Date.now() - localT < LOCAL_FRESH_MS);
 });
 
