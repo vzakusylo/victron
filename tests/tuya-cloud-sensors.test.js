@@ -270,7 +270,8 @@ test('known-IP PIR listener waits for PIR after a battery-first packet and share
             Date: class extends Date { static now() { return now; } },
             process: { argv: ['node', 'listener'], env: {}, stdout: { write: (text) => messages.push(JSON.parse(text)) }, exit() {} },
             setInterval: (fn) => { tick = fn; },
-            setTimeout: (fn, delay) => timers.push({ fn, delay })
+            setTimeout: (fn, delay) => timers.push({ fn, delay }),
+            clearTimeout() {}
         });
         return { tick: () => tick(), timers, messages, emitPir: (state = 'pir') => device.emit('data', { dps: { 101: state } }) };
     }
@@ -280,6 +281,7 @@ test('known-IP PIR listener waits for PIR after a battery-first packet and share
     assert.ok(!first.timers.some(timer => timer.delay === 1500), 'a battery packet must not end the PIR collection early');
     first.emitPir();
     first.timers.find((timer) => timer.delay === 1500).fn();
+    await new Promise(setImmediate);
     const reading = first.messages.find((message) => message.kind === 'reading');
     assert.equal(reading.dps['101'], 'pir');
     assert.equal(reading.dps['102'], 'high');
@@ -299,6 +301,7 @@ test('known-IP PIR listener waits for PIR after a battery-first packet and share
     await new Promise(setImmediate);
     first.emitPir();
     first.timers.findLast(timer => timer.delay === 1500).fn();
+    await new Promise(setImmediate);
     assert.equal(first.timers.filter(timer => timer.delay === 20000).length, 1, 'unchanged PIR requires no append');
     assert.equal(first.messages.filter(message => message.kind === 'reading').length, 2, 'the live reading still updates');
     now += 21000;
@@ -306,6 +309,7 @@ test('known-IP PIR listener waits for PIR after a battery-first packet and share
     await new Promise(setImmediate);
     first.emitPir('none');
     first.timers.findLast(timer => timer.delay === 1500).fn();
+    await new Promise(setImmediate);
     await first.timers.findLast(timer => timer.delay === 20000).fn();
     assert.deepEqual(files.get(event[0]).trim().split('\n').map(line => JSON.parse(line).dps['101']), ['pir', 'none']);
 });

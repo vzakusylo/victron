@@ -29,6 +29,7 @@
 // 3. d#138: DPs missing in a wake (null) are not sent, so 34 keeps their last value.
 // 4. d#210: a JSON null line no longer drops the rest of the chunk (TGX7-LOCAL-NULL).
 // 5. Copy the buffered tail so it cannot retain the whole stdout chunk.
+// 6. Retry timed-out local reads safely and clear the warning throttle on recovery.
 // ==========================
 
 const SENSORS = {
@@ -54,7 +55,8 @@ for (const ln of lines) {
     if (j === null) continue;
     if (j.kind === 'error') {
         const last = context.get('lastErr') || 0;
-        if (Date.now() - last > 30 * 60 * 1000) { node.warn('Heat pump local sensors: ' + (j.role ? j.role + ': ' : '') + j.error); context.set('lastErr', Date.now()); }
+        const error = typeof j.error === 'string' && j.error.trim() ? j.error.trim() : 'sensor read failed';
+        if (Date.now() - last > 30 * 60 * 1000) { node.warn('Heat pump local sensors: ' + (j.role ? j.role + ': ' : '') + error); context.set('lastErr', Date.now()); }
         continue;
     }
     if (j.kind !== 'reading' || !Number.isFinite(j.t)) continue;
@@ -75,6 +77,7 @@ for (const ln of lines) {
     if (lastT[s.role] && j.t <= lastT[s.role]) continue;
     lastT[s.role] = j.t;
     local[s.role] = j.t;
+    context.set('lastErr', 0);
     // a wake does not always push every DP (battery_state often missing): keep the last value then
     const dps = {};
     if (j.temp !== null && j.temp !== undefined) dps.temp = j.temp;

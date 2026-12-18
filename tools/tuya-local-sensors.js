@@ -26,6 +26,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const dgram = require('dgram');
 const net = require('net');
+const path = require('path');
 
 const DIR = '/data/home/nodered/grid-control-config/';
 const KEYS = process.env.TUYA_LOCAL_KEYS || DIR + 'tuya-local-sensors.json';
@@ -35,10 +36,23 @@ const LIB = process.env.TUYAPI || '/data/home/nodered/.node-red/node_modules/tuy
 const LIFE_MS = (Number(process.argv[2]) || 630) * 1000;
 const COLLECT_MS = 6000;      // stay connected at most this long (battery)
 const QUIET_MS = 20000;       // ignore further beacons of the same wake
+const READ_ATTEMPTS = 2;
+const RETRY_BACKOFF_MS = 500;
+const DISCONNECT_MS = 1000;
+const LOCK_DIR = process.env.TUYA_LOCAL_LOCK_DIR || '/tmp';
 const BEACON_KEY = crypto.createHash('md5').update('yGAdlopoPVldABfn').digest();
 
 const out = (o) => process.stdout.write(JSON.stringify(Object.assign({ t: Date.now() }, o)) + '\n');
 const readJson = (f, dflt) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { return dflt; } };
+function safeError(error) {
+    let message = typeof error === 'string' ? error.trim() :
+        error && typeof error === 'object' ? String(error.code || error.message || error.name || '') : '';
+    if (!message) message = error && typeof error === 'object' ?
+        (Object.keys(error).length ? 'unrecognized error object' : 'empty error object') : 'unknown error';
+    return message.replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '<host>')
+        .replace(/\b[0-9a-f]{16,}\b/gi, '<redacted>')
+        .replace(/\b[A-Za-z0-9_-]{20,}\b/g, '<redacted>');
+}
 
 function decodeBeacon(m) {
     try {
@@ -125,7 +139,7 @@ async function flushEvents() {
 }
 // The 10-minute listener runs overlap. Share the wake cooldown so only one reader connects.
 function claim(id) {
-    const file = '/tmp/tuya-local-read-' + encodeURIComponent(id) + '.lock';
+    const file = path.join(LOCK_DIR, 'tuya-local-read-' + encodeURIComponent(id) + '.lock');
     try {
         try {
             if (Date.now() - fs.statSync(file).mtimeMs >= QUIET_MS) fs.unlinkSync(file);
@@ -138,42 +152,95 @@ function claim(id) {
     }
 }
 
+function readAttempt(id, beacon) {
+    const k = keys[id];
+    const dps = {};
+    const dev = new TuyAPI({ id, key: k.key, ip: beacon.ip, version: String(beacon.version || '3.3'), issueGetOnConnect: false });
+    return new Promise((resolve) => {
+        let finished = false, timeout, completion;
+        const clear = (timer) => { if (timer) clearTimeout(timer); };
+        const detach = () => {
+            clear(timeout);
+            clear(completion);
+            dev.removeListener('data', take);
+            dev.removeListener('dp-refresh', take);
+        };
+        const detachError = () => dev.removeListener('error', onError);
+        const finish = (why) => {
+            if (finished) return;
+            finished = true;
+            detach();
+            let closing;
+            try { closing = dev.disconnect(); }
+            catch (e) { detachError(); resolve({ error: 'disconnect failed: ' + safeError(e), retry: false }); return; }
+            const closeTimeout = setTimeout(() => {
+                detachError();
+                resolve({ error: 'disconnect timed out', retry: false });
+            }, DISCONNECT_MS);
+            Promise.resolve(closing).then(() => {
+                clear(closeTimeout);
+                detachError();
+                const hasData = k.role === 'dev' ? Object.keys(dps).length > 0 : dps['1'] !== undefined;
+                resolve(hasData ? { dps } : { error: why || 'no data', retry: true });
+            }, (e) => {
+                clear(closeTimeout);
+                detachError();
+                resolve({ error: 'disconnect failed: ' + safeError(e), retry: false });
+            });
+        };
+        const take = (d) => {
+            if (!d || typeof d !== 'object' || !d.dps) return;
+            Object.assign(dps, d.dps);
+            if (k.role === 'dev' && (!k.pirDp || ['pir', 'none'].includes(dps[k.pirDp]))) {
+                if (!completion) completion = setTimeout(() => finish(), 1500);
+            } else if (dps['1'] !== undefined && dps['2'] !== undefined && !completion) {
+                completion = setTimeout(() => finish(), 500);
+            }
+        };
+        const onError = (e) => finish('connection error: ' + safeError(e));
+        dev.on('data', take);
+        dev.on('dp-refresh', take);
+        dev.on('error', onError);
+        timeout = setTimeout(() => finish('read timed out'), COLLECT_MS);
+        Promise.resolve().then(() => dev.connect()).then(() => {
+            if (finished) return;
+            return Promise.resolve(dev.get({ schema: true })).then(take)
+                .catch(() => { /* 3.4 sensors answer "json obj data unvalid"; data may arrive as a push */ });
+        }).catch((e) => finish('connect failed: ' + safeError(e)));
+    });
+}
+
+function publishReading(id, beacon, dps) {
+    const k = keys[id];
+    // a wake does not always push every DP: keep the DPs of the last reading that this one lacks
+    const prev = last[id] && last[id].dps ? last[id].dps : {};
+    const allDps = k.role === 'dev' ? Object.assign({}, prev, dps) : dps;
+    const r = Object.assign({ kind: 'reading', t: Date.now(), role: k.role, id, ip: beacon.ip, version: beacon.version, dps: allDps, reportedDps: dps, cached: false },
+        k.role === 'dev' ? { temp: null, hum: null, bat: null } : decode(dps));
+    if (k.pirDp) r.pirSeenAt = ['pir', 'none'].includes(dps[k.pirDp]) ? r.t : (last[id] && last[id].pirSeenAt) || 0;
+    last[id] = Object.assign({}, r, { kind: undefined, cached: undefined });
+    try { fs.writeFileSync(LAST, JSON.stringify(last, null, 1)); } catch (e) { /* no cache */ }
+    if (k.role === 'dev') queueEvent(r, dps, k);
+    out(r);
+}
+
 function read(id, beacon, lock) {
     if (!lock && !claim(id)) return;
-    const k = keys[id];
+    if (busy[id] && Date.now() - busy[id] < QUIET_MS) return;
     busy[id] = Date.now();
-    const dps = {};
-    let finished = false;
-    const dev = new TuyAPI({ id, key: k.key, ip: beacon.ip, version: String(beacon.version || '3.3'), issueGetOnConnect: false });
-    const finish = (why) => {
-        if (finished) return;
-        finished = true;
-        try { dev.disconnect(); } catch (e) { /* gone */ }
-        if (k.role === 'dev' ? !Object.keys(dps).length : dps['1'] === undefined) { out({ kind: 'error', role: k.role, id, error: 'no data from ' + beacon.ip + ' (' + why + ')' }); return; }
-        // a wake does not always push every DP: keep the DPs of the last reading that this one lacks
-        const prev = last[id] && last[id].dps ? last[id].dps : {};
-        const allDps = k.role === 'dev' ? Object.assign({}, prev, dps) : dps;
-        const r = Object.assign({ kind: 'reading', t: Date.now(), role: k.role, id, ip: beacon.ip, version: beacon.version, dps: allDps, reportedDps: dps, cached: false },
-            k.role === 'dev' ? { temp: null, hum: null, bat: null } : decode(dps));
-        if (k.pirDp) r.pirSeenAt = ['pir', 'none'].includes(dps[k.pirDp]) ? r.t : (last[id] && last[id].pirSeenAt) || 0;
-        last[id] = Object.assign({}, r, { kind: undefined, cached: undefined });
-        try { fs.writeFileSync(LAST, JSON.stringify(last, null, 1)); } catch (e) { /* no cache */ }
-        if (k.role === 'dev') queueEvent(r, dps, k);
-        out(r);
-    };
-    const take = (d) => {
-        if (!d || typeof d !== 'object' || !d.dps) return;
-        Object.assign(dps, d.dps);
-        if (k.role === 'dev' && (!k.pirDp || ['pir', 'none'].includes(dps[k.pirDp]))) setTimeout(() => finish('complete'), 1500);
-        else if (dps['1'] !== undefined && dps['2'] !== undefined) setTimeout(() => finish('complete'), 500);
-    };
-    dev.on('data', take);
-    dev.on('dp-refresh', take);
-    dev.on('error', () => { /* sensor goes back to sleep; handled by the timer */ });
-    setTimeout(() => finish('timeout'), COLLECT_MS);
-    dev.connect()
-        .then(() => dev.get({ schema: true }).then(take).catch(() => { /* 3.4 sensors answer "json obj data unvalid"; the data comes as a push */ }))
-        .catch((e) => finish('connect failed: ' + e.message));
+    (async () => {
+        let reason = 'no data';
+        try {
+            for (let attempt = 0; attempt < READ_ATTEMPTS; attempt++) {
+                const result = await readAttempt(id, beacon);
+                if (result.dps) { publishReading(id, beacon, result.dps); return; }
+                reason = result.error;
+                if (!result.retry || attempt + 1 === READ_ATTEMPTS) break;
+                await new Promise((resolve) => setTimeout(resolve, RETRY_BACKOFF_MS));
+            }
+            out({ kind: 'error', role: keys[id].role, id, error: 'no data (' + reason + ')' });
+        } finally { delete busy[id]; }
+    })();
 }
 
 const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });

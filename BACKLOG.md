@@ -227,6 +227,18 @@ errors, incomplete log coverage, load warnings and feedback gaps still block rea
 Keep grid-stage-timing OFF until a healthy daily ledger and fresh quick PASS. Historical
 #298 remains INCONCLUSIVE. No baseline or trial credit for missing evidence.
 
+**P0-03 · heat-pump local sensor warnings · implemented on `p0-hp-local-sensors` (2026-12-18; d#331 · i#194).**
+Offline work only; the warning evidence below is the sanitized owner-provided GX / Omarchy capture.
+
+| Sensor | Reason | Current handling | Change |
+|---|---|---|---|
+| plate | Sleeping battery sensor can time out before pushing a temperature DP. | One read waits up to 6 s; no retry. Exhaustion reports the beacon address, while emitted connection errors are ignored and an empty rejected error has no message. | Retry once after 500 ms, then emit one safe no-data error with the actual failure reason. |
+| acc | Same sleeping-device / missed-push path as plate. | Same single-attempt handling; a failed read does not update a reading timestamp. | Same bounded retry; do not synthesize readings or alter the existing timestamp/staleness path. |
+| plate / acc | The 10-minute execs overlap and may report repeated wakes. | Per-process busy state plus a shared 20 s lock prevent normal concurrent reads; completion timers and listeners were not explicitly released. | Keep the shared lock, serialize retries within its window, detach listeners and clear per-read timers before reconnecting. |
+| local sensor node | Empty/malformed error values can produce unhelpful warnings; a successful reading does not reset the warning throttle. | Errors leave `flow.localSensors` unchanged, so the previous value age and stale decision remain intact. | Use a descriptive fallback for invalid errors and clear warning throttling on an accepted reading; preserve value age / stale semantics. |
+
+Focused sensor / PIR tests pass 23/23. The complete suite reports 1,614 passed, 9 skipped and one environment failure in `tests/test-gx-docker-command.test.js`: the Windows Docker Desktop engine is unavailable. Flow and infrastructure checks pass. `test-gx-refresh.ps1` was not run because it removes/rebuilds Docker state and defaults to a real backup; no GX access or deployment was performed. PR creation is held per brief while #337 is open. No controller safety change or real device data is in scope.
+
 **P0-04 · PERF-BLOCK-TIMING follow-up.** Use `lib/grid/perf-blocks.js` to measure admission and early
 returns in `lib/grid/inputs.js` and the decision in `lib/grid/decision-stage.js`. Start in the replay.
 Count each interval once, including nested tracking and hour planning. Test enabled and disabled tracing
