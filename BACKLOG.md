@@ -250,6 +250,8 @@ Do not count this poll as healthy baseline time. No P0-04 activation.
 
 **Dec 18 16:30 UTC sample · verifier review pending.** No published codex/p003-verifier-evidence branch, open PR or unmerged changes to the verifier and CPU sampling files found. Herdr worker status unconfirmed. Separate sensor branch p0-hp-local-sensors at da98aa4b bounds transient retries and tracks warnings per sensor. It does not repair log continuity or CPU measurement. Require a pushed verifier SHA and regression evidence before approval. Omarchy 790dee8 reports 19 warnings, 0 observed errors and unknown log coverage. CPU busy 51.6% and load per core 0.85 passed this check only. P0-03 remains INCONCLUSIVE and timing OFF.
 
+**Dec 18 17:00 UTC · feedback coverage gap on 4be8b0cd.** Setpoint counts across eight reports are 7 PASS and 1 superseded. A new write arrived during read-back. Exclude this observation from verified feedback coverage. It does not prove a control fault. The two earlier revision failures remain excluded independently. Node-log WARN persists, daily FAIL, runtime and journal OFF. Require a fresh uninterrupted 24-hour window.
+
 **Current owner · Codex.** Verify fresh capture coverage with a complete daily ledger.
 Keep a continuous stable revision and flag history. Check all setpoint reasons, controller
 timing, load, device logs, RSS and journal integrity. No retroactive passes or overrides.
