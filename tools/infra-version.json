@@ -1,5 +1,5 @@
 {
-  "i": 192,
+  "i": 193,
   "changes": [
     {
       "i": 1,
@@ -1152,6 +1152,12 @@
       "date": "2026-12-17",
       "pr": null,
       "what": "Offline live performance comparison for sanitized exports"
+    },
+    {
+      "i": 193,
+      "date": "2026-12-17",
+      "pr": null,
+      "what": "Add sanitized live performance exporter"
     }
   ]
 }

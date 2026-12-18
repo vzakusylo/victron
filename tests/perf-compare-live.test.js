@@ -2942,6 +2942,13 @@ test('serializes only the whitelisted sanitized aggregate fields', () => {
     assert.deepEqual(report.windows.before.flagState, { 'grid-stage-timing': false, 'perf-output-stage-reuse': false });
 });
 
+test('preserves comparator diagnostic for a non-object window', () => {
+    const invalid = capture();
+    invalid.window = [];
+    const report = compare(invalid, capture({ after: true }));
+    assert.ok(report.missingEvidence.includes('before window rejected: Invalid window timestamps'));
+});
+
 test('sanitizes unexpected module API exceptions in rejected-window reports', () => {
     const hostile = capture();
     Object.defineProperty(hostile.window, 'revisionVerified', {

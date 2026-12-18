@@ -228,3 +228,55 @@ With the current snapshot format, controller execution distributions, raw contro
 observations, cumulative host CPU tick counters, cumulative error/fatal counts, and verified flag/revision history
 may be absent. The report names each absent export. `grid-stage-timing` stays OFF; if encoder deltas are unavailable,
 the report requests them explicitly and does not ask to enable the flag to manufacture evidence.
+
+## Exporting from GX perf snapshots
+
+`tools/perf/export-live.js` converts offline performance JSONL snapshots into one strict schema-v1 capture. It never
+connects to a device. For example, first inspect available windows, then choose exact equal-length bounds:
+
+```powershell
+node tools/perf/export-live.js --suggest --in $env:TEMP\perf-2026-12-15.jsonl $env:TEMP\perf-2026-12-16.jsonl
+node tools/perf/export-live.js --in $env:TEMP\perf-2026-12-15.jsonl $env:TEMP\perf-2026-12-16.jsonl `
+  --from 2026-12-15T10:00:00.000Z --to 2026-12-15T12:00:00.000Z --out $env:TEMP\before.json
+```
+
+`--suggest` reports up to 50 representative matched candidates (whole-hour lengths, prioritizing different-day,
+longer and farther-apart windows) and gives the number of additional candidate pairs not listed,
+with equal durations and consistent PID/process-start (`since`) counters within each candidate. It also explains short
+epochs, epochs without an equal-length counterpart, and restart/gap boundaries. Candidate bounds still need to be
+checked against the source samples; export rejects a window with fewer than two samples, an edge/inter-sample gap
+over 15 minutes, or a PID/`since` change. Input files must be regular UTF-8 JSONL files with unique JSON object keys;
+the combined input and optional attestation are bounded to 16 MiB and 100,000 rows. The exporter reports the observed
+maximum inter-sample gap and edge gaps without emitting source rows.
+
+The allowlisted sample mapping is deliberately narrow:
+
+| Export field | Snapshot source | Notes |
+|---|---|---|
+| `at`, `since`, `pid` | Same-named source fields | Timestamps become UTC ISO strings. Changes within a selected window are rejected. |
+| `rssBytes` | `memoryUsage.rss` | `maxRSSKiB` is never a fallback. |
+| `stallCount` | `stallCount` | Included only when it is a complete nonnegative cumulative series. |
+| `stalls` | `stalls[].at`, `stalls[].delayMs` | Included only when every snapshot has an array; node names and all other event properties are stripped. |
+| `controller.calls`, `controller.syncMs` | `nodes[]` entry named `Battery + Grid Controller` | Included only as a complete series; the node name and every other node field are stripped. |
+| `encoder.publications`, `encoder.syncMs` | `gridBlocks.gridLiveHighResolution.calls`, `.syncMs` | Included only as a complete series. |
+
+Everything else is discarded, including node and block names (except their use to select the two known counter groups),
+context sizes/content, heap history, logging/text, `maxRSSKiB`, CPU percentages and CPU samples. The current `cpu`
+shape contains sampled percentages, not cumulative host total/idle ticks, so no `cpu` counter group is exported. No
+controller execution distribution, control-interval observations, dashboard-viewer evidence, workload/tier aggregates,
+revision polls, or persisted feature-flag evidence can be derived from these snapshots.
+
+`--from` and `--to` declare capture bounds. All other window evidence must come from an optional owner-supplied
+`--attest <json>` object using the comparator's window field names: `revision`, `revisionVerified`,
+`revisionSamples`, `flagsVerified`, `flagSamples`, `flags`, `expectedSampleIntervalSeconds`, `workloadFrom`,
+`workloadTo`, `viewerSeconds`, `hourBudgetMode`, `overTierSeconds`, `overTierCoverageSeconds`,
+`interveningRevisions`, and `confounders`. Unknown attestation properties are rejected. Only verified source evidence
+belongs in this file: a displayed d# is not proof of the applied SHA; a revision needs live identity plus the successful
+apply record, #298 needs release/ancestry evidence, flags need complete persisted-journal/runtime polls, and workload
+fields need contemporaneous measurement. Without attestation these fields are omitted, not guessed; the existing
+comparator may reject such incomplete captures and reports INCONCLUSIVE. Its acceptance rules are unchanged.
+
+Keep raw snapshots and generated capture JSON outside the repository. Commit only code, synthetic fixtures and
+sanitized aggregate verdicts. For the inspected Dec 15–17 d#330 copies, two stable windows can be selected, but those
+snapshots alone do not attest their revision/flags/workload metadata. The repository records Dec 12 aggregate results,
+not raw d#312 performance snapshots; do not synthesize that missing baseline.
