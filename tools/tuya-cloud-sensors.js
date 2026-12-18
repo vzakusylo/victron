@@ -13,7 +13,8 @@
 //   and have no local reading (tuya-local-sensors-last.json) in the last LOCAL_FRESH_MS.
 // - Reads the shadow properties (value + time of each DP) with the credentials of
 //   grid-control-config/tuya-cloud.json, writes grid-control-config/tuya-devices-cloud.json
-//   { at, error, devices: { id: { t, dps: { dpId: value } } } } (no keys). Never prints secrets.
+//   { at, error, devices: { id: { t, dps, dpObservedAt, temperatureObservedAt, temperatureObservedAtByDp } } }
+//   (no keys). Never prints secrets.
 // - PIR history uses /v2.1/cloud/thing/<id>/report-logs, not device online events:
 //   both motion ('pir') and clear ('none') wake the sensor. Actual reports are appended to
 //   grid-control-logs/sensor-events/YYYY-MM-DD.jsonl, with source 'cloud report'.
@@ -173,10 +174,22 @@ async function recordPirReports(id, dp, from, to, token, warnings = []) {
             for (const id of ids) {
                 try {
                     const props = (await call('/v2.0/cloud/thing/' + id + '/shadow/properties', tok)).properties || [];
-                    const dps = {};
-                    let t = 0;
-                    for (const p of props) { dps[String(p.dp_id)] = p.value; if (p.time > t) t = p.time; }
-                    res.devices[id] = Object.assign({}, prev.devices[id], { t, dps });
+                    const dps = {}, dpObservedAt = {}, temperatureObservedAtByDp = {};
+                    for (const p of props) {
+                        const dp = String(p.dp_id), observedAt = Number.isFinite(p.time) && p.time > 0 && p.time <= Date.now() ? p.time : 0;
+                        dps[dp] = p.value;
+                        delete dpObservedAt[dp];
+                        delete temperatureObservedAtByDp[dp];
+                        if (!observedAt) continue;
+                        dpObservedAt[dp] = observedAt;
+                        const def = meta[id].dps && meta[id].dps[dp];
+                        if (def && TEMP_DP_CODES.has(def.code) && numericDp(p.value) !== null) temperatureObservedAtByDp[dp] = observedAt;
+                    }
+                    const t = Object.values(dpObservedAt).reduce((latest, at) => Math.max(latest, at), 0);
+                    const temperatureObservedAt = Object.values(temperatureObservedAtByDp).reduce((latest, at) => Math.max(latest, at), 0);
+                    res.devices[id] = Object.assign({}, prev.devices[id], {
+                        t, dps, dpObservedAt, temperatureObservedAt, temperatureObservedAtByDp
+                    });
                     const pirDp = Object.keys(meta[id].dps || {}).find((dp) => meta[id].dps[dp].code === 'pir_state');
                     if (pirDp) {
                         const to = Date.now();

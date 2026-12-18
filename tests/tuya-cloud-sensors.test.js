@@ -13,7 +13,7 @@ const NOW = Date.parse('2026-11-14T13:00:00Z');
 const meta = { [ID]: { name: 'Motion Sensor', battery: true, cloudOnline: true, dps: { 101: { code: 'pir_state' } } } };
 
 async function run(pages, { previous = {}, files = new Map(), now = NOW, localReading = null,
-    metadata = meta, id = ID, rawEvents = false } = {}) {
+    metadata = meta, id = ID, rawEvents = false, shadowProperties = [{ dp_id: 101, value: 'none', time: NOW }] } = {}) {
     files = new Map(files);
     files.set(DIR + 'tuya-cloud.json', JSON.stringify({ accessId: 'test-id', accessSecret: 'test-secret', endpoint: 'https://example.invalid' }));
     files.set(DIR + 'tuya-devices-meta.json', JSON.stringify(metadata));
@@ -47,7 +47,7 @@ async function run(pages, { previous = {}, files = new Map(), now = NOW, localRe
             requests.push(request);
             let result;
             if (request.pathname === '/v1.0/token') result = { access_token: 'test-token' };
-            else if (request.pathname.endsWith('/shadow/properties')) result = { properties: [{ dp_id: 101, value: 'none', time: now }] };
+            else if (request.pathname.endsWith('/shadow/properties')) result = { properties: shadowProperties };
             else {
                 assert.equal(request.pathname, '/v2.1/cloud/thing/' + ID + '/report-logs');
                 assert.equal(request.searchParams.get('codes'), 'pir_state');
@@ -184,6 +184,27 @@ test('battery-only room wakes do not suppress cloud fallback for a stale tempera
         t: NOW, temperatureObservedAt: NOW, dps: { 101: '210', 102: 88 }, reportedDps: { 101: '210' }
     } });
     assert.equal(fresh.requests.length, 0, 'a fresh local temperature still suppresses cloud polling');
+});
+
+test('cloud room temperature keeps its DP observation time separate from device activity', async () => {
+    const roomMeta = { [ID]: { name: 'Room sensor', battery: true, cloudOnline: true,
+        dps: { 101: { code: 'temp_current' }, 102: { code: 'battery_percentage' } } } };
+    const temperatureAt = NOW - 2 * 24 * 3600000;
+    const result = await run([], { metadata: roomMeta, shadowProperties: [
+        { dp_id: 101, value: '210', time: temperatureAt },
+        { dp_id: 102, value: 5, time: NOW }
+    ] });
+    const device = result.state.devices[ID];
+    assert.equal(device.t, NOW, 'device activity still follows its newest property');
+    assert.deepEqual(device.dpObservedAt, { 101: temperatureAt, 102: NOW });
+    assert.deepEqual(device.temperatureObservedAtByDp, { 101: temperatureAt });
+    assert.equal(device.temperatureObservedAt, temperatureAt);
+
+    const unknown = await run([], { metadata: roomMeta, shadowProperties: [
+        { dp_id: 101, value: '210' }, { dp_id: 102, value: 5, time: NOW }
+    ] });
+    assert.equal(unknown.state.devices[ID].temperatureObservedAt, 0);
+    assert.deepEqual(unknown.state.devices[ID].temperatureObservedAtByDp, {});
 });
 
 test('setup recognizes a sleeping PIR sensor and preserves its known endpoint while asleep', async () => {

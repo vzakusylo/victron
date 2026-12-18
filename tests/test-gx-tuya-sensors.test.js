@@ -473,6 +473,7 @@ test('room temperature observation time is unchanged by a later battery-only wak
     const original = temperature.output().find(line => line.kind === 'reading');
     assert.ok(original, JSON.stringify(temperature.output()));
     assert.equal(original.temperatureObservedAt, original.t);
+    assert.deepEqual(original.dpObservedAt, { '1': original.t, '2': original.t });
 
     const battery = localSensorTool(t, [{ get: () => ({ dps: { '2': 88 } }) }], {
         root: temperature.root, role: 'dev', id, dps, autoBeacon: false, initialNow: batteryAt
@@ -483,6 +484,17 @@ test('room temperature observation time is unchanged by a later battery-only wak
     assert.ok(update, JSON.stringify(battery.output()));
     assert.equal(update.t, batteryAt + 1500);
     assert.equal(update.temperatureObservedAt, original.t);
+    assert.deepEqual(update.dpObservedAt, { '1': original.t, '2': update.t });
+
+    const nextTemperature = localSensorTool(t, [{ get: () => ({ dps: { '1': '220' } }) }], {
+        root: temperature.root, role: 'dev', id, dps, autoBeacon: false, initialNow: batteryAt + 2 * DAY
+    });
+    nextTemperature.trigger();
+    await nextTemperature.advance(1500);
+    const next = nextTemperature.output().filter(line => line.kind === 'reading' && !line.cached).at(-1);
+    assert.ok(next, JSON.stringify(nextTemperature.output()));
+    assert.equal(next.dpObservedAt['1'], next.t);
+    assert.equal(next.dpObservedAt['2'], update.t, 'a temperature-only wake keeps the battery DP observation time');
 });
 
 test('overlapping local sensor listeners share the per-device connection lock', async t => {

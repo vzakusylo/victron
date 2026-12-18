@@ -46,11 +46,59 @@ test('room temperature freshness and cloud fallback ignore newer battery-only ac
 
     const cloudAt = now - 3600000;
     const withCloud = loadNode('50 Devices model.js').run({ topic: 'read', payload:
-        payload.replace('@@DBUSJSON', `@@CLOUD\n${JSON.stringify({ devices: { room: { t: cloudAt, dps: { 1: 221, 2: 88 } } } })}\n@@DBUSJSON`)
+        payload.replace('@@DBUSJSON', `@@CLOUD\n${JSON.stringify({ devices: { room: { t: now, dpObservedAt: { 1: cloudAt, 2: now },
+            temperatureObservedAt: cloudAt, temperatureObservedAtByDp: { 1: cloudAt }, dps: { 1: 221, 2: 88 } } } })}\n@@DBUSJSON`)
     }, { now }).result[0].payload.temperatureSensors.find(sensor => sensor.key === 'room:Temperature');
     assert.equal(withCloud.t, cloudAt);
     assert.equal(withCloud.online, true);
     assert.equal(withCloud.value, 22.1);
+});
+
+test('cloud room temperature requires its own known DP time and keeps a fresh low local battery', () => {
+    const now = t;
+    const tempOld = now - 2 * 86400000;
+    const tempCloud = now - 3600000;
+    const meta = { room: { name: 'Living room', battery: true, cloudOnline: true,
+        dps: { 1: { code: 'temp_current', scale: 1 }, 2: { code: 'battery_percentage' } } } };
+    const local = { room: { t: now, temperatureObservedAt: tempOld, temperatureObservedAtByDp: { 1: tempOld },
+        dpObservedAt: { 1: tempOld, 2: now }, dps: { 1: '200', 2: 5 }, reportedDps: { 1: '200' } } };
+    const cloud = { devices: { room: { t: now, dpObservedAt: { 1: tempCloud, 2: tempOld },
+        temperatureObservedAt: tempCloud, temperatureObservedAtByDp: { 1: tempCloud }, dps: { 1: 221, 2: 95 } } } };
+    const payload = `@@ROOM_EXCLUSIONS\n${roomPolicy(meta)}\n@@META\n${JSON.stringify(meta)}\n@@LAST\n${JSON.stringify(local)}\n` +
+        `@@CLOUD\n${JSON.stringify(cloud)}\n@@DBUSJSON {"services":[]}`;
+    const result = loadNode('50 Devices model.js').run({ topic: 'read', payload }, { now }).result[0].payload;
+    const room = result.temperatureSensors.find(sensor => sensor.key === 'room:Temperature');
+    const device = result.devices.find(sensor => sensor.id === 'room');
+    assert.equal(room.value, 22.1);
+    assert.equal(room.t, tempCloud);
+    assert.equal(room.online, true);
+    assert.equal(device.battery.text, '5 %');
+    assert.equal(device.battery.low, true);
+    assert.equal(result.lowBattery.includes(device.name), true);
+
+    const unknown = { devices: { room: { t: now, dps: { 1: 221, 2: 95 }, dpObservedAt: { 2: now } } } };
+    const unavailable = loadNode('50 Devices model.js').run({ topic: 'read', payload:
+        `@@ROOM_EXCLUSIONS\n${roomPolicy(meta)}\n@@META\n${JSON.stringify(meta)}\n@@CLOUD\n${JSON.stringify(unknown)}\n@@DBUSJSON {"services":[]}`
+    }, { now }).result[0].payload.temperatureSensors.find(sensor => sensor.key === 'room:Temperature');
+    assert.equal(unavailable.value, null);
+    assert.equal(unavailable.t, 0);
+    assert.equal(unavailable.online, false);
+});
+
+test('Node 50 rejects a cached heat-pump temperature inconsistent with raw DP 1 but accepts zero', () => {
+    const now = t;
+    const run = temp => loadNode('50 Devices model.js').run({ topic: 'read', payload:
+        `@@LAST\n${JSON.stringify({ plate: { role: 'plate', t: now, temp, dps: { 1: 0 } } })}\n@@DBUSJSON {"services":[]}`
+    }, { now });
+    const rejected = run(1);
+    const badPlate = rejected.result[0].payload.devices.find(device => device.id === 'plate');
+    assert.equal(badPlate.online, false);
+    assert.equal(badPlate.values.some(value => value.k === 'Temperature'), false);
+    assert.ok(rejected.warnings.some(warning => /cached heat-pump temperature/.test(warning)));
+
+    const accepted = run(0).result[0].payload.devices.find(device => device.id === 'plate');
+    assert.equal(accepted.online, true);
+    assert.ok(accepted.values.some(value => value.k === 'Temperature' && value.v === '0 °C'));
 });
 
 function roomPolicy(meta = {}) {
@@ -80,6 +128,16 @@ test('missing or malformed Tuya metadata does not stop independent room history'
         assert.deepEqual(result[0].payload.temperatureSensors.map(s => s.key), ['air-monitor:Temperature']);
         assert.equal(warnings.some(warning => /invalid Tuya device metadata/.test(warning)), !!meta);
     }
+});
+
+test('air-monitor history uses zero when no temperature observation timestamp is present', () => {
+    const meta = {};
+    const policy = roomPolicy(meta);
+    const result = loadNode('50 Devices model.js').run({ topic: 'read', payload:
+        `@@ROOM_EXCLUSIONS\n${policy}\n@@META\n{}\n@@DBUSJSON {"services":[]}`
+    }, { now: t }).result[0].payload;
+    const air = result.temperatureSensors.find(sensor => sensor.key === 'air-monitor:Temperature');
+    assert.equal(air.t, 0);
 });
 
 test('toilet chart uses actual PIR/clear reports, not battery wakes, other devices or cached state', () => {

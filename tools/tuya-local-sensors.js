@@ -20,7 +20,7 @@
 //   again at every start (cached: true), so the page has values after a restart.
 // Output: one JSON line per event, never the keys:
 //   { kind: 'start', t, devices }   { kind: 'reading', t, role, id, ip, version, temp, hum, bat, dps, cached }
-//   Room-device readings also carry temperatureObservedAt, separate from the device activity time t.
+//   Room-device readings also carry per-DP observation times and temperatureObservedAt, separate from activity time t.
 //   { kind: 'error', t, role, error }
 'use strict';
 const fs = require('fs');
@@ -435,14 +435,34 @@ function publishReading(id, beacon, dps) {
     const prev = previous.dps || {};
     const allDps = k.role === 'dev' ? Object.assign({}, prev, dps) : dps;
     const t = Date.now();
-    const temperatureObservedAt = k.role === 'dev'
-        ? (hasReportedTemperature(k, dps) ? t : Number.isFinite(previous.temperatureObservedAt) && previous.temperatureObservedAt > 0
-            ? previous.temperatureObservedAt
-            : hasReportedTemperature(k, previous.reportedDps) && Number.isFinite(previous.t) ? previous.t : 0)
-        : undefined;
+    let dpObservedAt, temperatureObservedAt;
+    if (k.role === 'dev') {
+        dpObservedAt = {};
+        const oldTimes = previous.dpObservedAt && typeof previous.dpObservedAt === 'object' && !Array.isArray(previous.dpObservedAt)
+            ? previous.dpObservedAt : {};
+        for (const [dp, observedAt] of Object.entries(oldTimes)) {
+            if (Number.isFinite(observedAt) && observedAt > 0 && observedAt <= t) dpObservedAt[dp] = observedAt;
+        }
+        const oldReported = previous.reportedDps && typeof previous.reportedDps === 'object' && !Array.isArray(previous.reportedDps)
+            ? previous.reportedDps : {};
+        if (Number.isFinite(previous.t) && previous.t > 0 && previous.t <= t) {
+            for (const [dp, value] of Object.entries(oldReported)) {
+                if (validDp(k, dp, value) && !dpObservedAt[dp]) dpObservedAt[dp] = previous.t;
+            }
+        }
+        const temperatureDps = Object.entries(k.dps || {}).filter(([, def]) => TEMP_DP_CODES.has(def.code));
+        if (temperatureDps.length === 1 && Number.isFinite(previous.temperatureObservedAt) &&
+            previous.temperatureObservedAt > 0 && previous.temperatureObservedAt <= t) {
+            const [dp] = temperatureDps[0];
+            if (!dpObservedAt[dp] && numericDp(allDps[dp]) !== null) dpObservedAt[dp] = previous.temperatureObservedAt;
+        }
+        for (const [dp, value] of Object.entries(dps)) if (validDp(k, dp, value)) dpObservedAt[dp] = t;
+        temperatureObservedAt = temperatureDps.reduce((latest, [dp]) =>
+            Math.max(latest, Number.isFinite(dpObservedAt[dp]) ? dpObservedAt[dp] : 0), 0);
+    }
     const r = Object.assign({ kind: 'reading', t, role: k.role, id, ip: beacon.ip, version: beacon.version, dps: allDps,
         reportedDps: dps, cached: false },
-    k.role === 'dev' ? { temp: null, hum: null, bat: null, temperatureObservedAt } : decode(dps));
+    k.role === 'dev' ? { temp: null, hum: null, bat: null, dpObservedAt, temperatureObservedAt } : decode(dps));
     if (k.pirDp) r.pirDp = k.pirDp;
     if (k.pirDp) r.pirSeenAt = ['pir', 'none'].includes(dps[k.pirDp]) ? r.t : (last[id] && last[id].pirSeenAt) || 0;
     last[id] = Object.assign({}, r, { kind: undefined, cached: undefined });
