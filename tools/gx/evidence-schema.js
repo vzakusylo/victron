@@ -22,6 +22,8 @@ const cpu = row => nonnegative(row?.at) && percent(row?.idlePct) &&
     optional(row.top, top => Array.isArray(top) && top.every(entry => percent(entry?.pct)));
 const cpuDiagnostic = row => count(row?.at) &&
     (row.sampleAt === null || count(row.sampleAt) && row.sampleAt <= row.at) &&
+    (row.rejectionAt === null || count(row.rejectionAt) && row.rejectionAt <= row.at) &&
+    typeof row.pending === 'boolean' &&
     [null, 'baseline', 'duplicate', 'gap', 'pending', 'reset', 'stale', 'unavailable'].includes(row.reason);
 const memory = row => !!row && ['heapTotal', 'heapUsed', 'external', 'arrayBuffers'].every(key => optional(row[key], count));
 const perf = row => count(row?.pid) && row.pid > 0 && nonnegative(row.since) && row.since <= row.at &&

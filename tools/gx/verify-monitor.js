@@ -58,9 +58,8 @@ function quickHistory(dir, start, end) {
 
 function archivedWarnings(quick) {
     const counts = new Map();
-    const eligible = new Set(['node-log', 'cpu', 'cpu-load']);
     for (const row of quick) for (const check of row.checks) {
-        if (check.level !== 'WARN' || !eligible.has(check.id)) continue;
+        if (check.level !== 'WARN') continue;
         const reason = /^[a-z-]{1,32}$/.test(check.reason || '') ? check.reason : 'warning';
         const key = `${check.id}:${reason}`;
         counts.set(key, (counts.get(key) ?? 0) + 1);

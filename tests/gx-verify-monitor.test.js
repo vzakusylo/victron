@@ -190,8 +190,9 @@ test('fake SSH and GitHub artifacts: read-only quick checks, daily archive and s
     const dailyPoll = quickReport(fixture(), deploy);
     const warningPoll = (timestamp, cpuReason = 'unavailable') => ({ ...dailyPoll, at: timestamp, status: 'WARN', checks: dailyPoll.checks.map(check =>
         check.id === 'setpoint' ? { ...check, level: 'WARN', detail: 'Setpoint read-back: pending verification', reason: 'pending' } :
-            ['node-log', 'cpu', 'cpu-load'].includes(check.id) ? { ...check, level: 'WARN',
-                reason: check.id === 'node-log' ? 'coverage-unknown' : check.id === 'cpu' ? cpuReason : 'elevated',
+            ['node-log', 'cpu', 'cpu-load', 'rss', 'grid-log', 'disk'].includes(check.id) ? { ...check, level: 'WARN',
+                reason: ({ 'node-log': 'coverage-unknown', cpu: cpuReason, 'cpu-load': 'elevated',
+                    rss: 'unavailable', 'grid-log': 'unavailable', disk: 'unavailable' })[check.id],
                 ...(check.id === 'cpu' && cpuReason === 'stale' ? { detail: 'CPU counters stale' } : {}) } : check) });
     f(path.join(dir, 'quick', `${end - HOUR}.json`), warningPoll(end - HOUR));
     const firstWarningMailCount = messages.length;
@@ -202,6 +203,9 @@ test('fake SSH and GitHub artifacts: read-only quick checks, daily archive and s
     assert.match(archived.detail, /cpu-load:elevated=1/);
     assert.match(archived.detail, /cpu:unavailable=1/);
     assert.match(archived.detail, /node-log:coverage-unknown=1/);
+    assert.match(archived.detail, /rss:unavailable=1/);
+    assert.match(archived.detail, /grid-log:unavailable=1/);
+    assert.match(archived.detail, /disk:unavailable=1/);
     assert.equal(oneWarning.report.health.status, 'WARN', 'healthy final capture cannot erase earlier incomplete evidence');
     assert.equal(messages.length, firstWarningMailCount + 1, 'new archived warning category changes the digest');
     f(path.join(dir, 'quick', `${end - 30 * MIN}.json`), warningPoll(end - 30 * MIN, 'stale'));
@@ -618,16 +622,16 @@ test('overlapping rotation evidence is deduplicated while observed errors remain
     assert.match(sameFileCheck.detail, /1 duplicate log lines removed/);
 });
 
-test('a missing middle rotation makes otherwise intact apply and current endpoints inconclusive', () => {
+test('a five-minute gap between rotated logs makes intact endpoints inconclusive', () => {
     const capture = fixture();
     capture.files['node-red/@400000000000000000000000.s'] =
-        encode(log(deploy.at, '[info] Started flows') + log(deploy.at + 5 * MIN, '[info] early runtime'));
-    capture.files['node-red/@500000000000000000000000.s'] = encode(log(at - 20 * MIN, '[info] late runtime'));
+        encode(log(deploy.at, '[info] Started flows') + log(at - 11 * MIN, '[info] early runtime'));
+    capture.files['node-red/@500000000000000000000000.s'] = encode(log(at - 6 * MIN, '[info] late runtime'));
     capture.files['node-red/current'] = encode(log(at - MIN, '[info] current runtime'));
     const check = quickReport(capture, deploy).checks.find(row => row.id === 'node-log');
     assert.equal(check.level, 'WARN');
     assert.equal(check.reason, 'coverage-unknown');
-    assert.match(check.detail, /minute gap between retained log files/);
+    assert.match(check.detail, /5 minute gap between retained log files; rotation continuity unproven/);
 });
 
 test('CPU diagnostics distinguish elevated load, unavailable counters and stale counters', () => {

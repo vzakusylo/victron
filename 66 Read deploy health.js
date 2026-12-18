@@ -25,11 +25,20 @@ if (typeof fs.promises?.readdir === 'function' && !cpu.pending && (cpu.at === un
     cpu.pendingAt = now;
     readGxCpu(fs.promises).then(counters => {
         cpu.result = recordGxCpu(cpu, counters, Date.now());
+        if (cpu.result) {
+            cpu.lastRejection = null;
+            cpu.lastRejectionAt = undefined;
+        } else {
+            cpu.lastRejection = cpu.reason || 'unavailable';
+            cpu.lastRejectionAt = Date.now();
+        }
     }, error => {
         cpu.result = null;
         cpu.previous = undefined;
         cpu.samples = [];
         cpu.reason = 'unavailable';
+        cpu.lastRejection = 'unavailable';
+        cpu.lastRejectionAt = Date.now();
         node.warn('CPU health sample unavailable: ' + (error.code || error.name));
     }).finally(() => { cpu.pending = false; cpu.pendingAt = undefined; });
 }
@@ -103,9 +112,12 @@ const perf = {
     cpuDiagnostic: {
         at: now,
         sampleAt: cpu.result?.at ?? null,
+        rejectionAt: cpu.lastRejectionAt ?? null,
+        pending: cpu.pending,
         reason: cpu.result && now - cpu.result.at <= 90000 ? null :
-            cpu.result ? 'stale' : cpu.pending && now - (cpu.pendingAt ?? now) > 90000 ? 'gap' :
-                cpu.pending ? 'pending' : cpu.reason ?? 'baseline'
+            cpu.lastRejection ?? (cpu.result ? 'stale' :
+                cpu.pending && now - (cpu.pendingAt ?? now) > 90000 ? 'gap' :
+                    cpu.pending ? 'pending' : cpu.reason ?? 'baseline')
     }
 };
 logPerfSnapshot(fs, __perfProcess, '/data/home/nodered/grid-control-logs/perf', now, perf, rows, text => node.warn(text));

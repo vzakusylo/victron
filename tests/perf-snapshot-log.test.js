@@ -181,17 +181,21 @@ test('Health snapshots expose delayed, rejected and recovered CPU samples throug
         () => {}, () => {}, gridClock, {}, fakeFs, proc).payload.perf;
     const flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
 
-    assert.deepEqual(snapshot().cpuDiagnostic, { at: now, sampleAt: null, reason: 'pending' });
+    assert.deepEqual(snapshot().cpuDiagnostic, { at: now, sampleAt: null, rejectionAt: null, pending: true, reason: 'pending' });
     now += 95000;
-    assert.deepEqual(snapshot().cpuDiagnostic, { at: now, sampleAt: null, reason: 'gap' });
+    assert.deepEqual(snapshot().cpuDiagnostic, { at: now, sampleAt: null, rejectionAt: null, pending: true, reason: 'gap' });
     releaseFirst();
     await flush();
     now += 60000;
-    assert.equal(snapshot().cpuDiagnostic.reason, 'pending');
+    let diagnostic = snapshot().cpuDiagnostic;
+    assert.equal(diagnostic.reason, 'baseline', 'the completed baseline rejection remains visible during retry');
+    assert.equal(diagnostic.pending, true);
+    assert.equal(diagnostic.rejectionAt, now - 60000);
     await flush();
     now++;
     let fresh = snapshot();
     assert.equal(fresh.cpuDiagnostic.reason, null);
+    assert.equal(fresh.cpuDiagnostic.pending, false);
     assert.equal(fresh.cpuDiagnostic.sampleAt, fresh.cpu.at);
 
     now += 60000;
@@ -199,7 +203,10 @@ test('Health snapshots expose delayed, rejected and recovered CPU samples throug
     snapshot();
     await flush();
     now++;
-    assert.deepEqual(snapshot().cpuDiagnostic, { at: now, sampleAt: null, reason: 'unavailable' });
+    diagnostic = snapshot().cpuDiagnostic;
+    assert.equal(diagnostic.reason, 'unavailable');
+    assert.equal(diagnostic.pending, false);
+    assert.equal(diagnostic.rejectionAt, now - 1);
     assert.ok(warnings.some(message => message === 'CPU health sample unavailable: EIO'));
 
     now += 60000;
@@ -211,7 +218,71 @@ test('Health snapshots expose delayed, rejected and recovered CPU samples throug
     now++;
     fresh = snapshot();
     assert.equal(fresh.cpuDiagnostic.reason, null);
+    assert.equal(fresh.cpuDiagnostic.pending, false);
     assert.equal(fresh.cpuDiagnostic.sampleAt, fresh.cpu.at);
+});
+
+test('normal-cadence perf snapshots retain a completed CPU rejection through retry and clear it on recovery', async () => {
+    const base = Date.UTC(2026, 11, 5), persisted = [];
+    let now = base, reads = 0, rejectAt = base + 9 * 60000;
+    class MutableDate extends Date {
+        constructor(...args) { super(...(args.length ? args : [now])); }
+        static now() { return now; }
+    }
+    const missing = () => Promise.reject(Object.assign(new Error('missing'), { code: 'ENOENT' }));
+    const missingSync = () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }); };
+    const fakeFs = {
+        constants: fs.constants,
+        promises: {
+            async readdir() { return []; },
+            readFile(filename) {
+                if (filename !== '/proc/stat') return missing();
+                if (now === rejectAt) {
+                    rejectAt = null;
+                    return Promise.reject(Object.assign(new Error('rejected'), { code: 'EIO' }));
+                }
+                reads++;
+                return Promise.resolve(`cpu ${reads * 100} 0 0 ${reads * 60} 0 0 0 0\n`);
+            }
+        },
+        lstatSync(filename) { return { isDirectory: () => filename.endsWith('/perf'), isFile: () => false }; },
+        mkdirSync() {},
+        readdirSync() { return []; },
+        openSync() { return 1; },
+        fstatSync() { return { isFile: () => true, size: 0 }; },
+        writeSync(_fd, line) { persisted.push(JSON.parse(line.toString())); return line.length; },
+        closeSync() {},
+        statSync: missingSync,
+        readFileSync: missingSync,
+        existsSync() { return false; }
+    };
+    const proc = { pid: 123, memoryUsage: () => ({ rss: 500, heapUsed: 300 }) };
+    const node = { warn() {}, error() {} };
+    const context = { get: () => undefined, set() {} };
+    const flow = { keys: () => [], get: () => undefined };
+    const env = { get: key => key === 'PERF_NODES_ENABLED' ? 'true' : undefined };
+    const gridClock = { hrtime: { bigint: () => BigInt(now) * 1000000n }, uptime: () => now / 1000 };
+    const handler = new Function('msg', 'node', 'context', 'flow', 'global', 'env', 'Date', 'Buffer',
+        'setTimeout', 'clearTimeout', 'gridClock', 'globalThis', 'fs', '__perfProcess',
+        readSource('66 Read deploy health.js'));
+    const flush = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
+    for (let elapsed = 0; elapsed <= 20 * 60000; elapsed += 60000) {
+        now = base + elapsed;
+        handler({ topic: 'health' }, node, context, flow, flow, env, MutableDate, Buffer,
+            () => {}, () => {}, gridClock, {}, fakeFs, proc);
+        await flush();
+    }
+    assert.deepEqual(persisted.map(row => row.at), [base, base + 10 * 60000, base + 20 * 60000]);
+    const retry = persisted[1].cpuDiagnostic;
+    assert.equal(retry.reason, 'unavailable');
+    assert.equal(retry.pending, true);
+    assert.equal(retry.rejectionAt, base + 9 * 60000);
+    assert.equal(persisted[1].cpu, null);
+    const recovered = persisted[2];
+    assert.ok(recovered.cpu && recovered.cpu.at > base + 10 * 60000);
+    assert.equal(recovered.cpuDiagnostic.reason, null);
+    assert.equal(recovered.cpuDiagnostic.rejectionAt, null);
+    assert.equal(recovered.cpuDiagnostic.pending, true);
 });
 
 test('live stage timers survive the performance JSONL writer and interval reader', () => {

@@ -158,7 +158,7 @@ function quickReport(capture, deploy, options = {}) {
         /Started (?:modified nodes|flows)/i.test(row.line));
     const covered = validDeploy && applyMarker &&
         current.some(row => fresh(row.at, at, LOG_AGE)) &&
-        logCaptureFailures.length === 0 && largestLogGap <= LOG_AGE;
+        logCaptureFailures.length === 0 && largestLogGap === 0;
     const since = validDeploy ? logs.filter(row => row.at >= deploy.at) :
         logs.filter(row => fresh(row.at, at, LOG_AGE));
     const errors = new Map(), known = new Map();
@@ -185,7 +185,7 @@ function quickReport(capture, deploy, options = {}) {
         [`${totalErrors} errors, ${ignored ? `${ignored} ignored errors, ` : ''}${warns} warnings; ${covered ? 'deploy coverage present' : 'coverage unknown'}`,
             ...(duplicateLogLines ? [`${duplicateLogLines} duplicate log lines removed`] : []),
             ...(logCaptureFailures.length ? [`${logCaptureFailures.length} log capture failures`] : []),
-            ...(largestLogGap > LOG_AGE ? [`${Math.ceil(largestLogGap / 60000)} minute gap between retained log files`] : []),
+            ...(largestLogGap > 0 ? [`${Math.ceil(largestLogGap / 60000)} minute gap between retained log files; rotation continuity unproven`] : []),
             ...details].join('; '), !covered ? 'coverage-unknown' : totalErrors ? 'observed-errors' : undefined);
     const flags = {};
     try {
