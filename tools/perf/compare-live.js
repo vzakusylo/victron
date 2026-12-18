@@ -17,6 +17,11 @@ const MAX_JSON_DEPTH = 64;
 const MAX_JSON_TOKENS = 4000000;
 const MAX_JSON_CONTAINERS = 200000;
 const REQUIRED_FLAGS = ['grid-stage-timing', 'perf-output-stage-reuse'];
+const WINDOW_FIELDS = new Set(['from', 'to', 'revision', 'revisionVerified', 'revisionSamples', 'flagsVerified',
+    'flagSamples', 'flags', 'expectedSampleIntervalSeconds', 'workloadFrom', 'workloadTo', 'viewerSeconds',
+    'hourBudgetMode', 'overTierSeconds', 'overTierCoverageSeconds', 'interveningRevisions', 'confounders']);
+const REVISION_FIELDS = new Set(['sha', 'd', 'i', 'verified', 'post298Verified', 'post298EvidenceSha']);
+const ATTESTATION_FIELDS = new Set([...WINDOW_FIELDS].filter(key => key !== 'from' && key !== 'to'));
 const ACCEPTANCE_REQUIRED_CRITERIA = Object.freeze([
     'syncImprovementAtLeast10Percent', 'controlIntervalP95NoWorse', 'noSustainedRssGrowth'
 ]);
@@ -295,6 +300,99 @@ function validateFlags(flags) {
     if (REQUIRED_FLAGS.some(id => typeof flags[id] !== 'boolean')) fail('Invalid or incomplete feature flag state');
 }
 
+function isPlainRecord(value) {
+    return value !== null && typeof value === 'object' && !Array.isArray(value) &&
+        [Object.prototype, null].includes(Object.getPrototypeOf(value));
+}
+
+function validateWindowMetadata(window, sampleCount, strictFields = false) {
+    if (!isPlainRecord(window)) fail('Invalid window metadata');
+    if (strictFields) {
+        for (const key of Object.keys(window)) {
+            if (!WINDOW_FIELDS.has(key) || window[key] === undefined) fail(`Unsupported or undefined window field: ${key}`);
+        }
+        if (!isPlainRecord(window.revision) || Object.keys(window.revision).some(key =>
+            !REVISION_FIELDS.has(key) || window.revision[key] === undefined)) fail('Invalid revision attestation fields');
+        if (!isPlainRecord(window.flags)) fail('Invalid feature flag map');
+    }
+
+    const from = timestamp(window.from), to = timestamp(window.to);
+    if (from === null || to === null || to <= from) fail('Invalid window timestamps');
+    const durationSeconds = (to - from) / 1000;
+    const revision = cleanRevision(window.revision);
+    if (window.revisionVerified !== true || !positiveInt(window.revisionSamples) || !positiveInt(window.flagSamples) ||
+        window.flagsVerified !== true || !positiveInt(window.expectedSampleIntervalSeconds) ||
+        window.expectedSampleIntervalSeconds > MAX_GAP_SECONDS) {
+        fail('Revision, flag history and sample cadence must be verified for the complete window');
+    }
+    if (window.revisionSamples < sampleCount || window.flagSamples < sampleCount) {
+        fail('Revision and flag poll counts must cover every performance sample');
+    }
+    validateFlags(window.flags);
+    if (!['enabled', 'disabled'].includes(window.hourBudgetMode)) fail('Invalid hour-budget mode');
+    const workloadFrom = window.workloadFrom === undefined ? null : timestamp(window.workloadFrom);
+    const workloadTo = window.workloadTo === undefined ? null : timestamp(window.workloadTo);
+    if ((window.workloadFrom !== undefined || window.workloadTo !== undefined) &&
+        (workloadFrom === null || workloadTo === null || workloadTo <= workloadFrom ||
+            workloadFrom < from || workloadTo > to)) fail('Invalid workload evidence timestamps');
+    const workloadDurationSeconds = workloadFrom === null ? durationSeconds : (workloadTo - workloadFrom) / 1000;
+    if (![window.viewerSeconds, window.overTierSeconds, window.overTierCoverageSeconds].every(nonnegative) ||
+        window.viewerSeconds > workloadDurationSeconds || window.overTierSeconds > workloadDurationSeconds ||
+        window.overTierCoverageSeconds > workloadDurationSeconds || window.overTierSeconds > window.overTierCoverageSeconds) {
+        fail('Invalid workload duration metadata');
+    }
+    if (window.revision.post298Verified !== undefined && typeof window.revision.post298Verified !== 'boolean') {
+        fail('Invalid post-#298 ancestry status');
+    }
+    if (window.revision.post298EvidenceSha !== undefined && window.revision.post298Verified !== true) {
+        fail('Post-#298 evidence SHA requires verified ancestry');
+    }
+    if (window.interveningRevisions !== undefined) {
+        if (!Array.isArray(window.interveningRevisions) || window.interveningRevisions.length > MAX_INTERVENING_REVISIONS ||
+            !denseEvery(window.interveningRevisions, sha => typeof sha === 'string' && /^[a-f0-9]{40}$/.test(sha) && !/^0{40}$/.test(sha)) ||
+            new Set(window.interveningRevisions).size !== window.interveningRevisions.length) fail('Invalid intervening revision list');
+    }
+    if (window.revision.post298Verified === true && (typeof window.revision.post298EvidenceSha !== 'string' ||
+        !/^[a-f0-9]{40}$/.test(window.revision.post298EvidenceSha) || /^0{40}$/.test(window.revision.post298EvidenceSha))) {
+        fail('Invalid evidence SHA for verified post-#298 ancestry');
+    }
+    const allowedConfounders = ['known-revision-changes', 'viewer-activity', 'hour-budget', 'call-rate', 'over-tier'];
+    if (window.confounders !== undefined && (!Array.isArray(window.confounders) ||
+        window.confounders.length > allowedConfounders.length ||
+        !denseEvery(window.confounders, id => allowedConfounders.includes(id)) ||
+        new Set(window.confounders).size !== window.confounders.length)) fail('Invalid confounder list');
+
+    const cleanRevisionStamp = { ...revision, verified: true };
+    if (window.revision.post298Verified !== undefined) cleanRevisionStamp.post298Verified = window.revision.post298Verified;
+    if (window.revision.post298EvidenceSha !== undefined) cleanRevisionStamp.post298EvidenceSha = window.revision.post298EvidenceSha;
+    const cleanWindow = {
+        from: window.from, to: window.to, revision: cleanRevisionStamp,
+        revisionVerified: true, revisionSamples: window.revisionSamples,
+        flagsVerified: true, flagSamples: window.flagSamples,
+        flags: Object.fromEntries(Object.keys(window.flags).sort().map(id => [id, window.flags[id]])),
+        expectedSampleIntervalSeconds: window.expectedSampleIntervalSeconds,
+        viewerSeconds: window.viewerSeconds, hourBudgetMode: window.hourBudgetMode,
+        overTierSeconds: window.overTierSeconds, overTierCoverageSeconds: window.overTierCoverageSeconds
+    };
+    if (workloadFrom !== null) {
+        cleanWindow.workloadFrom = window.workloadFrom;
+        cleanWindow.workloadTo = window.workloadTo;
+    }
+    if (window.interveningRevisions !== undefined) cleanWindow.interveningRevisions = [...window.interveningRevisions];
+    if (window.confounders !== undefined) cleanWindow.confounders = [...window.confounders];
+    return { w: cleanWindow, from, to, durationSeconds,
+        expectedSamples: Math.floor(durationSeconds / window.expectedSampleIntervalSeconds) + 1,
+        revision, workloadFrom, workloadTo };
+}
+
+function validateWindowAttestation(attestation, { from, to, sampleCount }) {
+    if (!isPlainRecord(attestation)) fail('Attestation must be a JSON object');
+    for (const key of Object.keys(attestation)) {
+        if (!ATTESTATION_FIELDS.has(key) || attestation[key] === undefined) fail(`Unsupported or undefined attestation field: ${key}`);
+    }
+    return validateWindowMetadata({ ...attestation, from, to }, sampleCount, true).w;
+}
+
 function validateCapture(capture) {
     if (!capture || capture.schemaVersion !== 1 || !capture.window || typeof capture.window !== 'object' ||
         !Array.isArray(capture.samples) || capture.samples.length < 2) fail('Invalid capture: expected schemaVersion 1 and at least two samples');
@@ -311,55 +409,8 @@ function validateCapture(capture) {
             fail('Capture exceeds maximum distribution observation count');
         }
     }
-    const w = capture.window;
-    const from = timestamp(w.from), to = timestamp(w.to);
-    if (from === null || to === null || to <= from) fail('Invalid window timestamps');
-    const durationSeconds = (to - from) / 1000;
-    const revision = cleanRevision(w.revision);
-    if (w.revisionVerified !== true || !positiveInt(w.revisionSamples) || !positiveInt(w.flagSamples) ||
-        w.flagsVerified !== true || !positiveInt(w.expectedSampleIntervalSeconds) ||
-        w.expectedSampleIntervalSeconds > MAX_GAP_SECONDS) fail('Revision, flag history and sample cadence must be verified for the complete window');
-    const expectedSamples = Math.floor(durationSeconds / w.expectedSampleIntervalSeconds) + 1;
-    if (w.revisionSamples < capture.samples.length || w.flagSamples < capture.samples.length) {
-        fail('Revision and flag poll counts must cover every performance sample');
-    }
-    validateFlags(w.flags);
-    if (!['enabled', 'disabled'].includes(w.hourBudgetMode)) fail('Invalid hour-budget mode');
-    const workloadFrom = w.workloadFrom === undefined ? null : timestamp(w.workloadFrom);
-    const workloadTo = w.workloadTo === undefined ? null : timestamp(w.workloadTo);
-    if ((w.workloadFrom !== undefined || w.workloadTo !== undefined) &&
-        (workloadFrom === null || workloadTo === null || workloadTo <= workloadFrom ||
-            workloadFrom < from || workloadTo > to)) {
-        fail('Invalid workload evidence timestamps');
-    }
-    const workloadDurationSeconds = workloadFrom === null ? durationSeconds : (workloadTo - workloadFrom) / 1000;
-    if (![w.viewerSeconds, w.overTierSeconds, w.overTierCoverageSeconds].every(nonnegative) ||
-        w.viewerSeconds > workloadDurationSeconds || w.overTierSeconds > workloadDurationSeconds ||
-        w.overTierCoverageSeconds > workloadDurationSeconds || w.overTierSeconds > w.overTierCoverageSeconds) {
-        fail('Invalid workload duration metadata');
-    }
-    if (w.revision.post298Verified !== undefined && typeof w.revision.post298Verified !== 'boolean') {
-        fail('Invalid post-#298 ancestry status');
-    }
-    if (w.revision.post298EvidenceSha !== undefined && w.revision.post298Verified !== true) {
-        fail('Post-#298 evidence SHA requires verified ancestry');
-    }
-    if (w.interveningRevisions !== undefined) {
-        if (!Array.isArray(w.interveningRevisions) || w.interveningRevisions.length > MAX_INTERVENING_REVISIONS ||
-            !denseEvery(w.interveningRevisions, sha => typeof sha === 'string' && /^[a-f0-9]{40}$/.test(sha) && !/^0{40}$/.test(sha)) ||
-            new Set(w.interveningRevisions).size !== w.interveningRevisions.length) fail('Invalid intervening revision list');
-    }
-    if (w.revision.post298Verified === true && (typeof w.revision.post298EvidenceSha !== 'string' ||
-        !/^[a-f0-9]{40}$/.test(w.revision.post298EvidenceSha) || /^0{40}$/.test(w.revision.post298EvidenceSha))) {
-        fail('Invalid evidence SHA for verified post-#298 ancestry');
-    }
-    if (w.confounders !== undefined) {
-        const allowed = ['known-revision-changes', 'viewer-activity', 'hour-budget', 'call-rate', 'over-tier'];
-        if (!Array.isArray(w.confounders) || w.confounders.length > allowed.length ||
-            !denseEvery(w.confounders, id => allowed.includes(id)) || new Set(w.confounders).size !== w.confounders.length) {
-            fail('Invalid confounder list');
-        }
-    }
+    const { w, from, to, durationSeconds, expectedSamples, revision, workloadFrom, workloadTo } =
+        validateWindowMetadata(capture.window, capture.samples.length);
 
     let previous;
     const normalized = [];
@@ -2344,10 +2395,10 @@ function compareCaptures(beforeCapture, afterCapture) {
 
 const compare = compareCaptures;
 
-function assertUniqueJsonKeys(text) {
+function assertUniqueJsonKeys(text, budget, depthOffset) {
     let position = 0;
-    let tokens = 0;
-    let containers = 0;
+    let tokens = budget.tokens;
+    let containers = budget.containers;
     const countToken = () => {
         if (++tokens > MAX_JSON_TOKENS) fail('Capture JSON exceeds maximum token count');
     };
@@ -2413,9 +2464,11 @@ function assertUniqueJsonKeys(text) {
         if (number) { position += number[0].length; return; }
         fail('Malformed capture JSON');
     }
-    value(0);
+    value(depthOffset);
     whitespace();
     if (position !== text.length) fail('Malformed capture JSON');
+    budget.tokens = tokens;
+    budget.containers = containers;
 }
 
 function readCapture(file) {
@@ -2447,9 +2500,9 @@ function readCapture(file) {
     return parseCaptureJson(text);
 }
 
-function parseCaptureJson(text) {
+function parseCaptureJson(text, budget = { tokens: 0, containers: 0 }, depthOffset = 0) {
     try {
-        assertUniqueJsonKeys(text);
+        assertUniqueJsonKeys(text, budget, depthOffset);
         return JSON.parse(text);
     } catch (error) {
         if (error instanceof Error && ['Duplicate JSON object key', 'Capture JSON nesting exceeds maximum depth',
@@ -2457,6 +2510,17 @@ function parseCaptureJson(text) {
             'Malformed capture JSON'].includes(error.message)) throw error;
         fail('Malformed capture JSON');
     }
+}
+
+function parseCaptureJsonLines(lines) {
+    if (!Array.isArray(lines)) fail('Invalid performance JSONL records');
+    const budget = { tokens: 1, containers: 1 };
+    return lines.map(line => {
+        if (typeof line !== 'string') fail('Invalid performance JSONL record');
+        const row = parseCaptureJson(line, budget, 1);
+        if (!row || typeof row !== 'object' || Array.isArray(row)) fail('Invalid performance JSONL record');
+        return row;
+    });
 }
 
 if (require.main === module) {
@@ -2492,5 +2556,5 @@ function analyzeCaptureApi(capture) {
     return withCaptureApiError(() => analyzeCapture(capture));
 }
 
-module.exports = { analyzeCapture: analyzeCaptureApi, compare, parseCaptureJson,
-    percentile, validateCapture: validateCaptureStatus };
+module.exports = { analyzeCapture: analyzeCaptureApi, compare, parseCaptureJson, parseCaptureJsonLines,
+    percentile, validateCapture: validateCaptureStatus, validateWindowAttestation };

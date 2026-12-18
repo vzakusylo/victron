@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { compare } = require('../tools/perf/compare-live');
-const { createCapture, readInputs, suggest } = require('../tools/perf/export-live');
+const { candidateWindows, createCapture, readInputs, splitEpochs, snapshotRows, suggest } = require('../tools/perf/export-live');
 
 const start = Date.parse('2026-12-15T00:00:00Z');
 const snapshots = ({ at = start, count = 13, step = 10 * 60000, pid = 767, since = at - 60000 } = {}) =>
@@ -32,6 +32,20 @@ function withTempFile(contents, callback) {
         fs.writeFileSync(file, contents);
         return callback(file);
     } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+}
+
+function attestation() {
+    const to = start + 2 * 60 * 60 * 1000;
+    return {
+        revision: { sha: 'a'.repeat(40), d: 'd#312', i: 'i#193', verified: true },
+        revisionVerified: true, revisionSamples: 13,
+        flagsVerified: true, flagSamples: 13,
+        flags: { 'grid-stage-timing': false, 'perf-output-stage-reuse': false },
+        expectedSampleIntervalSeconds: 600,
+        workloadFrom: new Date(start).toISOString(), workloadTo: new Date(to).toISOString(),
+        viewerSeconds: 0, hourBudgetMode: 'enabled', overTierSeconds: 0, overTierCoverageSeconds: 7200,
+        interveningRevisions: [], confounders: []
+    };
 }
 
 test('maps only allowlisted snapshot fields and uses memoryUsage.rss, never maxRSSKiB', () => {
@@ -85,6 +99,34 @@ test('unattested exports round-trip through compare-live as INCONCLUSIVE with mi
     assert.equal(report.windows.after, null);
 });
 
+test('attestation is comparator-validated and only validated allowlisted metadata is exported', () => {
+    const rows = snapshots();
+    const from = new Date(start).toISOString(), to = new Date(start + 2 * 60 * 60 * 1000).toISOString();
+    const valid = createCapture({ rows, from, to, attestation: attestation() }).capture;
+    assert.deepEqual(Object.keys(valid.window).sort(), [
+        'from', 'to', 'revision', 'revisionVerified', 'revisionSamples', 'flagsVerified', 'flagSamples',
+        'flags', 'expectedSampleIntervalSeconds', 'workloadFrom', 'workloadTo', 'viewerSeconds',
+        'hourBudgetMode', 'overTierSeconds', 'overTierCoverageSeconds', 'interveningRevisions', 'confounders'
+    ].sort());
+
+    const invalid = [
+        data => { data.viewerSeconds = { host: 'private-host' }; },
+        data => { data.flags['private.host'] = true; },
+        data => { data.revision.sha = 'private-host'; },
+        data => { data.revision.privateHost = 'private-host'; },
+        data => { data.revision.post298Verified = true; data.revision.post298EvidenceSha = 'private-host'; },
+        data => { data.hourBudgetMode = 'private-host'; },
+        data => { data.confounders = ['private-host']; },
+        data => { data.privateHost = 'private-host'; }
+    ];
+    for (const mutate of invalid) {
+        const candidate = attestation();
+        mutate(candidate);
+        assert.throws(() => createCapture({ rows, from, to, attestation: candidate }), error =>
+            error instanceof Error && !error.message.includes('private-host'));
+    }
+});
+
 test('suggests equal-length windows from one stable PID/process epoch', () => {
     const rows = snapshots({ count: 49, step: 5 * 60000 });
     withTempFile(rows.map(row => JSON.stringify(row)).join('\n') + '\n', file => {
@@ -94,6 +136,30 @@ test('suggests equal-length windows from one stable PID/process epoch', () => {
         assert.ok(report.candidates.every(pair => pair.durationMinutes >= 60 &&
             Date.parse(pair.before.to) - Date.parse(pair.before.from) ===
                 Date.parse(pair.after.to) - Date.parse(pair.after.from)));
+        for (const pair of report.candidates) for (const window of [pair.before, pair.after]) {
+            const exported = createCapture({ rows, from: window.from, to: window.to }).capture;
+            assert.equal(exported.samples.length, window.samples);
+        }
+    });
+});
+
+test('bounds suggested windows before the next epoch and every suggestion exports', () => {
+    const first = snapshots({ count: 23, step: 5 * 60000 });
+    const restartAt = start + 119 * 60000;
+    const second = snapshots({ at: restartAt, since: restartAt - 60000, pid: 768, count: 25, step: 5 * 60000 });
+    const rows = [...first, ...second];
+    const groups = splitEpochs(snapshotRows(rows)).groups;
+    assert.equal(groups.length, 2);
+    const bounded = candidateWindows(groups[0], 0, groups[1].rows[0].at);
+    assert.equal(bounded.some(window => window.from === start + 60 * 60000 && window.to === start + 120 * 60000), false);
+
+    withTempFile(rows.map(row => JSON.stringify(row)).join('\n') + '\n', file => {
+        const report = suggest([file]);
+        assert.ok(report.candidates.length > 0);
+        for (const pair of report.candidates) for (const window of [pair.before, pair.after]) {
+            const exported = createCapture({ rows, from: window.from, to: window.to }).capture;
+            assert.equal(exported.samples.length, window.samples);
+        }
     });
 });
 
@@ -111,5 +177,11 @@ test('does not match windows across different process starts', () => {
 test('rejects duplicate JSON object keys in JSONL input', () => {
     withTempFile('{"at":1,"at":2}\n', file => {
         assert.throws(() => readInputs([file]), /Duplicate JSON object key/);
+    });
+
+    test('parses each nonblank JSONL line as exactly one complete object', () => {
+        for (const contents of ['{"at":1,\n"since":2}\n', '{"at":1} {"at":2}\n']) {
+            withTempFile(contents, file => assert.throws(() => readInputs([file]), /Malformed capture JSON/));
+        }
     });
 });

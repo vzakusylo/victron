@@ -3,18 +3,12 @@
 
 const fs = require('node:fs');
 const { TextDecoder } = require('node:util');
-const { parseCaptureJson } = require('./compare-live');
+const { parseCaptureJson, parseCaptureJsonLines, validateWindowAttestation } = require('./compare-live');
 
 const MAX_INPUT_BYTES = 16 * 1024 * 1024;
 const MAX_ROWS = 100000;
 const MAX_GAP_MS = 15 * 60 * 1000;
 const CONTROLLER_NAME = 'Battery + Grid Controller';
-const ATTESTATION_KEYS = new Set([
-    'revision', 'revisionVerified', 'revisionSamples', 'flagsVerified', 'flagSamples', 'flags',
-    'expectedSampleIntervalSeconds', 'workloadFrom', 'workloadTo', 'viewerSeconds', 'hourBudgetMode',
-    'overTierSeconds', 'overTierCoverageSeconds', 'interveningRevisions', 'confounders'
-]);
-
 function fail(message) { throw new Error(message); }
 
 function timestamp(value) {
@@ -56,11 +50,7 @@ function readInputs(files, budget = { bytes: 0 }) {
         }
     }
     if (!records.length) fail('Input contains no performance rows');
-    const rows = parseCaptureJson(`[${records.join(',')}]`);
-    if (!Array.isArray(rows) || rows.length !== records.length || rows.some(row => !row || typeof row !== 'object' || Array.isArray(row))) {
-        fail('Invalid performance JSONL record');
-    }
-    return rows;
+    return parseCaptureJsonLines(records);
 }
 
 function snapshotTime(value, label) {
@@ -111,8 +101,9 @@ function lowerBound(candidates, at, key = 'from') {
     return low;
 }
 
-function candidateWindows(group, groupIndex) {
+function candidateWindows(group, groupIndex, nextEpochFirstAt = Infinity) {
     const candidates = [], rows = group.rows, starts = [];
+    const maximumWindowEnd = Math.min(rows.at(-1).at + MAX_GAP_MS, nextEpochFirstAt - 1);
     let previousHour = null;
     for (let index = 0; index < rows.length; index++) {
         const hour = Math.floor(rows[index].at / 3600000);
@@ -121,7 +112,7 @@ function candidateWindows(group, groupIndex) {
     for (const start of starts) {
         for (let hours = 1; hours <= 24; hours++) {
             const from = rows[start].at, to = from + hours * 60 * 60 * 1000;
-            if (to > rows.at(-1).at + MAX_GAP_MS) break;
+            if (to > maximumWindowEnd) break;
             const end = lowerBound(rows, to + 1, 'at') - 1;
             if (end <= start || to - rows[end].at > MAX_GAP_MS) continue;
             candidates.push({ from, to, durationMs: hours * 60 * 60 * 1000, pid: group.pid, since: group.since,
@@ -134,7 +125,7 @@ function candidateWindows(group, groupIndex) {
 function suggest(files) {
     const rows = snapshotRows(readInputs(files));
     const { groups, breaks } = splitEpochs(rows);
-    const candidates = groups.flatMap((group, index) => candidateWindows(group, index));
+    const candidates = groups.flatMap((group, index) => candidateWindows(group, index, groups[index + 1]?.rows[0].at));
     const durationGroups = new Map();
     for (const candidate of candidates) {
         const key = JSON.stringify([candidate.durationMs, candidate.pid, candidate.since]);
@@ -208,22 +199,14 @@ function buildSamples(selected) {
 }
 
 function readAttestation(file, budget) {
-    if (!file) return {};
+    if (!file) return undefined;
     const parsed = parseCaptureJson(readUtf8File(file, budget));
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) fail('Attestation must be a JSON object');
-    for (const key of Object.keys(parsed)) if (!ATTESTATION_KEYS.has(key)) fail(`Unsupported attestation field: ${key}`);
-    if (parsed.revision !== undefined) {
-        if (!parsed.revision || typeof parsed.revision !== 'object' || Array.isArray(parsed.revision) ||
-            Object.keys(parsed.revision).some(key => !['sha', 'd', 'i', 'verified', 'post298Verified', 'post298EvidenceSha'].includes(key))) {
-            fail('Invalid revision attestation');
-        }
-    }
-    if (parsed.flags !== undefined && (!parsed.flags || typeof parsed.flags !== 'object' || Array.isArray(parsed.flags) ||
-        Object.values(parsed.flags).some(value => typeof value !== 'boolean'))) fail('Invalid flags attestation');
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
+        ![Object.prototype, null].includes(Object.getPrototypeOf(parsed))) fail('Attestation must be a JSON object');
     return parsed;
 }
 
-function createCapture({ rows, from, to, attestation = {} }) {
+function createCapture({ rows, from, to, attestation }) {
     const start = timestamp(from), end = timestamp(to);
     if (start === null || end === null || end <= start) fail('Invalid --from/--to UTC timestamps');
     const ordered = snapshotRows(rows), selected = ordered.filter(row => row.at >= start && row.at <= end);
@@ -235,7 +218,10 @@ function createCapture({ rows, from, to, attestation = {} }) {
     }
     if (selected[0].at - start > MAX_GAP_MS || end - selected.at(-1).at > MAX_GAP_MS) fail('Window edge gap exceeds 15 minutes');
     const { samples, omitted } = buildSamples(selected);
-    return { capture: { schemaVersion: 1, window: { from: new Date(start).toISOString(), to: new Date(end).toISOString(), ...attestation }, samples },
+    const windowFrom = new Date(start).toISOString(), windowTo = new Date(end).toISOString();
+    const window = attestation === undefined ? { from: windowFrom, to: windowTo } :
+        validateWindowAttestation(attestation, { from: windowFrom, to: windowTo, sampleCount: samples.length });
+    return { capture: { schemaVersion: 1, window, samples },
         summary: { samples: samples.length, maximumGapSeconds: Math.max(...selected.slice(1).map((row, index) =>
             (row.at - selected[index].at) / 1000)), edgeGapSeconds: [(selected[0].at - start) / 1000,
             (end - selected.at(-1).at) / 1000], omitted } };
@@ -284,4 +270,4 @@ if (require.main === module) {
     catch (error) { console.error(`Live performance export failed: ${error.message}`); process.exitCode = 1; }
 }
 
-module.exports = { createCapture, parseArgs, readInputs, snapshotRows, splitEpochs, suggest };
+module.exports = { candidateWindows, createCapture, parseArgs, readInputs, snapshotRows, splitEpochs, suggest };
