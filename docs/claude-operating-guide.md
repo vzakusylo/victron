@@ -9,21 +9,23 @@ stays out of the repository: it lives in the owner's local notes and in `.secret
 
 ## 1. Session start checklist (every session, before any work)
 
+Confirm your private ACTIVE assignment before implementation. Read-only discovery is allowed.
+
 1. `git fetch origin` and check `master`: `git log -1 origin/master`, `node tools/flows.js version` (`d#` and `i#`).
 2. What runs on the GX: the last **Deploy GX code** run (`gh run list --workflow deploy-gx-code.yml -L 3`); an apply
    log ends with `GX runs d#N … live code equals <sha>`. Never work on a stale base: a branch older than master gets
    `git merge origin/master` first.
 3. Open PRs and their checks: `gh pr list --state open`, `gh pr checks <N>`.
-4. **Herdr**: `herdr status` must say `server: status: running`. If not, start `herdr` in its own terminal tab (it is
+4. **Herdr** (only for assigned work in a managed session): `herdr status` must say `server: status: running`. If not, start `herdr` in its own terminal tab (it is
    the transport to every Copilot worker). Never restart a running server without the owner: it kills all workers.
-   Then `herdr-task.ps1 list` / `herdr agent list` to see the workers and `read` each one.
+   Check only assigned workers. Read a short excerpt on a blocker or review request.
    **Start it from Claude Code so Claude can watch it:** open a Terminal-panel tab by running `herdr` with the terminal tool `run_in_terminal` (title `herdr`, cwd = the session's working directory); Claude reads that tab with
    `read_terminal` and workers with `herdr pane read <pane>`. Check `herdr status` → `running` a few seconds later;
    the workers come back idle (sessions are kept). Keep that tab open: closing it or the app stops all workers.
    The "Herdr server" scheduled task currently fails at start (`0xC000013A`, 22 Nov); until fixed, use the tab.
    Owner commands (live GX, long runs) also go in a Terminal-panel tab or the owner's primary tab, which Claude can
    read with `read_terminal` instead of asking for pasted output.
-5. `BACKLOG.md`: what is in progress, what is next.
+5. Check your assigned row in the [private backlog](https://github.com/vzakusylo/victron-private/blob/main/BACKLOG.md) and confirm the committed claim.
 6. Tell the owner in a few lines what is running before starting new work.
 
 ## 2. Roles and hand-off
@@ -31,7 +33,7 @@ stays out of the repository: it lives in the owner's local notes and in `.secret
 | Who | Does |
 |---|---|
 | Owner | Sets priorities, approves GX deploys in GitHub Actions, approves anything destructive or outward-facing |
-| Claude (one chat) | Plans, writes briefs, reviews PRs and reports, keeps `BACKLOG.md` and these docs current; implements itself only when the owner asks ("claude implement…", "claude only now") |
+| Claude (one chat) | Plans, writes briefs, reviews PRs and reports, keeps assigned private rows and these docs current; implements itself only when the owner asks ("claude implement…", "claude only now") |
 | Copilot (Herdr workers) | Implements on its own branch / worktree, tests, commits, pushes, opens the PR, enables auto-merge after all review threads are resolved, reports |
 
 - **Copilot model**: Claude picks a [worker tier](agent-workflow.md#copilot-worker-tiers) per task. Reasoning effort
@@ -82,13 +84,13 @@ never silently resolve it. Keep auto-merge paused while any review thread remain
 
 Before starting a new task (a worker, a session or my own PR) and again before pushing, check it against **all work
 in progress**: open PRs (`gh pr list --state open` + `gh pr view <N> --json files`), every Herdr worker's branch and
-brief (`herdr agent list`, `git -C <worktree> diff --name-only origin/master...`), queued briefs and BACKLOG
+brief (`herdr agent list`, `git -C <worktree> diff --name-only origin/master...`), queued briefs and the private backlog
 "in progress" rows.
 1. **Files:** list the files the new task will touch; no overlap with any in-progress task. Generated files count
    through their sources (`flows.json` ← every `NN` / `lib/` source).
 2. **Areas:** no two tasks change the same node, lib area, scenario file, workflow or deploy tool, even in different
    files (e.g. grid: `01`, `63`, `lib/grid`, `grid-*.yml`).
-3. **Shared counters / lists** (`d#`, `i#` in `tools/infra-version.json`, `BACKLOG.md`, `docs/agent-process-log.md`):
+3. **Shared counters / lists** (`d#`, `i#` in `tools/infra-version.json`, private status excluded):
    allowed in parallel, but the later PR must `git merge origin/master` and re-run `sync` / the `i#` bump before it
    merges; say so in the brief.
 4. **Dependencies:** the task must not need an unmerged result (e.g. G2 after G1) and must not change something
@@ -104,10 +106,7 @@ or "Queued after #N (overlap: …)". The rule applies to docs PRs too: a PR whos
 
 1. **English everywhere**: chat, code, comments, docs, commits, PRs, reviews.
 2. **Every answer that gives next steps names the branch**: last line `Branch: <name> (…)`.
-3. **Tasks live only in `BACKLOG.md`** (tasks, plans, test plans, e2e cases, open PRs, deploy state, progress). Add a
-   task before its branch, "in progress: <branch> / #PR" when it starts, Done with PR and `d#` in the same PR.
-   Analysis / design documents (e.g. `docs/node-red-refactoring-plan.md`) are allowed when the owner asks; their tasks
-   still get a `BACKLOG.md` row when they start.
+3. Follow the [coordination protocol](https://github.com/vzakusylo/victron-private/blob/main/planning/coordination/protocol.md). Before starting work here, the task owner must commit and push the ACTIVE assignment to the [private backlog](https://github.com/vzakusylo/victron-private/blob/main/BACKLOG.md) and verify it on remote main. Workers confirm the claim directly or through the owner. Report changes to that owner. Keep assignments and evidence private.
 4. **Branches and PRs**: each change on its own branch from fresh `origin/master`, PR into `master`, then
    `gh pr merge <N> --auto --merge` only after review feedback is addressed and every thread is resolved.
    PRs merge with a merge commit. A branch is rebased on `origin/master` right
@@ -169,14 +168,13 @@ relay, a repeated question, a review finding that a rule would have prevented):
 2. In the same session, update the rule where it belongs: `CLAUDE.md` (short), this guide (full),
    `docs/agent-workflow.md` (Claude ↔ Copilot loop), `.github/copilot-instructions.md` (Copilot side), a skill script,
    or Claude's memory; use a small docs PR after the owner's go for the push and enable auto-merge after review.
-3. Add one line to `docs/agent-process-log.md` (date, what happened, what changed).
+3. Send material process changes to the task owner for the [private operations log](https://github.com/vzakusylo/victron-private/blob/main/planning/coordination/operations.md).
 4. Remove rules that turned out wrong instead of stacking exceptions.
 
 ## 5. Documenting what is going on
 
-- `docs/agent-process-log.md`: dated, one line per process event (agent started / stopped, rule changed, incident,
-  decision). Claude appends to it in the PR that changes the process, or in a docs PR at the end of a working session.
-- `BACKLOG.md`: task state; `docs/heat-pump-work-log.md`: heat pump changes and findings.
+- The task owner records material decisions once in the [private operations log](https://github.com/vzakusylo/victron-private/blob/main/planning/coordination/operations.md).
+- [private backlog](https://github.com/vzakusylo/victron-private/blob/main/BACKLOG.md) for task status and operational evidence.
 - Each PR description says what changed, what was tested, what is not verified.
 
 ## 6. Known pitfalls

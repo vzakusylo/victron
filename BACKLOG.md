@@ -1,18 +1,12 @@
-# Backlog: all tasks, plans and progress in one place
+# Historical backlog
 
-**The one file for tasks.** Every task, plan, open PR, deploy state, test plan (unit, Test GX, e2e) and progress note
-lives here. There are no other task or plan files (the former `docs/e2e-backlog.md` is section 7). Design documents
-(`docs/*.md`) explain how things work; they do not track tasks. `camera-ai/PLAN.md` is a separate project.
-Updated 2026-12-16.
+Follow the [coordination protocol](https://github.com/vzakusylo/victron-private/blob/main/planning/coordination/protocol.md). Before starting work here, the task owner must commit and push the ACTIVE assignment to the [private backlog](https://github.com/vzakusylo/victron-private/blob/main/BACKLOG.md) and verify it on remote main. Workers confirm the claim directly or through the owner. Report changes to that owner. Keep assignments and evidence private.
 
-**Rules (owner, Claude, Copilot):**
-1. A new task goes into this file first (an ID, one line, notes), before any branch is made.
-2. Starting: set its state to "in progress" with the branch (and the PR once open).
-3. Finishing: move it to section 6 Done with the PR number and `d#`, in the same PR as the work.
-4. Plans and findings for a task are written in its row (or a sub-section here), not in a separate file.
-5. Instruction files for Copilot (scratch) are copies only; this file is the truth.
+[Briefs](https://github.com/vzakusylo/victron-private/blob/main/planning/coordination/briefs.md) · [Plans](https://github.com/vzakusylo/victron-private/blob/main/planning/coordination/plans.md) · [Operations and checks](https://github.com/vzakusylo/victron-private/blob/main/planning/coordination/operations.md)
 
-## How we work
+The material below is an archive. Its statuses and instructions are historical. Use the private board for current work.
+
+## Historical workflow
 
 - Claude plans, controls and reviews; Copilot implements (code, conflict fixes, pushes, PRs). See
   [docs/agent-workflow.md](docs/agent-workflow.md) and [.github/copilot-instructions.md](.github/copilot-instructions.md).

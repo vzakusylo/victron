@@ -1,5 +1,7 @@
 # AUTO1 dev loop
 
+**Known gap.** AUTO1 still reads the public archive and can select stale tasks without checking the [private backlog](https://github.com/vzakusylo/victron-private/blob/main/BACKLOG.md). Keep autonomous task pickup paused until private ACTIVE assignment verification is implemented and tested. The instructions below describe existing behavior. This documentation does not change the running service.
+
 `tools/dev-loop/` adds a lightweight autonomous runner for the Omarchy box:
 
 1. Read GitHub state (open PRs, Test GX status, Deploy GX status + D-R14 post-deploy health).
@@ -98,8 +100,7 @@ Hard rows and other owner-gated rows require **Approve** before they become
 eligible. Use **Skip** / **Unskip** to override the manual skip,
 and **Pin as next** to prioritize an eligible row for one launch. The owner note
 is used on the next launch. Dry-run ticks never launch a worker, so they leave
-the pin and note pending. To change the plan, pause, edit `BACKLOG.md` through
-the normal PR process, select **Refresh plan** after merge, then start again.
+the pin and note pending. Send plan changes to the private task owner. Do not resume automatic pickup from the archive.
 Over SSH, the equivalent CLI commands are `pause`, `resume`, `approve <row>`,
 `skip <row>`, `unskip <row>`, `pin <row>`, and `note "<text>"`.
 

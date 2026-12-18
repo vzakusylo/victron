@@ -1,5 +1,5 @@
 {
-  "i": 194,
+  "i": 195,
   "changes": [
     {
       "i": 1,
@@ -1164,6 +1164,12 @@
       "date": "2026-12-18",
       "pr": null,
       "what": "Fix exact performance tolerance boundaries"
+    },
+    {
+      "i": 195,
+      "date": "2026-12-18",
+      "pr": null,
+      "what": "Coordinate agent assignments in the private backlog"
     }
   ]
 }

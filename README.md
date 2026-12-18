@@ -26,7 +26,7 @@ For the Omarchy dev loop, see [setup and operation](docs/dev-loop.md) and
 
 | Topic | What's inside |
 |---|---|
-| [Backlog](BACKLOG.md) | **all tasks, plans, test plans, open PRs, deploy state and progress** (the one task file) |
+| [private backlog](https://github.com/vzakusylo/victron-private/blob/main/BACKLOG.md) | Active assignments and status · [historical archive](BACKLOG.md) |
 | [Overview & architecture](docs/overview.md) | goal, signal flow, control layers |
 | [Control logic](docs/control-logic.md) | charging windows, grid setpoint & tariff seasons, HV protection, day high load, solar forecast, energy counter & history files, force charging |
 | [Grid tariffs in Norway](docs/tariffs-norway.md) | bill structure, *nettleie*, *kapasitetsledd*, why hourly peaks matter |

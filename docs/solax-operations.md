@@ -1,7 +1,7 @@
 # SolaX X1-Hybrid G4 integration: handoff (2026-12-12)
 
 How the SolaX inverter is connected to the Victron GX, what was verified on the device, what runs live, and how to
-operate, check and continue it. Tasks and their state live in `BACKLOG.md` (SolaX section, SX0–SX12); this file is
+operate, check and continue it. Track SX0–SX12 in the [private backlog](https://github.com/vzakusylo/victron-private/blob/main/BACKLOG.md); this file is
 the operating and context guide.
 
 ## 1. Hardware and wiring

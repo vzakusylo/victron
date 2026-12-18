@@ -26,6 +26,6 @@ git pull; $env:GX_SSH_HOST='<working user@host from step 2>'; $env:GX_SSH_KEY_PA
 ```
 15 min, sampled every 10 s, read-only; no deploy / Node-RED restart meanwhile. The table prints to the console; do not
 commit the JSON. With the owner's table: fill section 5 of `docs/node-red-refactoring-plan.md` (own branch + PR),
-set NR1 Done in `BACKLOG.md`. G1 waits for this baseline.
+send NR1 evidence to its owner for acceptance in the private backlog. G1 waits for this baseline.
 
 End the answer with a `Branch:` line.
