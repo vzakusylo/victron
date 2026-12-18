@@ -497,7 +497,7 @@ test('Node 46 revalidates an in-flight OFF-reader temperature after the flag tur
         'a valid raw zero temperature clears and re-arms the warning');
 });
 
-test('Node 46 rejects invalid reported DP 1 after OFF-to-ON while keeping battery-only reports', async t => {
+test('Node 46 validates raw DP 1 after OFF-to-ON and keeps battery-only reports', async t => {
     const oldReader = localSensorTool(t, [{ get: () => ({ dps: { '1': 'bad', '2': '50' } }) }], {
         id: PLATE, enabled: false
     });
@@ -514,11 +514,25 @@ test('Node 46 rejects invalid reported DP 1 after OFF-to-ON while keeping batter
     assert.equal(local.flow.get('localSensors').plate, baselineAt);
 
     local.global.set('featureFlags', { 'hp-local-sensor-retry': { enabled: true } });
-    const rejected = local.run({ topic: 'local', payload: JSON.stringify(legacy) + '\n' }, { now: legacy.t });
-    assert.equal(rejected.result, null, 'invalid DP 1 is rejected even though OFF decoded temp as null');
-    assert.equal(local.flow.get('localSensors').plate, baselineAt);
+    const invalidMessages = [
+        { ...legacy, t: NOW, temp: null },
+        { kind: 'reading', id: PLATE, role: 'plate', t: NOW + 1, temp: 23 },
+        { kind: 'reading', id: PLATE, role: 'plate', t: NOW + 2, temp: 23, reportedDps: { '2': '50' } }
+    ];
+    for (const invalid of invalidMessages) {
+        const rejected = local.run({ topic: 'local', payload: JSON.stringify(invalid) + '\n' }, { now: invalid.t });
+        assert.equal(rejected.result, null, 'reported temperature without valid matching DP 1 is rejected');
+        assert.equal(local.flow.get('localSensors').plate, baselineAt);
+    }
 
-    const batteryAt = legacy.t + 1;
+    const validAt = NOW + 3;
+    const valid = local.run({ topic: 'local', payload: JSON.stringify({
+        kind: 'reading', id: PLATE, role: 'plate', t: validAt, temp: 24, reportedDps: { '1': '240' }
+    }) + '\n' }, { now: validAt });
+    assert.equal(valid.result[0][0].payload.data.dps.temp, 24, 'a matching valid raw DP 1 is accepted');
+    assert.equal(local.flow.get('localSensors').plate, validAt);
+
+    const batteryAt = validAt + 1;
     const batteryOnly = { kind: 'reading', id: PLATE, role: 'plate', t: batteryAt, temp: null,
         reportedDps: { '2': 'high' }, cached: false };
     const accepted = local.run({ topic: 'local', payload: JSON.stringify(batteryOnly) + '\n' }, { now: batteryAt });
