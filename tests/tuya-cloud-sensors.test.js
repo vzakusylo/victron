@@ -218,6 +218,9 @@ test('known-IP PIR listener waits for PIR after a battery-first packet and share
     let probes = 0;
     let now = NOW;
     const locks = new Map();
+    let nextFd = 0;
+    const lockFiles = new Map();
+    const openFiles = new Map();
     function worker() {
         const timers = [];
         let tick;
@@ -251,15 +254,27 @@ test('known-IP PIR listener waits for PIR after a battery-first packet and share
                 if (name !== 'fs') return require(name);
                 const missing = () => Object.assign(new Error('missing file'), { code: 'ENOENT' });
                 return {
-                    readFileSync: (file) => { if (!files.has(file)) throw missing(); return files.get(file); },
-                    statSync: (file) => { if (!locks.has(file)) throw missing(); return { mtimeMs: locks.get(file) }; },
-                    unlinkSync: (file) => { if (!locks.delete(file)) throw missing(); },
-                    openSync: (file) => {
-                        if (locks.has(file)) throw Object.assign(new Error('locked'), { code: 'EEXIST' });
-                        locks.set(file, now);
-                        return 1;
+                    readFileSync: (file) => {
+                        if (lockFiles.has(file)) return lockFiles.get(file).token;
+                        if (!files.has(file)) throw missing();
+                        return files.get(file);
                     },
-                    closeSync() {},
+                    statSync: (file) => { if (!lockFiles.has(file)) throw missing(); return { mtimeMs: lockFiles.get(file).mtimeMs }; },
+                    unlinkSync: (file) => { if (!lockFiles.delete(file)) throw missing(); },
+                    openSync: (file) => {
+                        if (lockFiles.has(file)) throw Object.assign(new Error('locked'), { code: 'EEXIST' });
+                        lockFiles.set(file, { token: '', mtimeMs: now });
+                        const fd = ++nextFd;
+                        openFiles.set(fd, file);
+                        return fd;
+                    },
+                    writeSync: (fd, token) => { lockFiles.get(openFiles.get(fd)).token = token; },
+                    closeSync: (fd) => openFiles.delete(fd),
+                    mkdirSync: (file) => {
+                        if (locks.has(file)) throw Object.assign(new Error('locked'), { code: 'EEXIST' });
+                        locks.set(file, { mtimeMs: now });
+                    },
+                    rmdirSync: (file) => { if (!locks.delete(file)) throw missing(); },
                     writeFileSync: (file, value) => files.set(file, value),
                     promises: {
                         mkdir: async () => {},

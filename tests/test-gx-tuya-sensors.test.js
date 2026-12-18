@@ -18,19 +18,21 @@ const ACC = 'bfe0dd97b76a98f454a8bt';
 const PLATE = 'bfe949ce996182ffb9b1zl';
 const LOCAL_TOOL = fs.readFileSync(path.join(__dirname, '..', 'tools', 'tuya-local-sensors.js'), 'utf8');
 
-function localSensorTool(t, behaviors, { root: sharedRoot } = {}) {
+function localSensorTool(t, behaviors, {
+    root: sharedRoot, role = 'plate', id = 'fixture-sensor', pirDp, fsModule = require('fs'), autoBeacon = true
+} = {}) {
     const root = sharedRoot || fs.mkdtempSync(path.join(os.tmpdir(), 'tuya-local-sensor-test-'));
     if (!sharedRoot) t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     const keys = path.join(root, 'keys.json');
     const last = path.join(root, 'last.json');
     const lockDir = path.join(root, 'locks');
     fs.mkdirSync(lockDir, { recursive: true });
-    fs.writeFileSync(keys, JSON.stringify({ 'fixture-sensor': { role: 'plate', key: 'fixture-key' } }));
+    fs.writeFileSync(keys, JSON.stringify({ [id]: { role, key: 'fixture-key', ...(pirDp ? { pirDp } : {}) } }));
     fs.writeFileSync(last, JSON.stringify({}));
 
     const beaconKey = crypto.createHash('md5').update('yGAdlopoPVldABfn').digest();
     const cipher = crypto.createCipheriv('aes-128-ecb', beaconKey, null);
-    const encrypted = Buffer.concat([cipher.update(JSON.stringify({ gwId: 'fixture-sensor', ip: 'fixture-host', version: '3.3' })), cipher.final()]);
+    const encrypted = Buffer.concat([cipher.update(JSON.stringify({ gwId: id, ip: 'fixture-host', version: '3.3' })), cipher.final()]);
     const beacon = Buffer.concat([Buffer.from('000055aa', 'hex'), Buffer.alloc(16), encrypted, Buffer.alloc(8)]);
     let now = NOW, timerId = 0, instanceIndex = 0, active = 0, maxActive = 0, disconnects = 0;
     const timers = new Map(), instances = [], output = [];
@@ -55,11 +57,31 @@ function localSensorTool(t, behaviors, { root: sharedRoot } = {}) {
         now = end;
         await flush();
     };
+    class FakeSocket extends EventEmitter {
+        constructor(behavior) {
+            super();
+            this.behavior = behavior;
+            this.destroyed = false;
+            this.closed = false;
+        }
+        destroy() {
+            if (this.destroyed) return this;
+            this.destroyed = true;
+            setTimeout(() => {
+                if (this.closed) return;
+                this.closed = true;
+                active--;
+                this.emit('close');
+            }, this.behavior.closeDelay || 0);
+            return this;
+        }
+    }
     class FakeTuyAPI extends EventEmitter {
         constructor() {
             super();
             this.behavior = behaviors[instanceIndex++] || {};
-            this.closed = false;
+            if (this.behavior.construct) throw this.behavior.construct;
+            this.client = new FakeSocket(this.behavior);
             instances.push(this);
         }
         connect() {
@@ -67,19 +89,27 @@ function localSensorTool(t, behaviors, { root: sharedRoot } = {}) {
             maxActive = Math.max(maxActive, active);
             return Promise.resolve().then(() => this.behavior.connect?.(this));
         }
-        get() { return Promise.resolve().then(() => this.behavior.get?.(this) || null); }
+        get() {
+            for (const push of this.behavior.pushes || []) {
+                setTimeout(() => this.emit(push.event || 'data', push.data), push.after);
+            }
+            if (Number.isFinite(this.behavior.getDelay)) {
+                return new Promise(resolve => setTimeout(() => resolve(this.behavior.getResult || null), this.behavior.getDelay));
+            }
+            return Promise.resolve().then(() => this.behavior.get?.(this) || null);
+        }
         disconnect() {
-            if (!this.closed) { this.closed = true; disconnects++; active--; }
+            disconnects++;
             this.behavior.disconnect?.(this);
-            return Promise.resolve();
         }
     }
     const socket = new EventEmitter();
-    socket.bind = () => socket.emit('message', beacon);
+    socket.bind = () => { if (autoBeacon) socket.emit('message', beacon); };
     const sandbox = {
         require(name) {
             if (name === 'fixture-tuyapi') return FakeTuyAPI;
             if (name === 'dgram') return { createSocket: () => socket };
+            if (name === 'fs') return fsModule;
             return require(name);
         },
         Buffer,
@@ -100,6 +130,7 @@ function localSensorTool(t, behaviors, { root: sharedRoot } = {}) {
     return {
         advance,
         root,
+        trigger: () => socket.emit('message', beacon),
         output: () => output.join('').trim().split('\n').filter(Boolean).map(JSON.parse),
         stats: () => ({ active, maxActive, disconnects, instances,
             listeners: instances.map(dev => dev.eventNames().reduce((count, name) => count + dev.listenerCount(name), 0)),
@@ -238,14 +269,17 @@ test('TGX7-LOCAL-NULL: a null line does not prevent the next reading in a chunk'
     assert.equal(gx.summary().accTemp, 25);
 });
 
-test('local battery sensor read retries a timeout once and cleans up before reconnecting', async t => {
+test('a transient connection error retries promptly while the sensor wake is still open', async t => {
     const tool = localSensorTool(t, [
-        { get: () => null },
+        { connect: dev => dev.emit('error', Object.assign(new Error('reset by remote host'), { code: 'ECONNRESET' })), closeDelay: 200 },
         { get: () => ({ dps: { '1': '232', '2': '51' } }) }
     ]);
-    await tool.advance(6000);
-    await tool.advance(500);
-    await tool.advance(500);
+    await tool.advance(0);
+    await tool.advance(100);
+    tool.trigger();
+    await tool.advance(0);
+    assert.equal(tool.stats().instances.length, 1, 'a second beacon cannot overlap pending socket closure');
+    await tool.advance(1000);
     const output = tool.output();
     assert.equal(output.filter(line => line.kind === 'reading').length, 1, JSON.stringify({ output, stats: tool.stats() }));
     assert.equal(output.find(line => line.kind === 'reading').temp, 23.2);
@@ -259,22 +293,48 @@ test('local battery sensor read retries a timeout once and cleans up before reco
     assert.equal(stats.pendingTimers, 1, 'only the listener lifetime timer remains');
 });
 
-test('local battery sensor connection error reconnects without overlapping devices', async t => {
+test('late disconnect errors stay handled until asynchronous socket closure', async t => {
     const tool = localSensorTool(t, [
         {
-            connect: dev => dev.emit('error', Object.assign(new Error('connection reset'), { code: 'ECONNRESET' })),
-            disconnect: dev => dev.emit('error', {})
+            disconnect: dev => dev.emit('error', new Error('late transport error')),
+            connect: () => new Promise(() => {}),
+            closeDelay: 100
         },
-        { get: () => ({ dps: { '1': '221', '2': '49' } }) }
     ]);
-    await tool.advance(500);
-    await tool.advance(500);
+    await tool.advance(3000);
+    tool.trigger();
+    await tool.advance(0);
+    assert.equal(tool.stats().instances.length, 1, 'the pending handshake remains exclusive during cleanup');
+    await tool.advance(100);
     const stats = tool.stats();
-    assert.equal(tool.output().filter(line => line.kind === 'reading').length, 1);
-    assert.equal(stats.instances.length, 2);
-    assert.equal(stats.maxActive, 1);
-    assert.equal(stats.disconnects, 2);
-    assert.deepEqual(stats.listeners, [0, 0]);
+    assert.equal(tool.output().filter(line => line.kind === 'error').length, 1);
+    assert.equal(stats.instances.length, 1, 'a read timeout does not retry outside the wake window');
+    assert.equal(stats.active, 0);
+    assert.equal(stats.disconnects, 1);
+    assert.deepEqual(stats.listeners, [0]);
+});
+
+test('recoverable query errors are followed by pushed plate, room and PIR readings', async t => {
+    const cases = [
+        { role: 'plate', dps: { '1': '221', '2': '49' }, wait: 700 },
+        { role: 'dev', dps: { '1': '221', '2': '49' }, wait: 1700 },
+        { role: 'dev', pirDp: '101', dps: { '101': 'pir' }, wait: 2200 }
+    ];
+    for (const [index, item] of cases.entries()) {
+        const pushes = item.pirDp
+            ? [{ after: 100, data: { dps: { '102': 'high' } } }, { after: 400, event: 'dp-refresh', data: { dps: item.dps } }]
+            : [{ after: 100, data: { dps: item.dps } }];
+        const tool = localSensorTool(t, [{
+            get: dev => { dev.emit('error', 'json obj data unvalid'); return null; }, pushes
+        }], { role: item.role, id: 'fixture-sensor-' + index, pirDp: item.pirDp });
+        await tool.advance(item.pirDp ? 1200 : item.wait);
+        if (item.pirDp) assert.equal(tool.output().filter(line => line.kind === 'reading').length, 0,
+            'battery data alone is not a PIR reading');
+        await tool.advance(item.pirDp ? 1000 : 0);
+        const output = tool.output();
+        assert.equal(output.filter(line => line.kind === 'reading').length, 1, item.role);
+        assert.equal(output.some(line => line.kind === 'error'), false, item.role);
+    }
 });
 
 test('overlapping local sensor listeners share the per-device connection lock', async t => {
@@ -287,11 +347,47 @@ test('overlapping local sensor listeners share the per-device connection lock', 
     assert.equal(first.stats().maxActive + second.stats().maxActive, 1);
 });
 
-test('local battery sensor exhausted retries report one safe no-data warning', async t => {
-    const tool = localSensorTool(t, [{}, {}]);
-    await tool.advance(6000);
-    await tool.advance(500);
-    await tool.advance(6000);
+test('two listeners serialize takeover of an expired wake lock', async t => {
+    let second;
+    let raced = false;
+    const fsModule = new Proxy(fs, {
+        get(target, property) {
+            if (property === 'mkdirSync') return (directory, options) => {
+                if (!raced && String(directory).endsWith('.takeover')) {
+                    raced = true;
+                    second.trigger();
+                }
+                return target.mkdirSync(directory, options);
+            };
+            const value = Reflect.get(target, property, target);
+            return typeof value === 'function' ? value.bind(target) : value;
+        }
+    });
+    const first = localSensorTool(t, [{ get: () => ({ dps: { '1': '221', '2': '49' } }) }], {
+        fsModule, autoBeacon: false
+    });
+    second = localSensorTool(t, [{ get: () => ({ dps: { '1': '222', '2': '50' } }) }], {
+        root: first.root, autoBeacon: false
+    });
+    const lockDir = path.join(first.root, 'locks');
+    const lockFile = path.join(lockDir, 'tuya-local-read-fixture-sensor.lock');
+    fs.writeFileSync(lockFile, 'expired-owner');
+    const old = new Date(NOW - 60_000);
+    fs.utimesSync(lockFile, old, old);
+    first.trigger();
+    await first.advance(0);
+    await second.advance(0);
+    await second.advance(500);
+    assert.equal(raced, true);
+    assert.equal(first.stats().instances.length + second.stats().instances.length, 1);
+    assert.equal(first.stats().active + second.stats().active, 0);
+    assert.equal(first.output().filter(line => line.kind === 'reading').length +
+        second.output().filter(line => line.kind === 'reading').length, 1);
+});
+
+test('a sleeping sensor produces one final warning without retrying beyond its wake deadline', async t => {
+    const tool = localSensorTool(t, [{}]);
+    await tool.advance(3000);
     const errors = tool.output().filter(line => line.kind === 'error');
     assert.equal(errors.length, 1);
     assert.match(errors[0].error, /no data \(read timed out\)/);
@@ -299,22 +395,36 @@ test('local battery sensor exhausted retries report one safe no-data warning', a
     const stats = tool.stats();
     assert.equal(stats.maxActive, 1);
     assert.equal(stats.active, 0);
-    assert.equal(stats.disconnects, 2);
-    assert.deepEqual(stats.listeners, [0, 0]);
+    assert.equal(stats.disconnects, 1);
+    assert.deepEqual(stats.listeners, [0]);
     assert.equal(stats.pendingTimers, 1);
 });
 
-test('local battery sensor empty error objects get a descriptive safe reason', async t => {
+test('unexpected errors use a generic safe diagnostic instead of free-form text', async t => {
     const tool = localSensorTool(t, [
-        { connect: () => { throw {}; } },
-        { connect: () => { throw {}; } }
+        { connect: () => { throw Object.assign(new Error('local-key=fixture-key! host=fixture-host ipv6=2001:db8::1'), { code: 'PRIVATE_HOST_ERROR' }); } },
     ]);
-    await tool.advance(500);
+    await tool.advance(0);
     const errors = tool.output().filter(line => line.kind === 'error');
     assert.equal(errors.length, 1);
-    assert.match(errors[0].error, /empty error object/);
-    assert.doesNotMatch(errors[0].error, /\[object Object\]|\{\}/);
-    assert.equal(tool.stats().disconnects, 2);
+    assert.match(errors[0].error, /device error/);
+    assert.doesNotMatch(errors[0].error, /fixture-host|fixture-key|fixture-sensor|\[object Object\]|\{\}/);
+    assert.equal(tool.stats().disconnects, 1);
+});
+
+test('constructor failures are caught and late get results cannot publish after cleanup', async t => {
+    const constructor = localSensorTool(t, [{ construct: new Error('constructor contains fixture-key and fixture-host') }]);
+    await constructor.advance(0);
+    const errors = constructor.output().filter(line => line.kind === 'error');
+    assert.equal(errors.length, 1);
+    assert.match(errors[0].error, /sensor read failed \(device error\)/);
+    assert.equal(constructor.stats().disconnects, 0);
+
+    const late = localSensorTool(t, [{ getDelay: 3500, getResult: { dps: { '1': '221' } } }]);
+    await late.advance(3500);
+    assert.equal(late.output().filter(line => line.kind === 'reading').length, 0);
+    assert.equal(late.output().filter(line => line.kind === 'error').length, 1);
+    assert.equal(late.stats().pendingTimers, 1, 'late data cannot schedule a completion timer after cleanup');
 });
 
 test('local no-data leaves reading age unchanged and successful recovery clears warning throttling', () => {
@@ -335,4 +445,27 @@ test('local no-data leaves reading age unchanged and successful recovery clears 
     local.run({ topic: 'local', payload: reading(PLATE, NOW + 11 * 60 * 1000, { temp: 32 }) }, { now: NOW + 11 * 60 * 1000 });
     const afterRecovery = local.run({ topic: 'local', payload: error }, { now: NOW + 11 * 60 * 1000 + 1 });
     assert.match(afterRecovery.warnings[0], /sensor read failed/);
+});
+
+test('warning throttles are per sensor and only fresh valid readings recover them', () => {
+    const local = loadNode('46 Heat pump local sensors.js');
+    const error = (id, role) => JSON.stringify({ kind: 'error', id, role, error: 'device error' }) + '\n';
+    const plate = local.run({ topic: 'local', payload: error(PLATE, 'plate') }, { now: NOW });
+    assert.equal(plate.warnings.length, 1);
+    const acc = local.run({ topic: 'local', payload: error(ACC, 'acc') }, { now: NOW + 1 });
+    assert.equal(acc.warnings.length, 1, 'a plate failure must not suppress accumulator warnings');
+
+    const recoveredAccAt = NOW + 10 * 60 * 1000;
+    local.run({ topic: 'local', payload: reading(ACC, recoveredAccAt, { temp: 24 }) }, { now: recoveredAccAt });
+    assert.equal(local.run({ topic: 'local', payload: error(ACC, 'acc') }, { now: recoveredAccAt + 1 }).warnings.length, 1,
+        'a fresh accumulator reading re-arms only its own warning');
+    const cachedAt = NOW + 20 * 60 * 1000;
+    local.run({ topic: 'local', payload: reading(PLATE, cachedAt, { temp: 32, cached: true }) }, { now: cachedAt });
+    const stillThrottledAt = NOW + 29 * 60 * 1000;
+    assert.equal(local.run({ topic: 'local', payload: error(PLATE, 'plate') }, { now: stillThrottledAt }).warnings.length, 0,
+        'a cached replay must not count as plate recovery');
+    const recoveredPlateAt = NOW + 32 * 60 * 1000;
+    local.run({ topic: 'local', payload: reading(PLATE, recoveredPlateAt, { temp: 33 }) }, { now: recoveredPlateAt });
+    assert.equal(local.run({ topic: 'local', payload: error(PLATE, 'plate') }, { now: recoveredPlateAt + 1 }).warnings.length, 1,
+        'a fresh valid plate temperature re-arms the plate warning');
 });

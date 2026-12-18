@@ -227,17 +227,22 @@ errors, incomplete log coverage, load warnings and feedback gaps still block rea
 Keep grid-stage-timing OFF until a healthy daily ledger and fresh quick PASS. Historical
 #298 remains INCONCLUSIVE. No baseline or trial credit for missing evidence.
 
-**P0-03 · heat-pump local sensor warnings · implemented on `p0-hp-local-sensors` (2026-12-18; d#331 · i#194).**
-Offline work only; the warning evidence below is the sanitized owner-provided GX / Omarchy capture.
+**P0-03 · heat-pump local sensor warnings · implemented on `p0-hp-local-sensors` (2026-12-18; d#333 · i#195).**
+Offline implementation; live effectiveness remains unverified. Confirmed sanitized evidence from 18 Dec: the short-rotation
+Node-RED log contained two plate warnings for `no data from <ip> (timeout)`; the live plate and accumulator readings were
+about 55 and 33 minutes old, respectively, and both showed CONNECTED / not stale. Separately, the 12 Dec Omarchy deploy
+window recorded two pairs of empty-error / connection-timeout messages from the `tuya-smart-device` reconnect wrappers.
+Those are distinct observations from another source; the available evidence does not establish a shared cause.
 
-| Sensor | Reason | Current handling | Change |
-|---|---|---|---|
-| plate | Sleeping battery sensor can time out before pushing a temperature DP. | One read waits up to 6 s; no retry. Exhaustion reports the beacon address, while emitted connection errors are ignored and an empty rejected error has no message. | Retry once after 500 ms, then emit one safe no-data error with the actual failure reason. |
-| acc | Same sleeping-device / missed-push path as plate. | Same single-attempt handling; a failed read does not update a reading timestamp. | Same bounded retry; do not synthesize readings or alter the existing timestamp/staleness path. |
-| plate / acc | The 10-minute execs overlap and may report repeated wakes. | Per-process busy state plus a shared 20 s lock prevent normal concurrent reads; completion timers and listeners were not explicitly released. | Keep the shared lock, serialize retries within its window, detach listeners and clear per-read timers before reconnecting. |
-| local sensor node | Empty/malformed error values can produce unhelpful warnings; a successful reading does not reset the warning throttle. | Errors leave `flow.localSensors` unchanged, so the previous value age and stale decision remain intact. | Use a descriptive fallback for invalid errors and clear warning throttling on an accepted reading; preserve value age / stale semantics. |
+| Sensor / path | Confirmed evidence and existing behavior | Implemented handling / scope |
+|---|---|---|
+| plate | Two timeout warnings are confirmed in the sanitized 18 Dec Node-RED capture. A read can collect no temperature DP before its collection deadline; failure must not invent a reading or advance the old temperature age. | Keep the final no-data warning. Retry only a transient connection failure while still inside the beacon wake budget; an exhausted read preserves the existing value age / stale path. No claim that a timeout is recovered. |
+| acc | The 18 Dec capture showed an old (~33 min) reading and CONNECTED / not stale, but no accumulator timeout warning was in the described short log window. | Uses the same local reader and retains its previous reading-age and stale-data behavior. This is implementation coverage, not evidence of live improvement. |
+| shared local reader / PIR | The tool also serves configured role `dev` battery devices, including PIR. Query/protocol errors may precede pushed DPs; battery-only packets must not be treated as a completed PIR read. The separate room-sensor cloud path is not changed. | Recoverable errors keep the collection window open, socket cleanup is awaited before any retry, and PIR reads complete only after a valid PIR state. Stale-lock takeover is serialized across listeners. |
+| local sensor warnings | A shared timestamp let unrelated errors suppress one another or healthy unrelated readings re-arm a failure; cached readings are not evidence of recovery. | Throttle by device/role and clear only for that sensor after a fresh valid temperature or PIR state. Cached replays do not clear it. |
+| diagnostics | Arbitrary error text can contain addresses, hostnames, credentials, or keys; the prior heuristic redaction was not sufficient. | Emit allowlisted error codes or normalized categories, never the free-form error string. |
 
-Focused sensor / PIR tests pass 23/23. The complete suite reports 1,614 passed, 9 skipped and one environment failure in `tests/test-gx-docker-command.test.js`: the Windows Docker Desktop engine is unavailable. Flow and infrastructure checks pass. `test-gx-refresh.ps1` was not run because it removes/rebuilds Docker state and defaults to a real backup; no GX access or deployment was performed. PR creation is held per brief while #337 is open. No controller safety change or real device data is in scope.
+The serial full unit suite passed: 1,620 passed, 9 skipped, 0 failed. Three timeouts and a Docker CLI timeout from the parallel run cleared on isolated rerun / serial execution. Focused sensor / PIR regressions passed 27/27; final flow and infrastructure checks follow the d#333 sync. `test-gx-refresh.ps1` remains out of scope because it removes/rebuilds Docker state and defaults to a real backup. No GX access, deployment, or real device data was used; timeout recovery and live warning reduction remain unverified. No controller safety change is in scope.
 
 **P0-04 · PERF-BLOCK-TIMING follow-up.** Use `lib/grid/perf-blocks.js` to measure admission and early
 returns in `lib/grid/inputs.js` and the decision in `lib/grid/decision-stage.js`. Start in the replay.

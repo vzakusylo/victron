@@ -29,7 +29,7 @@
 // 3. d#138: DPs missing in a wake (null) are not sent, so 34 keeps their last value.
 // 4. d#210: a JSON null line no longer drops the rest of the chunk (TGX7-LOCAL-NULL).
 // 5. Copy the buffered tail so it cannot retain the whole stdout chunk.
-// 6. Retry timed-out local reads safely and clear the warning throttle on recovery.
+// 6. Bound transient connection retries to the observed wake window and isolate per-sensor recovery warnings.
 // ==========================
 
 const SENSORS = {
@@ -37,6 +37,14 @@ const SENSORS = {
     bfe949ce996182ffb9b1zl: { role: 'plate', name: 'Exchange plate' }
 };
 const MOTION_ID = 'bfaf117b85c74f0e4cyniz';
+const WARNING_MS = 30 * 60 * 1000;
+const warningKey = (id, role) => id ? 'device:' + id : role ? 'role:' + role : 'generic';
+function clearWarning(id, role) {
+    const warnings = context.get('warningAt') || {};
+    delete warnings[warningKey(id, role)];
+    if (role === 'acc' || role === 'plate') delete warnings[warningKey('', role)];
+    context.set('warningAt', warnings);
+}
 
 if (msg.topic === 'local' && (msg.payload === undefined || msg.payload === '' || typeof msg.payload === 'number' || msg.payload === 'tick')) {
     return [null, { topic: 'local', payload: '' }];
@@ -54,9 +62,15 @@ for (const ln of lines) {
     try { j = JSON.parse(ln); } catch (e) { continue; }
     if (j === null) continue;
     if (j.kind === 'error') {
-        const last = context.get('lastErr') || 0;
+        const warnings = context.get('warningAt') || {};
+        const key = warningKey(j.id, j.role);
+        const last = warnings[key] || 0;
         const error = typeof j.error === 'string' && j.error.trim() ? j.error.trim() : 'sensor read failed';
-        if (Date.now() - last > 30 * 60 * 1000) { node.warn('Heat pump local sensors: ' + (j.role ? j.role + ': ' : '') + error); context.set('lastErr', Date.now()); }
+        if (Date.now() - last > WARNING_MS) {
+            node.warn('Heat pump local sensors: ' + (j.role ? j.role + ': ' : '') + error);
+            warnings[key] = Date.now();
+            context.set('warningAt', warnings);
+        }
         continue;
     }
     if (j.kind !== 'reading' || !Number.isFinite(j.t)) continue;
@@ -68,6 +82,7 @@ for (const ln of lines) {
         const previous = flow.get('bathroomMotion') || {};
         if (j.t <= (previous.t || 0)) continue;
         if (j.t > Date.now() + 5000) { node.warn('Motion sensor reading is in the future'); continue; }
+        if (!j.cached) clearWarning(j.id, 'dev');
         flow.set('bathroomMotion', { id: j.id, t: j.t, seen: Date.now(), value, source: 'local',
             lastMotionAt: value === 'pir' ? j.t : previous.lastMotionAt || 0 });
         continue;
@@ -77,7 +92,7 @@ for (const ln of lines) {
     if (lastT[s.role] && j.t <= lastT[s.role]) continue;
     lastT[s.role] = j.t;
     local[s.role] = j.t;
-    context.set('lastErr', 0);
+    if (!j.cached && Number.isFinite(j.temp)) clearWarning(j.id, s.role);
     // a wake does not always push every DP (battery_state often missing): keep the last value then
     const dps = {};
     if (j.temp !== null && j.temp !== undefined) dps.temp = j.temp;

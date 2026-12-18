@@ -35,23 +35,46 @@ const EVENT_DIR = process.env.TUYA_EVENT_DIR || '/data/home/nodered/grid-control
 const LIB = process.env.TUYAPI || '/data/home/nodered/.node-red/node_modules/tuyapi';
 const LIFE_MS = (Number(process.argv[2]) || 630) * 1000;
 const COLLECT_MS = 6000;      // stay connected at most this long (battery)
+const WAKE_WINDOW_MS = 3000;   // 2 s observed response window plus a 1 s margin
 const QUIET_MS = 20000;       // ignore further beacons of the same wake
 const READ_ATTEMPTS = 2;
-const RETRY_BACKOFF_MS = 500;
+const RETRY_BACKOFF_MS = 100;
 const DISCONNECT_MS = 1000;
 const LOCK_DIR = process.env.TUYA_LOCAL_LOCK_DIR || '/tmp';
 const BEACON_KEY = crypto.createHash('md5').update('yGAdlopoPVldABfn').digest();
 
 const out = (o) => process.stdout.write(JSON.stringify(Object.assign({ t: Date.now() }, o)) + '\n');
 const readJson = (f, dflt) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { return dflt; } };
+const SAFE_ERROR_CODES = new Set([
+    'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH',
+    'EAI_AGAIN', 'EPIPE', 'ENOTFOUND', 'EINVAL', 'EACCES', 'ENOENT', 'EEXIST'
+]);
+const TRANSIENT_ERROR_CODES = new Set([
+    'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH', 'EAI_AGAIN'
+]);
+function errorCode(error) {
+    return error && typeof error === 'object' && SAFE_ERROR_CODES.has(error.code) ? error.code : '';
+}
 function safeError(error) {
-    let message = typeof error === 'string' ? error.trim() :
-        error && typeof error === 'object' ? String(error.code || error.message || error.name || '') : '';
-    if (!message) message = error && typeof error === 'object' ?
-        (Object.keys(error).length ? 'unrecognized error object' : 'empty error object') : 'unknown error';
-    return message.replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '<host>')
-        .replace(/\b[0-9a-f]{16,}\b/gi, '<redacted>')
-        .replace(/\b[A-Za-z0-9_-]{20,}\b/g, '<redacted>');
+    const code = errorCode(error);
+    if (code) return code;
+    const message = error && typeof error === 'object' && typeof error.message === 'string' ? error.message :
+        (typeof error === 'string' ? error : '');
+    if (/timeout|timed out/i.test(message)) return 'timeout';
+    if (isTransientError(error)) return 'connection error';
+    return error && typeof error === 'object' && error.name === 'TimeoutError' ? 'timeout' : 'device error';
+}
+function isTransientError(error) {
+    if (TRANSIENT_ERROR_CODES.has(errorCode(error))) return true;
+    const message = error && typeof error === 'object' && typeof error.message === 'string' ? error.message :
+        (typeof error === 'string' ? error : '');
+    return /\b(?:ECONNRESET|ECONNREFUSED|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN)\b|connection timed out|connect(?:ion)? timeout/i.test(message);
+}
+function isTerminalConnectionError(error) {
+    if (errorCode(error) && !['EINVAL', 'EACCES', 'ENOENT', 'EEXIST'].includes(errorCode(error))) return true;
+    const message = error && typeof error === 'object' && typeof error.message === 'string' ? error.message :
+        (typeof error === 'string' ? error : '');
+    return /^error from socket:|connection timed out|connect(?:ion)? timeout/i.test(message);
 }
 
 function decodeBeacon(m) {
@@ -78,7 +101,7 @@ function decode(dps) {
 }
 
 const keys = readJson(KEYS, null);
-if (!keys) { out({ kind: 'error', error: 'no key file ' + KEYS }); process.exit(1); }
+if (!keys) { out({ kind: 'error', error: 'no key file' }); process.exit(1); }
 // d#152: every other sleeping battery device of the account (T & H sensors, smoke detectors) from
 // tools/tuya-devices-setup.js, role 'dev'; their raw DPs are decoded by "Devices model" (50).
 const ALL = readJson(process.env.TUYA_DEVICES || DIR + 'tuya-devices.json', {});
@@ -89,7 +112,7 @@ for (const id of Object.keys(ALL)) {
     };
 }
 let TuyAPI;
-try { TuyAPI = require(LIB); } catch (e) { out({ kind: 'error', error: 'tuyapi not found: ' + e.message }); process.exit(1); }
+try { TuyAPI = require(LIB); } catch (e) { out({ kind: 'error', error: 'tuyapi not found: ' + safeError(e) }); process.exit(1); }
 
 const last = readJson(LAST, {});
 out({ kind: 'start', devices: Object.keys(keys).map((id) => keys[id].role) });
@@ -134,21 +157,47 @@ async function flushEvents() {
         for (const [file, text] of batch) await fs.promises.appendFile(file, text);
     } catch (e) {
         lastPir.clear();
-        out({ kind: 'error', error: 'sensor event log: ' + e.message });
+        out({ kind: 'error', error: 'sensor event log: ' + safeError(e) });
     }
 }
 // The 10-minute listener runs overlap. Share the wake cooldown so only one reader connects.
 function claim(id) {
     const file = path.join(LOCK_DIR, 'tuya-local-read-' + encodeURIComponent(id) + '.lock');
+    const create = () => {
+        const token = crypto.randomBytes(16).toString('hex');
+        const fd = fs.openSync(file, 'wx', 0o600);
+        try { fs.writeSync(fd, token); } finally { fs.closeSync(fd); }
+        return { file, token };
+    };
     try {
-        try {
-            if (Date.now() - fs.statSync(file).mtimeMs >= QUIET_MS) fs.unlinkSync(file);
-        } catch (e) { if (e.code !== 'ENOENT') throw e; }
-        fs.closeSync(fs.openSync(file, 'wx', 0o600));
-        return file;
+        return create();
     } catch (e) {
-        if (e.code !== 'EEXIST') out({ kind: 'error', id, error: 'sensor read lock: ' + e.message });
+        if (e.code !== 'EEXIST') { out({ kind: 'error', id, error: 'sensor read lock: ' + safeError(e) }); return null; }
+    }
+    const takeover = file + '.takeover';
+    try { fs.mkdirSync(takeover, { mode: 0o700 }); }
+    catch (e) {
+        if (e.code !== 'EEXIST') out({ kind: 'error', id, error: 'sensor lock takeover: ' + safeError(e) });
         return null;
+    }
+    try {
+        let stale = false;
+        try { stale = Date.now() - fs.statSync(file).mtimeMs >= QUIET_MS; }
+        catch (e) { if (e.code !== 'ENOENT') throw e; }
+        if (!stale) return null;
+        try { fs.unlinkSync(file); }
+        catch (e) { if (e.code !== 'ENOENT') throw e; }
+        try { return create(); }
+        catch (e) {
+            if (e.code !== 'EEXIST') out({ kind: 'error', id, error: 'sensor read lock: ' + safeError(e) });
+            return null;
+        }
+    } catch (e) {
+        out({ kind: 'error', id, error: 'sensor lock takeover: ' + safeError(e) });
+        return null;
+    } finally {
+        try { fs.rmdirSync(takeover); }
+        catch (e) { if (e.code !== 'ENOENT') out({ kind: 'error', id, error: 'sensor lock takeover cleanup: ' + safeError(e) }); }
     }
 }
 
@@ -157,7 +206,7 @@ function readAttempt(id, beacon) {
     const dps = {};
     const dev = new TuyAPI({ id, key: k.key, ip: beacon.ip, version: String(beacon.version || '3.3'), issueGetOnConnect: false });
     return new Promise((resolve) => {
-        let finished = false, timeout, completion;
+        let finished = false, timeout, completion, lastError = '';
         const clear = (timer) => { if (timer) clearTimeout(timer); };
         const detach = () => {
             clear(timeout);
@@ -166,48 +215,83 @@ function readAttempt(id, beacon) {
             dev.removeListener('dp-refresh', take);
         };
         const detachError = () => dev.removeListener('error', onError);
-        const finish = (why) => {
+        const hasData = () => k.role === 'dev'
+            ? (k.pirDp ? ['pir', 'none'].includes(dps[k.pirDp]) : Object.keys(dps).length > 0)
+            : dps['1'] !== undefined;
+        const finish = (why, retry = false) => {
             if (finished) return;
             finished = true;
             detach();
-            let closing;
-            try { closing = dev.disconnect(); }
-            catch (e) { detachError(); resolve({ error: 'disconnect failed: ' + safeError(e), retry: false }); return; }
+            const socket = dev.client;
+            const complete = (closed) => {
+                if (closed) detachError();
+                if (!closed) { resolve({ error: 'transport close timed out', retry: false }); return; }
+                if (hasData()) resolve({ dps });
+                else resolve({ error: why || lastError || 'no data', retry });
+            };
+            if (!socket || socket.closed) {
+                try { dev.disconnect(); } catch (e) { lastError = safeError(e); }
+                complete(true);
+                return;
+            }
+            let closeSettled = false;
+            const onClose = () => {
+                clear(closeTimeout);
+                socket.removeListener('close', onClose);
+                detachError();
+                if (closeSettled) return;
+                closeSettled = true;
+                complete(true);
+            };
             const closeTimeout = setTimeout(() => {
-                detachError();
-                resolve({ error: 'disconnect timed out', retry: false });
+                if (closeSettled) return;
+                closeSettled = true;
+                complete(false);
             }, DISCONNECT_MS);
-            Promise.resolve(closing).then(() => {
-                clear(closeTimeout);
-                detachError();
-                const hasData = k.role === 'dev' ? Object.keys(dps).length > 0 : dps['1'] !== undefined;
-                resolve(hasData ? { dps } : { error: why || 'no data', retry: true });
-            }, (e) => {
-                clear(closeTimeout);
-                detachError();
-                resolve({ error: 'disconnect failed: ' + safeError(e), retry: false });
-            });
+            socket.once('close', onClose);
+            try { dev.disconnect(); } catch (e) { lastError = safeError(e); }
+            try { if (!socket.destroyed) socket.destroy(); }
+            catch (e) { lastError = safeError(e); }
+            if (socket.closed) onClose();
         };
         const take = (d) => {
+            if (finished) return;
             if (!d || typeof d !== 'object' || !d.dps) return;
             Object.assign(dps, d.dps);
-            if (k.role === 'dev' && (!k.pirDp || ['pir', 'none'].includes(dps[k.pirDp]))) {
+            if (k.role === 'dev' && (k.pirDp ? ['pir', 'none'].includes(dps[k.pirDp]) : Object.keys(dps).length > 0)) {
                 if (!completion) completion = setTimeout(() => finish(), 1500);
             } else if (dps['1'] !== undefined && dps['2'] !== undefined && !completion) {
                 completion = setTimeout(() => finish(), 500);
             }
         };
-        const onError = (e) => finish('connection error: ' + safeError(e));
+        const onError = (e) => {
+            lastError = safeError(e);
+            if (isTerminalConnectionError(e)) finish('connection error (' + lastError + ')', isTransientError(e));
+        };
         dev.on('data', take);
         dev.on('dp-refresh', take);
         dev.on('error', onError);
-        timeout = setTimeout(() => finish('read timed out'), COLLECT_MS);
+        const wakeAt = Number.isFinite(beacon.receivedAt) ? beacon.receivedAt : Date.now();
+        timeout = setTimeout(() => finish(lastError || 'read timed out'), Math.min(COLLECT_MS, Math.max(0, wakeAt + WAKE_WINDOW_MS - Date.now())));
         Promise.resolve().then(() => dev.connect()).then(() => {
             if (finished) return;
             return Promise.resolve(dev.get({ schema: true })).then(take)
-                .catch(() => { /* 3.4 sensors answer "json obj data unvalid"; data may arrive as a push */ });
-        }).catch((e) => finish('connect failed: ' + safeError(e)));
+                .catch((e) => {
+                    lastError = safeError(e);
+                    if (isTerminalConnectionError(e)) finish('connection error (' + lastError + ')', isTransientError(e));
+                }); // Recoverable protocol/query errors may be followed by valid pushes.
+        }).catch((e) => {
+            lastError = safeError(e);
+            finish('connect failed (' + lastError + ')', isTransientError(e));
+        });
     });
+}
+
+function releaseLock(lock) {
+    if (!lock) return;
+    try {
+        if (fs.readFileSync(lock.file, 'utf8') === lock.token) fs.unlinkSync(lock.file);
+    } catch (e) { if (e.code !== 'ENOENT') out({ kind: 'error', error: 'sensor probe lock: ' + safeError(e) }); }
 }
 
 function publishReading(id, beacon, dps) {
@@ -225,39 +309,45 @@ function publishReading(id, beacon, dps) {
 }
 
 function read(id, beacon, lock) {
-    if (!lock && !claim(id)) return;
-    if (busy[id] && Date.now() - busy[id] < QUIET_MS) return;
-    busy[id] = Date.now();
+    if (busy[id]) return;
+    lock = lock || claim(id);
+    if (!lock) return;
+    busy[id] = true;
     (async () => {
         let reason = 'no data';
+        const wakeAt = Number.isFinite(beacon.receivedAt) ? beacon.receivedAt : Date.now();
+        const deadline = wakeAt + WAKE_WINDOW_MS;
         try {
             for (let attempt = 0; attempt < READ_ATTEMPTS; attempt++) {
                 const result = await readAttempt(id, beacon);
                 if (result.dps) { publishReading(id, beacon, result.dps); return; }
                 reason = result.error;
-                if (!result.retry || attempt + 1 === READ_ATTEMPTS) break;
+                if (!result.retry || attempt + 1 === READ_ATTEMPTS || Date.now() + RETRY_BACKOFF_MS >= deadline) break;
                 await new Promise((resolve) => setTimeout(resolve, RETRY_BACKOFF_MS));
             }
             out({ kind: 'error', role: keys[id].role, id, error: 'no data (' + reason + ')' });
         } finally { delete busy[id]; }
-    })();
+    })().catch((e) => {
+        out({ kind: 'error', role: keys[id].role, id, error: 'sensor read failed (' + safeError(e) + ')' });
+    }).finally(() => { delete busy[id]; });
 }
 
 const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
 sock.on('message', (m) => {
     const b = decodeBeacon(m);
     if (!b || !b.gwId || !keys[b.gwId]) return;
-    if (busy[b.gwId] && Date.now() - busy[b.gwId] < QUIET_MS) return;
+    if (busy[b.gwId]) return;
+    b.receivedAt = Date.now();
     read(b.gwId, b);
 });
-sock.on('error', (e) => { out({ kind: 'error', error: 'udp 6667: ' + e.message }); process.exit(1); });
+sock.on('error', (e) => { out({ kind: 'error', error: 'udp 6667: ' + safeError(e) }); process.exit(1); });
 sock.bind(6667);
 const probing = new Set();
 const pirIds = Object.keys(ALL).filter((id) => keys[id] && keys[id].role === 'dev' && keys[id].ip && keys[id].version &&
     Object.values(ALL[id].dps || {}).some((dp) => dp.code === 'pir_state'));
 setInterval(() => {
     for (const id of pirIds) {
-        if (probing.has(id) || (busy[id] && Date.now() - busy[id] < QUIET_MS)) continue;
+        if (probing.has(id) || busy[id]) continue;
         const lock = claim(id);
         if (!lock) continue;
         probing.add(id);
@@ -270,9 +360,7 @@ setInterval(() => {
             probing.delete(id);
             if (connected) read(id, { ip: keys[id].ip, version: keys[id].version }, lock);
             else {
-                try { fs.unlinkSync(lock); } catch (e) {
-                    if (e.code !== 'ENOENT') out({ kind: 'error', id, error: 'sensor probe lock: ' + e.message });
-                }
+                releaseLock(lock);
             }
         };
         socket.setTimeout(250);
