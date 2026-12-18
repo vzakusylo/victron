@@ -1,5 +1,5 @@
 {
-  "i": 193,
+  "i": 194,
   "changes": [
     {
       "i": 1,
@@ -1158,6 +1158,12 @@
       "date": "2026-12-17",
       "pr": null,
       "what": "Add sanitized live performance exporter"
+    },
+    {
+      "i": 194,
+      "date": "2026-12-18",
+      "pr": null,
+      "what": "Fix exact performance tolerance boundaries"
     }
   ]
 }

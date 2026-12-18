@@ -284,6 +284,88 @@ test('uses measured elapsed seconds and unrounded sync cost for the exact 10% ac
     assert.equal(overlong.verdict, 'INCONCLUSIVE', 'complete cadence cannot legitimize synchronous work exceeding wall time');
 });
 
+test('compares match tolerances exactly at inclusive 10% boundaries', () => {
+    const match = (before, after) => compare(before, after).matching.checks;
+    const quiet = minutes => capture({ minutes, events: false });
+
+    const baselineDuration = quiet(60);
+    const shorterDuration = capture({ after: true, minutes: 54, events: false });
+    assert.equal(match(baselineDuration, shorterDuration).durationWithinTolerance, true);
+    assert.equal(match(baselineDuration, shorterDuration).measuredDurationWithinTolerance, true);
+    const longerDuration = capture({ after: true, minutes: 66, events: false });
+    assert.equal(match(baselineDuration, longerDuration).durationWithinTolerance, true);
+
+    function setCalls(data, callsPerMinute) {
+        data.samples.forEach((sample, index) => {
+            sample.controller.calls = index * callsPerMinute;
+            sample.controller.syncMs = index * callsPerMinute * 10;
+        });
+    }
+    const baselineCalls = quiet(60);
+    setCalls(baselineCalls, 120);
+    for (const callsPerMinute of [108, 132]) {
+        const changedCalls = quiet(60);
+        setCalls(changedCalls, callsPerMinute);
+        assert.equal(match(baselineCalls, changedCalls).callsPerSecondWithinTolerance, true,
+            `call rate at ${callsPerMinute} calls/min is on the inclusive boundary`);
+    }
+
+    const baselineViewer = quiet(60);
+    baselineViewer.window.viewerSeconds = 100;
+    const unequalDenominatorViewer = capture({ after: true, minutes: 54, events: false });
+    unequalDenominatorViewer.window.viewerSeconds = 99;
+    assert.equal(match(baselineViewer, unequalDenominatorViewer).viewerActivityWithinTolerance, true,
+        'fraction comparison handles unequal measured-duration denominators');
+
+    const baselineTier = quiet(60);
+    baselineTier.window.overTierSeconds = 100;
+    baselineTier.window.overTierCoverageSeconds = 3600;
+    const reproTier = capture({ after: true, minutes: 60, events: false });
+    reproTier.window.overTierSeconds = 90;
+    reproTier.window.overTierCoverageSeconds = 3600;
+    const reproChecks = match(baselineTier, reproTier);
+    assert.equal(reproChecks.overTierWithinTolerance, true,
+        '100 vs 90 over-tier seconds across 3600 seconds is the inclusive boundary');
+    assert.equal(compare(baselineTier, reproTier).matching.differences.overTierFractionRelative, 0.1,
+        'the displayed difference remains rounded as before');
+
+    const unequalDenominatorTier = capture({ after: true, minutes: 54, events: false });
+    unequalDenominatorTier.window.overTierSeconds = 100;
+    unequalDenominatorTier.window.overTierCoverageSeconds = 3240;
+    assert.equal(match(baselineTier, unequalDenominatorTier).overTierWithinTolerance, true,
+        'over-tier fraction comparison uses exact cross-products with unequal denominators');
+
+    for (const [seconds, expected] of [[90.00000000000001, true], [89.99999999999999, false]]) {
+        const edge = capture({ after: true, minutes: 60, events: false });
+        edge.window.overTierSeconds = seconds;
+        edge.window.overTierCoverageSeconds = 3600;
+        assert.equal(match(baselineTier, edge).overTierWithinTolerance, expected,
+            `over-tier value ${seconds} is ${expected ? 'just inside' : 'just outside'} the boundary`);
+    }
+
+    const zeroBefore = quiet(60);
+    const zeroAfter = capture({ after: true, minutes: 60, events: false });
+    zeroBefore.window.viewerSeconds = 0;
+    zeroAfter.window.viewerSeconds = 0;
+    assert.equal(match(zeroBefore, zeroAfter).viewerActivityWithinTolerance, true);
+    zeroAfter.window.viewerSeconds = 1;
+    assert.equal(match(zeroBefore, zeroAfter).viewerActivityWithinTolerance, false);
+
+    const subnormalBefore = quiet(60);
+    const subnormalAfter = capture({ after: true, minutes: 60, events: false });
+    subnormalBefore.window.overTierSeconds = Number.MIN_VALUE * 100;
+    subnormalAfter.window.overTierSeconds = Number.MIN_VALUE * 90;
+    assert.equal(match(subnormalBefore, subnormalAfter).overTierWithinTolerance, true,
+        'subnormal over-tier totals retain their exact 10% distinction');
+
+    const verySmallBefore = quiet(60);
+    const verySmallAfter = capture({ after: true, minutes: 60, events: false });
+    verySmallBefore.window.overTierSeconds = 100 * (2 ** -1000);
+    verySmallAfter.window.overTierSeconds = 90 * (2 ** -1000);
+    assert.equal(match(verySmallBefore, verySmallAfter).overTierWithinTolerance, true,
+        'very small normal values retain their exact 10% distinction');
+});
+
 test('requires at least 60 minutes of process-consistent RSS evidence in both windows', () => {
     const short = compare(capture({ minutes: 50 }), capture({ after: true, minutes: 50 }));
     assert.equal(short.windows.before.rss.acceptanceCoverage, 'insufficient');

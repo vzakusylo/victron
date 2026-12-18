@@ -2159,6 +2159,7 @@ function analyzeCapture(capture) {
         overTierCoverageFraction: workloadScopeMatchesSamples ? data.w.overTierCoverageSeconds / seconds : null,
         syncMs: data.controllerSyncEvidenceConsistent === false ? null : syncMs,
         measuredSeconds: seconds,
+        calls,
         callsPerSecond: calls === null ? null : calls / seconds,
         viewerFraction,
         overTierNumerator: workloadScopeMatchesSamples ? data.w.overTierSeconds : null,
@@ -2197,6 +2198,35 @@ function withinTolerance(value, limit) {
     if (!Number.isFinite(value)) return false;
     const margin = Number.EPSILON * 4 * Math.max(1, Math.abs(value), Math.abs(limit));
     return value <= limit || value - limit <= margin;
+}
+
+function exactBinaryInteger(value) {
+    const view = new DataView(new ArrayBuffer(8));
+    view.setFloat64(0, value);
+    const bits = view.getBigUint64(0);
+    const exponent = Number((bits >> 52n) & 0x7ffn);
+    const fraction = bits & ((1n << 52n) - 1n);
+    if (exponent === 0) return fraction;
+    return ((1n << 52n) | fraction) << BigInt(exponent - 1);
+}
+
+function withinTenPercentOfBaseline(a, b) {
+    if (![a, b].every(value => Number.isFinite(value) && value >= 0)) return false;
+    const exactA = exactBinaryInteger(a);
+    const exactB = exactBinaryInteger(b);
+    const difference = exactA >= exactB ? exactA - exactB : exactB - exactA;
+    return 10n * difference <= exactA;
+}
+
+function fractionsWithinTenPercent(aNumerator, aDenominator, bNumerator, bDenominator, reference = 'baseline') {
+    if (![aNumerator, aDenominator, bNumerator, bDenominator].every(Number.isFinite) ||
+        aNumerator < 0 || bNumerator < 0 || aDenominator <= 0 || bDenominator <= 0) return false;
+    if (aNumerator === 0 || bNumerator === 0) return aNumerator === bNumerator;
+    const a = exactBinaryInteger(aNumerator) * exactBinaryInteger(bDenominator);
+    const b = exactBinaryInteger(bNumerator) * exactBinaryInteger(aDenominator);
+    const difference = a >= b ? a - b : b - a;
+    const comparison = reference === 'maximum' ? (a >= b ? a : b) : a;
+    return 10n * difference <= comparison;
 }
 
 function atLeastThreshold(value, limit) {
@@ -2296,13 +2326,16 @@ function compareCaptures(beforeCapture, afterCapture) {
             requiredTimingFlagOff: a.flags['grid-stage-timing'] === false && b.flags['grid-stage-timing'] === false,
             flagsMatch: JSON.stringify(Object.entries(a.flags).sort()) === JSON.stringify(Object.entries(b.flags).sort()),
             hourBudgetModeMatches: a.hourBudgetMode === b.hourBudgetMode,
-            durationWithinTolerance: withinTolerance(durationDiff, match.tolerances.durationRelative),
-            measuredDurationWithinTolerance: withinTolerance(measuredDurationDiff, match.tolerances.durationRelative),
+            durationWithinTolerance: withinTenPercentOfBaseline(beforeRaw.durationSeconds, afterRaw.durationSeconds),
+            measuredDurationWithinTolerance: withinTenPercentOfBaseline(beforeRaw.measuredSeconds, afterRaw.measuredSeconds),
             viewerActivityWithinTolerance: viewerDiff === null ? null :
-                withinTolerance(viewerDiff, match.tolerances.viewerFractionRelative),
+                fractionsWithinTenPercent(a.viewerSeconds, beforeRaw.measuredSeconds, b.viewerSeconds,
+                    afterRaw.measuredSeconds),
             callsPerSecondWithinTolerance: callsA > 0 && callsB > 0 && callDiff !== null &&
-                withinTolerance(callDiff, match.tolerances.callsPerSecondRelative),
-            overTierWithinTolerance: tierDiff === null ? null : tierDiff <= match.tolerances.overTierFractionRelative,
+                fractionsWithinTenPercent(beforeRaw.calls, beforeRaw.measuredSeconds, afterRaw.calls,
+                    afterRaw.measuredSeconds),
+            overTierWithinTolerance: tierDiff === null ? null : fractionsWithinTenPercent(beforeRaw.overTierNumerator,
+                beforeRaw.overTierDenominator, afterRaw.overTierNumerator, afterRaw.overTierDenominator, 'maximum'),
             overTierCoverage: atLeastThreshold(beforeRaw.overTierCoverageFraction, match.tolerances.overTierCoverage) &&
                 atLeastThreshold(afterRaw.overTierCoverageFraction, match.tolerances.overTierCoverage) &&
                 atLeastThreshold(beforeRaw.sampleCoverage, match.tolerances.sampleCoverage) &&
