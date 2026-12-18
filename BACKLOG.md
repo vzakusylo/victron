@@ -246,6 +246,8 @@ Do not count this poll as healthy baseline time. No P0-04 activation.
 
 **Dec 18 15:00 UTC · #336 matched.** Exclude both revision failures at 14:30 and 14:45. The first matching 3a7bf91e report remains INCONCLUSIVE with node-log and cpu-load warnings. All three setpoint checks passed. #337 merged and deployment is underway. Keep revisions separate. Timing remains OFF.
 
+**Dec 18 15:45 UTC · #337 deployed.** GX and the successful apply now match 4be8b0cd. Exclude 15:15 and 15:30 (2 revision failures). Across three reports, 3 setpoint passes, 3 node-log warnings and 2 cpu-load warnings. First matching quick remains INCONCLUSIVE. Daily FAIL still covers the previous window. Runtime and journal agree timing is OFF.
+
 **Current owner · Codex.** Verify fresh capture coverage with a complete daily ledger.
 Keep a continuous stable revision and flag history. Check all setpoint reasons, controller
 timing, load, device logs, RSS and journal integrity. No retroactive passes or overrides.
