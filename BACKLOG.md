@@ -242,6 +242,8 @@ Do not count this poll as healthy baseline time. No P0-04 activation.
 
 **Dec 18 · In progress on codex/p003-health.** Diagnose rotating Node-RED logs, plate sensor no-data events and missing CPU counters. Preserve genuine load warnings and require fresh evidence before P0-04.
 
+**Dec 18 14:30 UTC · #336 revision transition.** GX reports 3a7bf91e while the verifier still expects b7c03ab6 during deployment. Exclude this capture (1 revision FAIL, 1 node-log WARN, 1 cpu-load WARN, setpoint PASS). Require a new healthy 24-hour OFF window after matching the successful apply. Runtime and journal confirm timing OFF.
+
 **Current owner · Codex.** Verify fresh capture coverage with a complete daily ledger.
 Keep a continuous stable revision and flag history. Check all setpoint reasons, controller
 timing, load, device logs, RSS and journal integrity. No retroactive passes or overrides.
