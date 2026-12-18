@@ -29,6 +29,12 @@ const flagStart = deploy.at;
 const flagChange = start - 1000;
 const jsonl = rows => rows.map(row => JSON.stringify(row) + '\n').join('');
 const log = (when, message) => '@' + (BigInt(when / 1000) + (1n << 62n) + 10n).toString(16) + '00000000 ' + message + '\n';
+const logFraction = (when, nanoseconds, message) => '@' +
+    (BigInt(Math.floor(when / 1000)) + (1n << 62n) + 10n).toString(16) +
+    nanoseconds.toString(16).padStart(8, '0') + ' ' + message + '\n';
+const rotationName = (when, nanoseconds = 0) => 'node-red/@' +
+    (BigInt(Math.floor(when / 1000)) + (1n << 62n) + 10n).toString(16).padStart(16, '0') +
+    nanoseconds.toString(16).padStart(8, '0') + '.s';
 const encode = value => Buffer.from(value).toString('base64');
 const f = (name, value) => fs.writeFileSync(name, JSON.stringify(value));
 
@@ -632,6 +638,31 @@ test('a five-minute gap between rotated logs makes intact endpoints inconclusive
     assert.equal(check.level, 'WARN');
     assert.equal(check.reason, 'coverage-unknown');
     assert.match(check.detail, /5 minute gap between retained log files; rotation continuity unproven/);
+});
+
+test('rotation timestamps bracketing each file boundary positively prove continuity', () => {
+    const capture = fixture();
+    capture.files[rotationName(at - 8 * MIN)] =
+        encode(log(deploy.at, '[info] Started flows') + log(at - 9 * MIN, '[info] before rotation'));
+    capture.files[rotationName(at - 3 * MIN)] = encode(log(at - 4 * MIN, '[info] after rotation'));
+    capture.files['node-red/current'] = encode(log(at - MIN, '[info] current runtime'));
+    const check = quickReport(capture, deploy).checks.find(row => row.id === 'node-log');
+    assert.equal(check.level, 'PASS');
+    assert.match(check.detail, /deploy coverage present/);
+    assert.doesNotMatch(check.detail, /continuity unproven/);
+});
+
+test('distinct records in the same millisecond do not prove a rotation boundary', () => {
+    const capture = fixture();
+    const boundary = at - MIN;
+    capture.files[rotationName(boundary, 50000)] = encode(
+        log(deploy.at, '[info] Started flows') + logFraction(boundary, 100000, '[info] first distinct record'));
+    capture.files[rotationName(boundary, 1000000)] = encode(logFraction(boundary, 900000, '[info] second distinct record'));
+    capture.files['node-red/current'] = encode(log(at - MIN, '[info] current runtime'));
+    const check = quickReport(capture, deploy).checks.find(row => row.id === 'node-log');
+    assert.equal(check.level, 'WARN');
+    assert.equal(check.reason, 'coverage-unknown');
+    assert.match(check.detail, /rotation continuity unproven/);
 });
 
 test('CPU diagnostics distinguish elevated load, unavailable counters and stale counters', () => {

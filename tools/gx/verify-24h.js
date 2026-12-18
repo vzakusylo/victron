@@ -26,6 +26,14 @@ const filesOf = capture => Object.fromEntries(Object.entries(capture.files).map(
     return [name, Buffer.from(text, 'base64')];
 }));
 const text = (files, name) => files[name]?.toString('utf8');
+function tai64nStamp(line) {
+    const match = /^@([0-9a-f]{16})([0-9a-f]{8}) /.exec(line);
+    return match ? (BigInt(`0x${match[1]}`) - (1n << 62n) - 10n) * 1000000000n + BigInt(`0x${match[2]}`) : null;
+}
+function rotationStamp(name) {
+    const match = /^node-red\/@([0-9a-f]{24})\.[su]$/.exec(name);
+    return match ? tai64nStamp(`@${match[1]} `) : null;
+}
 const parsePerf = content => schema.parseRecords(content, row => nonnegative(row?.at) && schema.perf(row));
 const jsonl = value => {
     if (!value) return [];
@@ -120,7 +128,8 @@ function quickReport(capture, deploy, options = {}) {
         `${applied.d} · ${applied.i} ${applied.sha}`, 'Applied stamp does not match the successful apply artifact');
     check('node-red', r.identity?.disabled === false, 'Admin API reachable; grid controller loaded', 'Admin API or active controller unavailable');
     const parsedLog = name => (text(files, name) ?? '').split('\n')
-        .map(line => ({ at: logTime(line), line })).filter(row => row.at !== null && row.at <= at);
+        .map(line => ({ at: logTime(line), stamp: tai64nStamp(line), line }))
+        .filter(row => row.at !== null && row.at <= at);
     const logFiles = ['node-red/current', ...Object.keys(files).filter(name => name.startsWith('node-red/@'))]
         .filter(name => files[name] !== undefined).map(name => ({ name, rows: parsedLog(name) }));
     const current = logFiles.find(file => file.name === 'node-red/current')?.rows ?? [];
@@ -143,7 +152,29 @@ function quickReport(capture, deploy, options = {}) {
     logs.sort((a, b) => a.at - b.at);
     const logCaptureFailures = capture.unavailable.filter(name => /^(?:node-red\/|node-red-venus:)/.test(name));
     const logStart = validDeploy ? deploy.at - LOG_AGE : at - LOG_AGE;
-    const logSegments = logFiles.map(file => file.rows.filter(row => row.at >= logStart)
+    const continuityFiles = logFiles.map(file => ({
+        ...file, rotationAt: rotationStamp(file.name),
+        rows: file.rows.filter(row => row.at >= logStart).sort((a, b) => a.stamp < b.stamp ? -1 : a.stamp > b.stamp ? 1 : 0)
+    })).filter(file => file.rows.length).sort((a, b) => {
+        if (a.name === 'node-red/current') return 1;
+        if (b.name === 'node-red/current') return -1;
+        if (a.rotationAt === null) return 1;
+        if (b.rotationAt === null) return -1;
+        return a.rotationAt < b.rotationAt ? -1 : a.rotationAt > b.rotationAt ? 1 : 0;
+    });
+    let rotationContinuity = true;
+    for (let i = 0; i + 1 < continuityFiles.length; i++) {
+        const file = continuityFiles[i], next = continuityFiles[i + 1];
+        const nextLines = new Set(next.rows.map(row => row.line));
+        if (file.rows.some(row => nextLines.has(row.line))) continue;
+        const last = file.rows.at(-1).stamp;
+        const first = next.rows[0].stamp;
+        if (file.rotationAt === null || file.rotationAt < last || file.rotationAt > first ||
+            next.rotationAt !== null && file.rotationAt >= next.rotationAt) {
+            rotationContinuity = false;
+        }
+    }
+    const logSegments = continuityFiles.map(file => file.rows
         .map(row => row.at).sort((a, b) => a - b))
         .filter(times => times.length).map(times => ({ start: times[0], end: times.at(-1) }))
         .sort((a, b) => a.start - b.start);
@@ -158,7 +189,7 @@ function quickReport(capture, deploy, options = {}) {
         /Started (?:modified nodes|flows)/i.test(row.line));
     const covered = validDeploy && applyMarker &&
         current.some(row => fresh(row.at, at, LOG_AGE)) &&
-        logCaptureFailures.length === 0 && largestLogGap === 0;
+        logCaptureFailures.length === 0 && rotationContinuity;
     const since = validDeploy ? logs.filter(row => row.at >= deploy.at) :
         logs.filter(row => fresh(row.at, at, LOG_AGE));
     const errors = new Map(), known = new Map();
@@ -185,7 +216,9 @@ function quickReport(capture, deploy, options = {}) {
         [`${totalErrors} errors, ${ignored ? `${ignored} ignored errors, ` : ''}${warns} warnings; ${covered ? 'deploy coverage present' : 'coverage unknown'}`,
             ...(duplicateLogLines ? [`${duplicateLogLines} duplicate log lines removed`] : []),
             ...(logCaptureFailures.length ? [`${logCaptureFailures.length} log capture failures`] : []),
-            ...(largestLogGap > 0 ? [`${Math.ceil(largestLogGap / 60000)} minute gap between retained log files; rotation continuity unproven`] : []),
+            ...(largestLogGap > 0 && !rotationContinuity ?
+                [`${Math.ceil(largestLogGap / 60000)} minute gap between retained log files; rotation continuity unproven`] : []),
+            ...(!rotationContinuity && largestLogGap === 0 ? ['rotation continuity unproven'] : []),
             ...details].join('; '), !covered ? 'coverage-unknown' : totalErrors ? 'observed-errors' : undefined);
     const flags = {};
     try {
