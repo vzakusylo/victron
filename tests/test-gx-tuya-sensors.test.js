@@ -170,6 +170,7 @@ function fixture({ cloudEnabled = false } = {}) {
         seedCloud: (role, temp) => state.run({ topic: role, payload: { data: { dps: { temp } }, source: 'cloud' } }, { now: NOW }),
         state: role => state.flow.get('heatPump')?.[role],
         summary: () => state.flow.get('heatPumpModel').summary,
+        localFreshness: role => local.flow.get('localSensors')?.[role],
         refreshView: now => state.run({ topic: 'hp', payload: { state: 'DISCONNECTED' } }, { now })
     };
 }
@@ -424,6 +425,38 @@ test('an invalid temperature DP does not stop collection of a later valid push',
     assert.equal(output.some(line => line.kind === 'error'), false);
 });
 
+test('flag-ON reader publishes battery-only data without refreshing heat-pump temperature', async t => {
+    const batteryReader = localSensorTool(t, [{ get: () => ({ dps: { '3': 'high' } }) }], {
+        id: PLATE, enabled: true
+    });
+    await batteryReader.advance(6000);
+    const battery = batteryReader.output().find(line => line.kind === 'reading' && !line.cached);
+    assert.ok(battery, JSON.stringify(batteryReader.output()));
+    assert.equal(battery.temp, null);
+    assert.equal(battery.bat, 'high');
+    assert.deepEqual(battery.dps, { '3': 'high' });
+
+    const gx = fixture();
+    gx.local(reading(PLATE, NOW, { temp: 22 }), NOW);
+    const baseline = gx.state('plate');
+    const messages = gx.local(JSON.stringify(battery) + '\n', battery.t);
+    assert.equal(messages[0][0].payload.data.dps.bat, 'high');
+    assert.equal(messages[0][0].payload.data.dps.temp, undefined);
+    assert.equal(gx.state('plate').lastTempAt, baseline.lastTempAt,
+        'battery-only data does not advance heat-pump temperature freshness');
+    assert.equal(gx.summary().plateTemp, 22);
+    assert.equal(gx.localFreshness('plate'), NOW,
+        'battery-only data does not postpone local temperature fallback');
+
+    const invalidReader = localSensorTool(t, [{ get: () => ({ dps: { '1': 'bad', '3': 'high' } }) }], {
+        id: PLATE, enabled: true
+    });
+    await invalidReader.advance(6000);
+    assert.equal(invalidReader.output().some(line => line.kind === 'reading'), false,
+        'an invalid reported DP 1 is not republished as battery-only data');
+    assert.equal(invalidReader.output().some(line => line.kind === 'error'), true);
+});
+
 test('cached heat-pump readings must agree with raw DP 1 and keep their observation timestamp', t => {
     const invalidAt = NOW - 10000;
     const malformedDps = [null, 0, [], ['unused', 0], {}, { '2': '50' }];
@@ -538,7 +571,8 @@ test('Node 46 validates raw DP 1 after OFF-to-ON and keeps battery-only reports'
     const accepted = local.run({ topic: 'local', payload: JSON.stringify(batteryOnly) + '\n' }, { now: batteryAt });
     assert.equal(accepted.result[0][0].payload.data.dps.temp, undefined,
         'a report without DP 1 is not rejected by the temperature validator');
-    assert.equal(local.flow.get('localSensors').plate, batteryAt);
+    assert.equal(local.flow.get('localSensors').plate, validAt,
+        'battery-only reports do not advance temperature freshness');
 });
 
 test('invalid PIR follow-ups cancel completion and preserve collection for a later valid state', async t => {

@@ -353,6 +353,7 @@ function claim(id) {
 function readAttempt(id, beacon) {
     const k = keys[id];
     const dps = {};
+    let invalidTemperature = false;
     const dev = new TuyAPI({ id, key: k.key, ip: beacon.ip, version: String(beacon.version || '3.3'), issueGetOnConnect: false });
     return new Promise((resolve) => {
         let finished = false, timeout, completion, lastError = '';
@@ -364,9 +365,13 @@ function readAttempt(id, beacon) {
             dev.removeListener('dp-refresh', take);
         };
         const detachError = () => dev.removeListener('error', onError);
-        const hasData = () => k.role === 'dev'
-            ? Object.keys(dps).length > 0
-            : ['acc', 'plate'].includes(k.role) && temperatureDp(dps['1']) !== null;
+        const hasData = () => {
+            if (k.role === 'dev') return Object.keys(dps).length > 0;
+            if (!['acc', 'plate'].includes(k.role) || invalidTemperature) return false;
+            if (temperatureDp(dps['1']) !== null) return true;
+            return dps['1'] === undefined &&
+                (typeof dps['3'] === 'string' && dps['3'].trim() !== '' || numericDp(dps['4']) !== null);
+        };
         const finish = (why, retry = false) => {
             if (finished) return;
             finished = true;
@@ -406,6 +411,9 @@ function readAttempt(id, beacon) {
         const take = (d) => {
             if (finished) return;
             if (!d || typeof d !== 'object' || !d.dps || typeof d.dps !== 'object' || Array.isArray(d.dps)) return;
+            if (['acc', 'plate'].includes(k.role) && Object.hasOwn(d.dps, '1')) {
+                invalidTemperature = temperatureDp(d.dps['1']) === null;
+            }
             if (completion && invalidatesCompletion(k, d.dps)) {
                 clear(completion);
                 completion = null;

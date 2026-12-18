@@ -147,8 +147,10 @@ for (const ln of lines) {
     if (HP_SENSOR_RETRY_ENABLED && j.temp !== null && j.temp !== undefined &&
         (typeof j.temp !== 'number' || !Number.isFinite(j.temp))) continue;
     if (lastT[s.role] && j.t <= lastT[s.role]) continue;
-    lastT[s.role] = j.t;
-    local[s.role] = j.t;
+    if (!HP_SENSOR_RETRY_ENABLED || Number.isFinite(j.temp)) {
+        lastT[s.role] = j.t;
+        local[s.role] = j.t;
+    }
     if (HP_SENSOR_RETRY_ENABLED && !j.cached && Number.isFinite(j.temp)) clearWarning(j.id, s.role);
     // a wake does not always push every DP (battery_state often missing): keep the last value then
     const dps = {};
