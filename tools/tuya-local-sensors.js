@@ -568,7 +568,9 @@ sock.on('error', (e) => {
 sock.bind(6667);
 const probing = new Set();
 const pirIds = Object.keys(ALL).filter((id) => keys[id] && keys[id].role === 'dev' && keys[id].ip && keys[id].version &&
-    Object.values(ALL[id].dps || {}).some((dp) => dp.code === 'pir_state'));
+    (HP_SENSOR_RETRY_ENABLED
+        ? Object.values(ALL[id].dps || {}).some((dp) => dp && dp.code === 'pir_state')
+        : Object.values(ALL[id].dps || {}).some((dp) => dp.code === 'pir_state')));
 setInterval(() => {
     for (const id of pirIds) {
         if (probing.has(id) || (HP_SENSOR_RETRY_ENABLED ? busy[id] : busy[id] && Date.now() - busy[id] < QUIET_MS)) continue;

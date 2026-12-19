@@ -190,12 +190,12 @@ test('hp-local-sensor-retry OFF skips PIR metadata lookup for unrelated devices'
     assert.equal(tool.output().some(line => line.kind === 'error'), false);
 
     assert.throws(() => localSensorTool(t, [], { enabled: false, autoBeacon: false,
-        devices: { eligible: { battery: true, key: 'fixture-key', dps: { '1': null } } } }),
+        devices: { eligible: { battery: true, key: 'fixture-key', ip: '192.0.2.1', version: '3.4', dps: { '1': null } } } }),
     error => error.name === 'TypeError' && /Cannot read properties of null/.test(error.message),
     'OFF retains master behavior for an eligible device with a null DP descriptor');
     const enabled = localSensorTool(t, [], { enabled: true, autoBeacon: false,
-        devices: { eligible: { battery: true, key: 'fixture-key', dps: { '1': null } } } });
-    assert.equal(enabled.output()[0].kind, 'start', 'ON safely ignores malformed descriptors');
+        devices: { eligible: { battery: true, key: 'fixture-key', ip: '192.0.2.1', version: '3.4', dps: { '1': null } } } });
+    assert.equal(enabled.output()[0].kind, 'start', 'ON safely ignores malformed descriptors during metadata and PIR discovery');
 });
 
 function reading(id, t, fields = {}) {
