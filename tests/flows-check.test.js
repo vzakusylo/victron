@@ -26,6 +26,23 @@ test('repository flow has no unapproved unwired inputs', () => {
     assert.equal(result.status, 0, result.stdout + result.stderr);
 });
 
+test('sync appends the local sensor feature argument to the exec command', t => {
+    const dir = flowFixture(t, [{ id: 'hpls-exec-01', type: 'exec', name: 'Read local battery sensors', addpay: '',
+        z: 'tab', wires: [[], [], []] }]);
+    let result = run(dir, 'sync');
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    let flows = JSON.parse(fs.readFileSync(path.join(dir, 'flows.json'), 'utf8'));
+    assert.equal(flows.find(node => node.id === 'hpls-exec-01').addpay, 'payload');
+    result = check(dir);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+
+    flows.find(node => node.id === 'hpls-exec-01').addpay = '';
+    fs.writeFileSync(path.join(dir, 'flows.json'), JSON.stringify(flows, null, 2));
+    result = check(dir);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Heat-pump local sensor flag wiring differs/);
+});
+
 test('flows check rejects unwired inputs and injects but accepts a wired inject', t => {
     const dir = flowFixture(t, [
         { id: 'sink', type: 'debug', z: 'tab', wires: [] },

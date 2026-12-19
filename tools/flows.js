@@ -264,6 +264,13 @@ function tuyaRetryWiring(flows, check = false) {
     return changed;
 }
 
+function heatPumpLocalSensorFlagWiring(flows, check = false) {
+    const exec = flows.find(node => node.id === 'hpls-exec-01' && node.type === 'exec');
+    if (!exec || exec.addpay === 'payload') return 0;
+    if (!check) exec.addpay = 'payload';
+    return 1;
+}
+
 function readFlows() {
     const raw = fs.readFileSync(FLOWS, 'utf8');
     return { raw, flows: JSON.parse(raw), eol: raw.includes('\r\n') ? '\r\n' : '\n' };
@@ -324,7 +331,7 @@ function cmdSync(args) {
     const { flows, eol } = readFlows();
     let changed = healthWiring(flows) + analyticsViewerWiring(flows) +
         gridLiveWiring(flows) + gridTelemetryWiring(flows) + gridTierGuardWiring(flows) + meterPollWiring(flows) +
-        tuyaRetryWiring(flows);
+        tuyaRetryWiring(flows) + heatPumpLocalSensorFlagWiring(flows);
     const installedSolax = args.includes('--install-solax') ?
         require('./solax-topology').installSolax(flows, versionTab(flows).id) : 0;
     changed += installedSolax;
@@ -453,6 +460,7 @@ function cmdCheck() {
     if (meterPollWiring(flows, true)) problems.push('SA1 meter poll wiring differs - run: node tools/flows.js sync');
     if (require('./rooms-topology').stuaAvailability(flows, true)) problems.push('Stua availability differs - run: node tools/flows.js sync');
     if (tuyaRetryWiring(flows, true)) problems.push('Tuya retry wiring differs - run: node tools/flows.js sync');
+    if (heatPumpLocalSensorFlagWiring(flows, true)) problems.push('Heat-pump local sensor flag wiring differs - run: node tools/flows.js sync');
     if (gridLiveWiring(flows, true)) problems.push('Grid live current wiring differs - run: node tools/flows.js sync');
     if (gridTelemetryWiring(flows, true)) problems.push('Grid telemetry wiring differs - run: node tools/flows.js sync');
     if (gridTierGuardWiring(flows, true)) problems.push('Grid tier guard wiring differs - run: node tools/flows.js sync');
