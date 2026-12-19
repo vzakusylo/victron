@@ -1,5 +1,5 @@
 {
-  "i": 195,
+  "i": 196,
   "changes": [
     {
       "i": 1,
@@ -1170,6 +1170,12 @@
       "date": "2026-12-18",
       "pr": null,
       "what": "Coordinate agent assignments in the private backlog"
+    },
+    {
+      "i": 196,
+      "date": "2026-12-18",
+      "pr": null,
+      "what": "Harden verifier evidence and CPU counter checks"
     }
   ]
 }

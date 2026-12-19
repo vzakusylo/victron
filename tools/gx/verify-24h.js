@@ -121,11 +121,63 @@ function quickReport(capture, deploy, options = {}) {
     check('node-red', r.identity?.disabled === false, 'Admin API reachable; grid controller loaded', 'Admin API or active controller unavailable');
     const parsedLog = name => (text(files, name) ?? '').split('\n')
         .map(line => ({ at: logTime(line), line })).filter(row => row.at !== null && row.at <= at);
-    const current = parsedLog('node-red/current');
-    const logs = [...current, ...Object.keys(files).filter(name => name.startsWith('node-red/@')).flatMap(parsedLog)];
-    const covered = validDeploy && logs.some(row => row.at <= deploy.at) &&
+    const logFiles = ['node-red/current', ...Object.keys(files).filter(name => name.startsWith('node-red/@'))]
+        .filter(name => files[name] !== undefined).map(name => ({ name, rows: parsedLog(name) }));
+    const current = logFiles.find(file => file.name === 'node-red/current')?.rows ?? [];
+    const byLine = new Map();
+    for (const file of logFiles) for (const row of file.rows) {
+        if (!byLine.has(row.line)) byLine.set(row.line, new Map());
+        const occurrences = byLine.get(row.line);
+        if (!occurrences.has(file.name)) occurrences.set(file.name, []);
+        occurrences.get(file.name).push(row);
+    }
+    let duplicateLogLines = 0;
+    const logs = [];
+    for (const occurrences of byLine.values()) {
+        const sources = [...occurrences.values()];
+        const representative = sources.sort((a, b) => b.length - a.length)[0];
+        const retained = representative.length;
+        duplicateLogLines += sources.reduce((sum, rows) => sum + rows.length, 0) - retained;
+        logs.push(...representative);
+    }
+    logs.sort((a, b) => a.at - b.at);
+    const logCaptureFailures = capture.unavailable.filter(name => /^(?:node-red\/|node-red-venus:)/.test(name));
+    const logStart = validDeploy ? deploy.at - LOG_AGE : at - LOG_AGE;
+    const continuityFiles = logFiles.map(file => ({
+        ...file,
+        rows: file.rows.filter(row => row.at >= logStart),
+        rotationAt: file.name === 'node-red/current' ? null :
+            logTime(`${file.name.slice('node-red/'.length, -2)} `)
+    })).filter(file => file.rows.length || file.name.startsWith('node-red/@') &&
+        (file.rotationAt === null || file.rotationAt >= logStart && file.rotationAt <= at)).sort((a, b) => {
+        if (a.name === 'node-red/current') return 1;
+        if (b.name === 'node-red/current') return -1;
+        return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+    });
+    let rotationContinuity = true;
+    for (let i = 0; i + 1 < continuityFiles.length; i++) {
+        const file = continuityFiles[i], next = continuityFiles[i + 1];
+        const nextLines = new Set(next.rows.map(row => row.line));
+        if (!file.rows.some(row => nextLines.has(row.line))) rotationContinuity = false;
+    }
+    const logSegments = continuityFiles.map(file => file.rows
+        .map(row => row.at).sort((a, b) => a - b))
+        .filter(times => times.length).map(times => ({ start: times[0], end: times.at(-1) }))
+        .sort((a, b) => a.start - b.start);
+    let largestLogGap = 0, coveredLogEnd = null;
+    for (const segment of logSegments) {
+        if (coveredLogEnd !== null && segment.start > coveredLogEnd) {
+            largestLogGap = Math.max(largestLogGap, segment.start - coveredLogEnd);
+        }
+        coveredLogEnd = Math.max(coveredLogEnd ?? 0, segment.end);
+    }
+    const logGap = largestLogGap >= 60000 ?
+        `${Math.floor(largestLogGap / 60000)} minute gap between retained log files` : null;
+    const applyMarker = validDeploy && logs.some(row => row.at >= deploy.at - LOG_AGE && row.at <= deploy.at + LOG_AGE &&
+        /Started (?:modified nodes|flows)/i.test(row.line));
+    const covered = validDeploy && applyMarker &&
         current.some(row => fresh(row.at, at, LOG_AGE)) &&
-        !capture.unavailable.some(name => /^(?:node-red\/|node-red-venus:)/.test(name));
+        logCaptureFailures.length === 0 && rotationContinuity;
     const since = validDeploy ? logs.filter(row => row.at >= deploy.at) :
         logs.filter(row => fresh(row.at, at, LOG_AGE));
     const errors = new Map(), known = new Map();
@@ -148,9 +200,13 @@ function quickReport(capture, deploy, options = {}) {
     const totalErrors = [...errors.values()].reduce((sum, count) => sum + count, 0);
     const top = [...errors].sort((a, b) => b[1] - a[1]).slice(0, 3);
     const details = [...known, ...top].map(([message, count]) => `${count}× ${message}`);
-    add('node-log', covered && totalErrors ? 'FAIL' : warns || known.size || ignored || !covered ? 'WARN' : 'PASS',
+    add('node-log', totalErrors ? 'FAIL' : warns || known.size || ignored || !covered ? 'WARN' : 'PASS',
         [`${totalErrors} errors, ${ignored ? `${ignored} ignored errors, ` : ''}${warns} warnings; ${covered ? 'deploy coverage present' : 'coverage unknown'}`,
-            ...details].join('; '));
+            ...(duplicateLogLines ? [`${duplicateLogLines} duplicate log lines removed`] : []),
+            ...(logCaptureFailures.length ? [`${logCaptureFailures.length} log capture failures`] : []),
+            ...(!rotationContinuity && logGap ? [logGap] : []),
+            ...(!rotationContinuity ? ['rotation continuity unproven'] : []),
+            ...details].join('; '), !covered ? 'coverage-unknown' : totalErrors ? 'observed-errors' : undefined);
     const flags = {};
     try {
         if (!schema.faultFree(r.journalPending) || !files['feature-flags.jsonl'] || r.journalHealth !== 'healthy') throw new Error('unhealthy');
@@ -216,11 +272,28 @@ function quickReport(capture, deploy, options = {}) {
     const last = rows.sort((a, b) => a.at - b.at).at(-1);
     const rss = fresh(last?.at, at, 15 * 60000) ? last.memoryUsage?.rss : null;
     check('rss', positive(rss), `Node-RED RSS ${positive(rss) ? Math.round(rss / 1048576) : '?'} MiB`, 'Fresh RSS unavailable', 'WARN');
-    check('cpu-load', nonnegative(r.loadPerCore) && r.loadPerCore < 1,
-        `One-minute load per core ${nonnegative(r.loadPerCore) ? r.loadPerCore.toFixed(2) : '?'}`, 'Load per core elevated or unavailable', 'WARN');
-    const idle = fresh(last?.cpu?.at, at, 15 * 60000) ? last.cpu.idlePct : null;
-    const cpuDetail = schema.percent(idle) ? `GX CPU busy ${(100 - idle).toFixed(1)}%` : 'Fresh CPU counters unavailable';
-    check('cpu', schema.percent(idle) && idle >= 10, cpuDetail, cpuDetail, 'WARN');
+    const loadAvailable = nonnegative(r.loadPerCore);
+    const loadLevel = !loadAvailable || r.loadPerCore >= 1 ? 'WARN' : 'PASS';
+    add('cpu-load', loadLevel, !loadAvailable ? 'One-minute load per core unavailable' :
+        `One-minute load per core ${r.loadPerCore.toFixed(2)}${r.loadPerCore >= 1 ? ' (elevated)' : ''}`,
+    !loadAvailable ? 'unavailable' : r.loadPerCore >= 1 ? 'elevated' : undefined);
+    const cpuRow = last?.cpu;
+    const cpuDiagnostic = last?.cpuDiagnostic;
+    const cpuDiagnosticFresh = schema.count(cpuDiagnostic?.at) && cpuDiagnostic.at <= at &&
+        fresh(cpuDiagnostic.at, at, LOG_AGE) && ['baseline', 'duplicate', 'gap', 'pending', 'reset', 'stale', 'unavailable']
+            .includes(cpuDiagnostic.reason);
+    const cpuDiagnosticReason = cpuDiagnosticFresh ? cpuDiagnostic.reason : null;
+    const cpuAt = nonnegative(cpuRow?.at) ? cpuRow.at : null;
+    const cpuStale = cpuDiagnosticReason === 'stale' || cpuAt !== null && cpuAt < at - 15 * 60000;
+    const cpuFuture = cpuAt !== null && cpuAt > at;
+    const idle = !cpuStale && !cpuFuture && cpuAt !== null ? cpuRow.idlePct : null;
+    const cpuAvailable = schema.percent(idle);
+    const cpuLevel = !cpuAvailable || idle < 10 ? 'WARN' : 'PASS';
+    const cpuDetail = cpuStale ? 'CPU counters stale' : !cpuAvailable ? 'CPU counters unavailable' :
+        `GX CPU busy ${(100 - idle).toFixed(1)}%${idle < 10 ? ' (elevated)' : ''}`;
+    add('cpu', cpuLevel, !cpuAvailable && cpuDiagnosticReason && !['baseline', 'pending', 'unavailable'].includes(cpuDiagnosticReason) ?
+        `${cpuDetail} (${cpuDiagnosticReason})` : cpuDetail,
+    cpuStale ? 'stale' : !cpuAvailable ? 'unavailable' : idle < 10 ? 'elevated' : undefined);
     check('disk', schema.fraction(r.disk?.fraction) && r.disk.fraction >= 0.1 &&
         schema.count(r.disk?.bytes) && r.disk.bytes >= 100 * 1048576,
         `${schema.count(r.disk?.bytes) ? Math.floor(r.disk.bytes / 1048576) : '?'} MiB free`,
@@ -248,7 +321,8 @@ function quickReport(capture, deploy, options = {}) {
         deployHealth === 'FAIL' ? 'Post-deploy health recorded a failure for this apply' :
             'Post-deploy health recorded a warning or has no valid successful sample for this apply');
     const status = checks.some(row => row.level === 'FAIL') ? 'FAIL' : checks.some(row => row.level === 'WARN') ? 'WARN' : 'PASS';
-    return { at, deploy, applied, status, checks, flags, cadenceP95Ms: r.loop?.intervalP95Ms ?? null };
+    return { at, deploy, applied, status, checks, flags,
+        cadenceP95Ms: r.loop?.intervalP95Ms ?? null };
 }
 
 module.exports = { captureGX, quickReport, nodeLogPatterns, filesOf, jsonl, text, featureRegistry, sha, parsePerf };

@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { captureGX, quickReport, nodeLogPatterns, filesOf, featureRegistry } = require('./verify-24h');
-const { makeLedger } = require('./verify-ledger');
+const { makeLedger, missingQuickIntervals } = require('./verify-ledger');
 const { latestApply } = require('./verify-deploy-run');
 const { buildDigest, readInputs } = require('./monitor-24h');
 
@@ -43,8 +43,7 @@ function quickHistory(dir, start, end) {
                 if (row?.at === time && Array.isArray(row.checks)) {
                     const transport = row.error?.phase === 'read-only GX capture';
                     row.checks = row.checks.map(check => check?.level === 'FAIL' &&
-                        (transport && check.id === 'monitor' && check.detail === 'read-only GX capture failed' ||
-                        check.id === 'node-log' && /^\d+ errors, \d+ warnings; coverage unknown$/.test(check.detail)) ?
+                        transport && check.id === 'monitor' && check.detail === 'read-only GX capture failed' ?
                         { ...check, level: 'WARN' } : check);
                     if (transport) row.status = row.checks.some(check => check?.level === 'FAIL') ? 'FAIL' : 'INCONCLUSIVE';
                     if (row.checks.every(check =>
@@ -55,6 +54,17 @@ function quickHistory(dir, start, end) {
             } catch { /* Treat the unreadable report as missing revision evidence. */ }
             return { at: time, checks: [{ id: 'revision', level: 'WARN', detail: 'Unreadable quick report' }] };
         });
+}
+
+function archivedWarnings(quick) {
+    const counts = new Map();
+    for (const row of quick) for (const check of row.checks) {
+        if (check.level !== 'WARN') continue;
+        const reason = /^[a-z-]{1,32}$/.test(check.reason || '') ? check.reason : 'warning';
+        const key = `${check.id}:${reason}`;
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return [...counts].sort(([a], [b]) => a.localeCompare(b));
 }
 
 function baselineWindows(config) {
@@ -88,7 +98,8 @@ function summary(report, ledger) {
         ...(ledger ? ['', `Setpoint warnings: ${Object.entries(ledger.setpointWarningsByReason)
             .map(([reason, count]) => `${reason}=${count}`).join(', ') || 'none'}`,
         ...[...ledger.flagRows, ledger.gridLiveEncode].map(row =>
-            `${row.id}: ${row.checks.status}${row.cohort ? ` (${row.cohort})` : ''}${row.reason ? ` — ${row.reason}` : ''}`)] : [])
+            `${row.id}: ${row.checks.status}${row.cohort ? ` (${row.cohort})` : ''}${row.reason ? ` — ${row.reason}` : ''}`),
+        `Setpoint superseded: ${ledger.supersededFeedbackCount}`] : [])
     ].join('\n') + '\n';
 }
 
@@ -143,15 +154,24 @@ function monitor(mode, config, run = execFileSync, now) {
             const end = Math.floor(capture.at / HOUR) * HOUR;
             const baselines = baselineWindows(config);
             const evidence = { apply: deploy?.url ?? null, archive: path.relative(dir, archive), files: Object.keys(files).sort(),
-                quick: path.relative(dir, quickDir), missing: capture.unavailable, baselinesUnavailable: baselines.unavailable };
+                quick: path.relative(dir, quickDir), missing: capture.unavailable,
+                baselinesUnavailable: baselines.unavailable };
             const ledgerFile = path.join(archive, 'ledger.json');
-            const quick = quickHistory(quickDir, end - DAY, capture.at);
+            const quick = quickHistory(quickDir, end - DAY, end);
             const failed = [...new Set(quick.flatMap(row => row.checks.filter(check => check.level === 'FAIL').map(check => check.id)))];
             if (failed.length) report = { ...report, status: 'FAIL', checks: [...report.checks,
                 { id: 'archived-health', level: 'FAIL', detail: `Failed checks in the daily window: ${failed.join(', ')}` }] };
+            const warnings = archivedWarnings(quick);
+            if (warnings.length) report = { ...report, status: report.status === 'FAIL' ? 'FAIL' : 'WARN',
+                checks: [...report.checks, { id: 'archived-evidence', level: 'WARN',
+                    detail: `Archived diagnostic warnings: ${warnings.map(([reason, count]) => `${reason}=${count}`).join(', ')}` }] };
             const missed = quick.filter(row => row.error?.phase === 'read-only GX capture').length;
-            if (missed) report = { ...report, status: failed.length || report.status === 'FAIL' ? 'FAIL' : 'WARN',
-                checks: [...report.checks, { id: 'archived-capture', level: 'WARN', detail: `${missed} quick captures unavailable` }] };
+            const missingIntervals = missingQuickIntervals(quick, end - DAY, end);
+            if (missed || missingIntervals) report = { ...report, status: failed.length || report.status === 'FAIL' ? 'FAIL' : 'WARN',
+                checks: [...report.checks,
+                    ...(missed ? [{ id: 'archived-capture', level: 'WARN', detail: `${missed} quick captures unavailable` }] : []),
+                    ...(missingIntervals ? [{ id: 'archived-intervals', level: 'WARN',
+                        detail: `${missingIntervals} quick capture intervals missing` }] : [])] };
             ledger = makeLedger({ files, report, quick, registry: featureRegistry(),
                 baselines: baselines.windows, evidence, end });
             write(ledgerFile, ledger);
@@ -170,8 +190,10 @@ function monitor(mode, config, run = execFileSync, now) {
         report = report ? { ...report, error: failure } : { at: now ?? Date.now(), deploy, error: failure,
             status: transport ? 'WARN' : 'FAIL',
             checks: [{ id: 'monitor', level: transport ? 'WARN' : 'FAIL', detail: `${phase} failed` }] };
-        if (mode === 'quick') write(path.join(quickDir, `${report.at}.json`),
-            transport ? { ...report, status: 'INCONCLUSIVE' } : report);
+        if (mode === 'quick') {
+            write(path.join(quickDir, `${report.at}.json`),
+                transport ? { ...report, status: 'INCONCLUSIVE' } : report);
+        }
     }
     const results = ledger ? [...ledger.flagRows, ledger.gridLiveEncode] : [];
     const acceptanceStatus = ledger?.feedbackFailures || results.some(row => row.checks.status === 'FAIL') ? 'FAIL' :
@@ -219,4 +241,4 @@ if (require.main === module) {
     }
 }
 
-module.exports = { monitor };
+module.exports = { monitor, quickHistory, archivedWarnings };

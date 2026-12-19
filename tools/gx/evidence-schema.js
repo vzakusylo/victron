@@ -20,6 +20,11 @@ const cpu = row => nonnegative(row?.at) && percent(row?.idlePct) &&
     count(row.samples) && row.samples >= 1 && count(row.low) && row.low <= row.samples &&
     (row.idlePct >= 10 || row.low > 0) && (row.idlePct <= 10 || row.low < row.samples) &&
     optional(row.top, top => Array.isArray(top) && top.every(entry => percent(entry?.pct)));
+const cpuDiagnostic = row => count(row?.at) &&
+    (row.sampleAt === null || count(row.sampleAt) && row.sampleAt <= row.at) &&
+    (row.rejectionAt === null || count(row.rejectionAt) && row.rejectionAt <= row.at) &&
+    typeof row.pending === 'boolean' &&
+    [null, 'baseline', 'duplicate', 'gap', 'pending', 'reset', 'stale', 'unavailable'].includes(row.reason);
 const memory = row => !!row && ['heapTotal', 'heapUsed', 'external', 'arrayBuffers'].every(key => optional(row[key], count));
 const perf = row => count(row?.pid) && row.pid > 0 && nonnegative(row.since) && row.since <= row.at &&
     count(row.memoryUsage?.rss) && positive(row.memoryUsage.rss) && memory(row.memoryUsage) &&
@@ -27,6 +32,7 @@ const perf = row => count(row?.pid) && row.pid > 0 && nonnegative(row.since) && 
     optional(row.heapHistory, rows => Array.isArray(rows) && rows.every(item => nonnegative(item?.at) && memory(item))) &&
     optional(row.contextSizes, rows => Array.isArray(rows) && rows.every(item => count(item?.approxChars))) &&
     optional(row.cpu, value => value === null || cpu(value)) &&
+    optional(row.cpuDiagnostic, value => cpuDiagnostic(value) && value.at <= row.at) &&
     Array.isArray(row.nodes) && row.nodes.every(counters) &&
     optional(row.gridBlocks, value => !!value && typeof value === 'object' && !Array.isArray(value) &&
         Object.values(value).every(counters));
