@@ -144,8 +144,12 @@ function quickReport(capture, deploy, options = {}) {
     const logCaptureFailures = capture.unavailable.filter(name => /^(?:node-red\/|node-red-venus:)/.test(name));
     const logStart = validDeploy ? deploy.at - LOG_AGE : at - LOG_AGE;
     const continuityFiles = logFiles.map(file => ({
-        ...file, rows: file.rows.filter(row => row.at >= logStart)
-    })).filter(file => file.rows.length).sort((a, b) => {
+        ...file,
+        rows: file.rows.filter(row => row.at >= logStart),
+        rotationAt: file.name === 'node-red/current' ? null :
+            logTime(`${file.name.slice('node-red/'.length, -2)} `)
+    })).filter(file => file.rows.length || file.name.startsWith('node-red/@') &&
+        (file.rotationAt === null || file.rotationAt >= logStart && file.rotationAt <= at)).sort((a, b) => {
         if (a.name === 'node-red/current') return 1;
         if (b.name === 'node-red/current') return -1;
         return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;

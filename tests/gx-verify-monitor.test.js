@@ -672,6 +672,20 @@ test('a shared retained record proves continuity across a rotated-file boundary'
     assert.doesNotMatch(check.detail, /rotation continuity unproven/);
 });
 
+test('an unparseable in-window middle rotation makes coverage unknown', () => {
+    const capture = fixture();
+    const names = [rotationName(at - 12 * MIN), rotationName(at - 7 * MIN), rotationName(at - 2 * MIN)];
+    const shared = log(at - 10 * MIN, '[info] shared around unreadable rotation');
+    capture.files[names[0]] = encode(log(deploy.at, '[info] Started flows') + shared);
+    capture.files[names[1]] = encode('unparseable middle rotation\n');
+    capture.files[names[2]] = encode(shared + log(at - 3 * MIN, '[info] late runtime'));
+    capture.files['node-red/current'] = encode(log(at - MIN, '[info] current runtime'));
+    const check = quickReport(capture, deploy).checks.find(row => row.id === 'node-log');
+    assert.equal(check.level, 'WARN');
+    assert.equal(check.reason, 'coverage-unknown');
+    assert.match(check.detail, /rotation continuity unproven/);
+});
+
 test('removing a middle rotation leaves an unproven boundary', () => {
     const capture = fixture();
     const names = [rotationName(at - 12 * MIN), rotationName(at - 7 * MIN), rotationName(at - 2 * MIN)];
@@ -727,11 +741,16 @@ test('CPU diagnostics distinguish elevated load, unavailable counters and stale 
 test('daily evidence counts missing capture intervals instead of inferring a complete window', () => {
     const quick = Array.from({ length: 97 }, (_, index) => ({ at: start + index * 15 * MIN }));
     assert.equal(missingQuickIntervals(quick, start, end), 0);
+    const delayed = Array.from({ length: 96 }, (_, index) => ({ at: start + index * 15 * MIN + 5000 }));
+    assert.equal(missingQuickIntervals(delayed, start, end), 0,
+        'captures completing five seconds after each scheduled time still fill their interval');
+    assert.equal(missingQuickIntervals([...delayed.slice(0, -1), { at: end + 5000 }], start, end), 1,
+        'a post-window capture cannot replace a missing final interval');
     assert.equal(missingQuickIntervals(quick.filter((_, index) => index !== 48), start, end), 1);
     assert.equal(missingQuickIntervals([], start, end), 96);
     assert.equal(missingQuickIntervals([...quick.slice(0, -1), { at: end - 2 * MIN }], start, end), 0,
         'offset captures inside the window still fill their scheduled slot');
-    assert.equal(missingQuickIntervals([...quick.slice(0, -1), { at: end + 1 }], start, end), 1,
+    assert.equal(missingQuickIntervals([...quick.slice(0, -2), { at: end + 1 }], start, end), 1,
         'a post-window capture cannot fill the last interval');
 });
 

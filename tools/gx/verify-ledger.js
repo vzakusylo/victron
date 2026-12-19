@@ -51,8 +51,8 @@ function missingQuickIntervals(rows, start, end) {
         .map(row => row.at))].sort((a, b) => a - b);
     const intervals = Math.ceil((end - start) / interval), covered = new Set();
     for (const at of times) {
-        const index = Math.round((at - start) / interval);
-        if (index >= 1 && index <= intervals && Math.abs(at - (start + index * interval)) <= interval / 2) covered.add(index);
+        const index = Math.floor((at - start) / interval);
+        if (index >= 0 && index < intervals) covered.add(index);
     }
     return intervals - covered.size;
 }
