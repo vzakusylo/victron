@@ -173,7 +173,7 @@ test('fake SSH and GitHub artifacts: read-only quick checks, daily archive and s
     assert.equal(monitor('quick', { ...config, enabled: false }, () => assert.fail('disabled monitor used network')).code, 0);
     assert.equal(monitor('quick', config, run, at).code, 0);
     const checkpoint = JSON.parse(fs.readFileSync(path.join(dir, 'node-red-log-checkpoint.json')));
-    assert.equal(checkpoint.deployment, `${sha}/${deploy.d}/${deploy.i}`);
+    assert.equal(checkpoint.deployment, `${sha}/${deploy.d}/${deploy.i}/${deploy.id}`);
     assert.equal(checkpoint.counts.records, 2);
     assert.doesNotMatch(JSON.stringify(checkpoint), /Started flows|Runtime marker/);
     assert.equal(fs.readdirSync(dir).some(name => name.endsWith('.tmp')), false);
@@ -417,7 +417,7 @@ test('quick verification does not pass on stale telemetry, bad journal or new ru
     }
 });
 
-test('monitor rejects parsed falsy checkpoints and preserves node-log faults across outage recovery', t => {
+test('monitor distinguishes first install from lost continuity state and preserves faults through recovery', t => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gx-checkpoint-state-test-'));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     const config = { enabled: true, repo: 'example/example', sshHost: 'gx-test', stateDir: dir,
@@ -448,8 +448,17 @@ test('monitor rejects parsed falsy checkpoints and preserves node-log faults acr
     const nodeLogLevel = result => result.report.checks.find(check => check.id === 'node-log').level;
     assert.equal(nodeLogLevel(monitor('quick', config, run, at)), 'PASS');
 
+    const checkpointFile = path.join(dir, 'node-red-log-checkpoint.json');
+    fs.unlinkSync(checkpointFile);
     capture = fixture();
     capture.at = at + MIN;
+    const lostCheckpoint = monitor('quick', config, run, capture.at);
+    assert.equal(nodeLogLevel(lostCheckpoint), 'WARN');
+    assert.match(lostCheckpoint.report.checks.find(check => check.id === 'node-log').detail, /checkpoint-missing/);
+    assert.equal(JSON.parse(fs.readFileSync(checkpointFile)).broken, 'checkpoint-missing');
+
+    capture = fixture();
+    capture.at = at + 2 * MIN;
     const rotation = rotationName(capture.at);
     const content = log(deploy.at, '[info] Started flows') + log(capture.at, '[error] retained duplicate fault');
     capture.files[rotation] = encode(content);
@@ -462,16 +471,15 @@ test('monitor rejects parsed falsy checkpoints and preserves node-log faults acr
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'node-red-log-checkpoint.json'))).counts.errors, 1);
 
     sshUnavailable = true;
-    const failed = monitor('quick', config, run, at + 2 * MIN);
+    const failed = monitor('quick', config, run, at + 3 * MIN);
     assert.equal(failed.code, 2);
     sshUnavailable = false;
     capture = fixture();
-    capture.at = at + 3 * MIN;
+    capture.at = at + 4 * MIN;
     const recovered = monitor('quick', config, run, capture.at);
     assert.equal(nodeLogLevel(recovered), 'FAIL');
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'node-red-log-checkpoint.json'))).counts.errors, 1);
 
-    const checkpointFile = path.join(dir, 'node-red-log-checkpoint.json');
     for (const value of [null, false, 0, '']) {
         fs.writeFileSync(checkpointFile, JSON.stringify(value));
         const result = monitor('quick', config, run, capture.at);

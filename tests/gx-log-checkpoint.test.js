@@ -6,7 +6,7 @@ const { advanceLogCheckpoint } = require('../tools/gx/log-checkpoint');
 
 const MIN = 60000;
 const start = Date.UTC(2026, 11, 1);
-const deployment = { sha: 'a'.repeat(40), d: 'd#322', i: 'i#170', at: start };
+const deployment = { id: 20, sha: 'a'.repeat(40), d: 'd#322', i: 'i#170', at: start };
 const applied = { sha: deployment.sha, d: deployment.d, i: deployment.i };
 const timestamp = at => '@' + (BigInt(Math.floor(at / 1000)) + (1n << 62n) + 10n).toString(16) + '00000000 ';
 const line = (at, message) => `${timestamp(at)}${message}\n`;
@@ -133,7 +133,7 @@ test('corrupt and foreign checkpoints cannot be reused as the current deployment
     assert.ok(corrupt.reasons.includes('checkpoint-corrupt'));
 
     const first = advance(sample, null);
-    const nextDeployment = { sha: 'b'.repeat(40), d: 'd#323', i: 'i#171', at: start + 5 * MIN };
+    const nextDeployment = { id: 21, sha: 'b'.repeat(40), d: 'd#323', i: 'i#171', at: start + 5 * MIN };
     const wrongApplied = advance(sample, first.checkpoint, nextDeployment, applied);
     assert.equal(wrongApplied.complete, false);
     assert.ok(wrongApplied.reasons.includes('revision-change'));
@@ -147,6 +147,22 @@ test('corrupt and foreign checkpoints cannot be reused as the current deployment
     const newMarker = capture([['node-red/current', 'dev:2', line(nextDeployment.at, '[info] Started flows')]],
         nextDeployment.at + MIN);
     assert.equal(advance(newMarker, first.checkpoint, nextDeployment, trustedApplied).complete, true);
+});
+
+test('a same-revision reapply requires a new marker and rejects pre-apply checkpoints', () => {
+    const content = line(start, '[info] Started flows') + line(start + MIN, '[info] before reapply');
+    const first = anchored(content);
+    const reapplied = { ...deployment, id: 21, at: start + 60 * MIN };
+    const reapplyCapture = capture([['node-red/current', 'dev:1', content +
+        line(reapplied.at + MIN, '[info] after reapply without marker')]], reapplied.at + 2 * MIN);
+    const result = advance(reapplyCapture, first.checkpoint, reapplied, applied);
+    assert.equal(result.complete, false);
+    assert.ok(result.reasons.includes('deploy-marker-missing'));
+    assert.equal(result.checkpoint.deployment, `${deployment.sha}/${deployment.d}/${deployment.i}/${reapplied.id}`);
+
+    const oldFormat = advance(reapplyCapture, { ...first.checkpoint, version: 2 });
+    assert.equal(oldFormat.complete, false);
+    assert.ok(oldFormat.reasons.includes('checkpoint-corrupt'));
 });
 
 test('every parsed falsy checkpoint value is rejected instead of treated as missing', () => {
@@ -192,6 +208,23 @@ test('duplicate file identities break coverage but retain deduplicated readable 
     assert.equal(duplicate.records.filter(record => record.line.includes('duplicate-visible fault')).length, 1);
     const later = advance(capture([['node-red/current', 'dev:2', line(start + 3 * MIN, '[info] later')]], start + 4 * MIN),
         duplicate.checkpoint);
+    assert.equal(later.complete, false);
+    assert.equal(later.checkpoint.counts.errors, 1);
+});
+
+test('stable files retain observed faults when another rotated file is unstable', () => {
+    const current = line(start, '[info] Started flows') + line(start + MIN, '[error] stable current fault');
+    const rotated = rotatedName(start + 2 * MIN);
+    const partial = capture([[rotated, 'dev:0', line(start, '[info] unstable rotation')],
+        ['node-red/current', 'dev:1', current]], start + 3 * MIN);
+    partial.logFiles[rotated].stable = false;
+    const first = advance(partial, null);
+    assert.equal(first.complete, false);
+    assert.ok(first.reasons.includes('log-capture-incomplete'));
+    assert.equal(first.checkpoint.counts.errors, 1);
+
+    const later = advance(capture([['node-red/current', 'dev:2', line(start + 4 * MIN, '[info] clean later poll')]],
+        start + 5 * MIN), first.checkpoint);
     assert.equal(later.complete, false);
     assert.equal(later.checkpoint.counts.errors, 1);
 });

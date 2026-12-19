@@ -2,10 +2,10 @@
 
 const crypto = require('node:crypto');
 
-const VERSION = 2;
+const VERSION = 3;
 const MAX_FILES = 256;
 const sha256 = value => crypto.createHash('sha256').update(value).digest('hex');
-const deploymentKey = deployment => `${deployment.sha}/${deployment.d}/${deployment.i}`;
+const deploymentKey = deployment => `${deployment.sha}/${deployment.d}/${deployment.i}/${deployment.id}`;
 const knownLogErrors = require('./verify-log-config');
 const reasons = new Set(['capture-failed', 'checkpoint-corrupt', 'checkpoint-missing', 'deploy-marker-missing',
     'duplicate-log-identity', 'file-limit', 'log-capture-incomplete', 'missing-file', 'revision-change', 'truncated-or-replaced',
@@ -22,18 +22,27 @@ function orderedLogs(capture) {
 
 function snapshot(capture, names) {
     const files = [];
+    let incomplete = false;
     for (const name of names) {
         const meta = capture.logFiles?.[name];
-        const data = Buffer.from(capture.files[name], 'base64');
+        let data;
+        try {
+            if (typeof capture.files[name] !== 'string') throw new Error('missing-log-data');
+            data = Buffer.from(capture.files[name], 'base64');
+        } catch {
+            incomplete = true;
+            continue;
+        }
         const completeSize = data.lastIndexOf(10) + 1;
         if (!meta || typeof meta.identity !== 'string' || !meta.identity || meta.identity.length > 160 ||
             !Number.isSafeInteger(meta.size) || meta.size < 0 || meta.size !== data.length ||
             !Number.isSafeInteger(meta.completeSize) || meta.completeSize !== completeSize || meta.stable !== true) {
-            throw new Error('log-file-unavailable');
+            incomplete = true;
+            continue;
         }
         files.push({ name, identity: meta.identity, data, completeSize });
     }
-    return { files, duplicateIdentity: new Set(files.map(file => file.identity)).size !== files.length };
+    return { files, duplicateIdentity: new Set(files.map(file => file.identity)).size !== files.length, incomplete };
 }
 
 function observedFile(file) {
@@ -69,7 +78,7 @@ function validCheckpoint(checkpoint, key) {
         (row.identity === null || typeof row.identity === 'string' && row.identity.length > 0 && row.identity.length <= 160) &&
         typeof row.name === 'string' && logName.test(row.name) &&
         Number.isSafeInteger(row.offset) && row.offset > 0 && digest(row.recordHash);
-    const validKey = value => typeof value === 'string' && /^[a-f0-9]{40}\/d#\d+\/i#\d+$/.test(value);
+    const validKey = value => typeof value === 'string' && /^[a-f0-9]{40}\/d#\d+\/i#\d+\/[1-9]\d*$/.test(value);
     const expectedKeys = ['version', 'stream', 'deployment', 'broken', 'anchored', 'frontier', 'observed', 'counts', 'cursor', 'anchor'];
     if (!checkpoint || !onlyKeys(checkpoint, expectedKeys) || checkpoint.version !== VERSION ||
         checkpoint.stream !== 'node-red' || !validKey(checkpoint.deployment) || (key && checkpoint.deployment !== key) ||
@@ -178,7 +187,8 @@ function advanceLogCheckpoint(capture, deployment, applied, previous, options = 
     const reasons = [];
     const records = [];
     const validDeployment = /^[a-f0-9]{40}$/.test(deployment?.sha || '') && /^d#\d+$/.test(deployment?.d || '') &&
-        /^i#\d+$/.test(deployment?.i || '') && Number.isSafeInteger(deployment?.at);
+        /^i#\d+$/.test(deployment?.i || '') && Number.isSafeInteger(deployment?.id) && deployment.id > 0 &&
+        Number.isSafeInteger(deployment?.at);
     if (!validDeployment) return { checkpoint: null, records, reasons: ['revision-change'], complete: false };
     const key = deploymentKey(deployment);
     const trustedApply = applied?.sha === deployment.sha && applied?.d === deployment.d && applied?.i === deployment.i;
@@ -197,14 +207,17 @@ function advanceLogCheckpoint(capture, deployment, applied, previous, options = 
 
     let files = [];
     let duplicateIdentity = false;
+    let snapshotIncomplete = false;
     try {
         const captured = snapshot(capture, orderedLogs(capture));
         files = captured.files;
         duplicateIdentity = captured.duplicateIdentity;
+        snapshotIncomplete = captured.incomplete;
     }
     catch { reasons.push('log-capture-incomplete'); }
+    if (snapshotIncomplete && !reasons.includes('log-capture-incomplete')) reasons.push('log-capture-incomplete');
     if (duplicateIdentity) reasons.push('duplicate-log-identity');
-    const captureFailed = capture.unavailable?.some(name => /^(?:node-red\/|node-red-venus:)/.test(name)) ||
+    const captureFailed = snapshotIncomplete || capture.unavailable?.some(name => /^(?:node-red\/|node-red-venus:)/.test(name)) ||
         !files.some(file => file.name === 'node-red/current');
     if (captureFailed && !reasons.includes('log-capture-incomplete')) reasons.push('log-capture-incomplete');
 
@@ -286,7 +299,7 @@ function advanceLogCheckpoint(capture, deployment, applied, previous, options = 
 
 function breakLogCheckpoint(checkpoint, reason, deployment, checkpointPresent = false) {
     const validDeployment = /^[a-f0-9]{40}$/.test(deployment?.sha || '') && /^d#\d+$/.test(deployment?.d || '') &&
-        /^i#\d+$/.test(deployment?.i || '');
+        /^i#\d+$/.test(deployment?.i || '') && Number.isSafeInteger(deployment?.id) && deployment.id > 0;
     if (validCheckpoint(checkpoint)) {
         if (validDeployment && checkpoint.deployment !== deploymentKey(deployment)) {
             return emptyCheckpoint(deploymentKey(deployment), reason);
