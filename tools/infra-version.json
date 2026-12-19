@@ -1,5 +1,5 @@
 {
-  "i": 196,
+  "i": 197,
   "changes": [
     {
       "i": 1,
@@ -1176,6 +1176,12 @@
       "date": "2026-12-18",
       "pr": null,
       "what": "Harden verifier evidence and CPU counter checks"
+    },
+    {
+      "i": 197,
+      "date": "2026-12-19",
+      "pr": null,
+      "what": "Guard malformed local sensor inventory entries"
     }
   ]
 }

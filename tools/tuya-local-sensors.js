@@ -150,8 +150,13 @@ if (!keys) { out({ kind: 'error', error: HP_SENSOR_RETRY_ENABLED ? 'no key file'
 // d#152: every other sleeping battery device of the account (T & H sensors, smoke detectors) from
 // tools/tuya-devices-setup.js, role 'dev'; their raw DPs are decoded by "Devices model" (50).
 const ALL = readJson(process.env.TUYA_DEVICES || DIR + 'tuya-devices.json', {});
+let invalidInventoryEntries = 0;
 for (const id of Object.keys(ALL)) {
     const device = ALL[id];
+    if (HP_SENSOR_RETRY_ENABLED && (!device || typeof device !== 'object' || Array.isArray(device))) {
+        invalidInventoryEntries++;
+        continue;
+    }
     if (!keys[id] && device.battery && device.key) {
         const dps = device.dps || {};
         const pirDp = HP_SENSOR_RETRY_ENABLED
@@ -166,6 +171,10 @@ for (const id of Object.keys(ALL)) {
         keys[id].dps = keys[id].dps || dps;
         keys[id].pirDp = keys[id].pirDp || pirDp;
     }
+}
+if (invalidInventoryEntries) {
+    out({ kind: 'error', error: 'malformed device inventory entries skipped',
+        count: Math.min(invalidInventoryEntries, 1000) });
 }
 let TuyAPI;
 try { TuyAPI = require(LIB); } catch (e) {
@@ -567,10 +576,14 @@ sock.on('error', (e) => {
 });
 sock.bind(6667);
 const probing = new Set();
-const pirIds = Object.keys(ALL).filter((id) => keys[id] && keys[id].role === 'dev' && keys[id].ip && keys[id].version &&
-    (HP_SENSOR_RETRY_ENABLED
-        ? Object.values(ALL[id].dps || {}).some((dp) => dp && dp.code === 'pir_state')
-        : Object.values(ALL[id].dps || {}).some((dp) => dp.code === 'pir_state')));
+const pirIds = Object.keys(ALL).filter((id) => {
+    const device = ALL[id];
+    if (HP_SENSOR_RETRY_ENABLED && (!device || typeof device !== 'object' || Array.isArray(device))) return false;
+    return keys[id] && keys[id].role === 'dev' && keys[id].ip && keys[id].version &&
+        (HP_SENSOR_RETRY_ENABLED
+            ? Object.values(device.dps || {}).some((dp) => dp && dp.code === 'pir_state')
+            : Object.values(ALL[id].dps || {}).some((dp) => dp.code === 'pir_state'));
+});
 setInterval(() => {
     for (const id of pirIds) {
         if (probing.has(id) || (HP_SENSOR_RETRY_ENABLED ? busy[id] : busy[id] && Date.now() - busy[id] < QUIET_MS)) continue;

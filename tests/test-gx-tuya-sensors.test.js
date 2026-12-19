@@ -198,6 +198,47 @@ test('hp-local-sensor-retry OFF skips PIR metadata lookup for unrelated devices'
     assert.equal(enabled.output()[0].kind, 'start', 'ON safely ignores malformed descriptors during metadata and PIR discovery');
 });
 
+test('hp-local-sensor-retry ON skips malformed inventory entries and keeps valid devices working', async t => {
+    const tool = localSensorTool(t, [{ get: () => ({ dps: { '2': 'high' } }) }], {
+        id: 'valid-device', role: 'dev',
+        devices: {
+            'valid-device': { battery: true, key: 'inventory-secret', dps: { '1': { code: 'temp_current' } } },
+            nullEntry: null,
+            malformedEntry: 'not-an-object'
+        }
+    });
+    await tool.advance(2000);
+
+    const output = tool.output();
+    assert.deepEqual(output.find(line => line.kind === 'start').devices, ['dev']);
+    assert.equal(output.filter(line => line.kind === 'error').length, 1);
+    assert.deepEqual(output.find(line => line.kind === 'error'), {
+        kind: 'error', t: NOW, error: 'malformed device inventory entries skipped', count: 2
+    });
+    assert.equal(JSON.stringify(output).includes('inventory-secret'), false);
+    assert.equal(output.find(line => line.kind === 'reading')?.reportedDps['2'], 'high',
+        'a valid device remains readable beside malformed inventory entries');
+});
+
+test('hp-local-sensor-retry ON tolerates missing descriptors and malformed PIR descriptors', t => {
+    const tool = localSensorTool(t, [], { autoBeacon: false,
+        devices: {
+            missingDescriptors: { battery: true, key: 'fixture-key' },
+            malformedPir: { battery: true, key: 'fixture-key', ip: '192.0.2.2', version: '3.4',
+                dps: { '101': null } }
+        }
+    });
+    const output = tool.output();
+    assert.deepEqual(output.find(line => line.kind === 'start').devices, ['plate', 'dev', 'dev']);
+    assert.equal(output.some(line => line.kind === 'error'), false);
+});
+
+test('hp-local-sensor-retry OFF preserves master failure on a null inventory entry', t => {
+    assert.throws(() => localSensorTool(t, [], { enabled: false, autoBeacon: false,
+        devices: { malformed: null } }),
+    error => error.name === 'TypeError' && /Cannot read properties of null/.test(error.message));
+});
+
 function reading(id, t, fields = {}) {
     const value = { kind: 'reading', id, t, ...fields };
     if (!value.cached && !Object.hasOwn(value, 'reportedDps') && typeof value.temp === 'number' && Number.isFinite(value.temp)) {
