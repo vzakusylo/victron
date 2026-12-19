@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { gunzipSync } = require('node:zlib');
 const { execFileSync } = require('node:child_process');
-const { logTime, redactDiagnostic } = require('./post-deploy-health');
+const { logTime } = require('./post-deploy-health');
 const knownLogErrors = require('./verify-log-config');
 const schema = require('./evidence-schema');
 const root = path.join(__dirname, '..', '..');
@@ -137,7 +137,9 @@ function quickReport(capture, deploy, options = {}) {
         logCaptureFailures.length === 0;
     const since = validDeploy ? logs.filter(row => row.at >= deploy.at) :
         logs.filter(row => fresh(row.at, at, LOG_AGE));
-    const errors = new Map(), known = new Map();
+    const knownReasons = new Map();
+    let observedErrors = 0;
+    let observedKnown = 0;
     let ignored = 0;
     for (const { line } of since) {
         const match = /\[(error|fatal)\]\s*(?:\[([^\]]+)\]\s*)?(.*)/.exec(line);
@@ -149,23 +151,19 @@ function quickReport(capture, deploy, options = {}) {
             ignored++;
             continue;
         }
-        const counts = rule ? known : errors;
-        const key = rule ? rule.reason : redactDiagnostic(message) || '(no message)';
-        counts.set(key, (counts.get(key) ?? 0) + 1);
+        if (rule) {
+            observedKnown++;
+            knownReasons.set(rule.reason, (knownReasons.get(rule.reason) ?? 0) + 1);
+        } else observedErrors++;
     }
     const rawWarns = since.filter(row => /\[warn\]/i.test(row.line)).length;
-    const rawIgnored = ignored;
-    const rawKnown = [...known.values()].reduce((sum, count) => sum + count, 0);
-    const rawErrors = [...errors.values()].reduce((sum, count) => sum + count, 0);
-    const warns = Math.max(logProof?.counts.warnings ?? 0, rawWarns);
-    const ignoredCount = Math.max(logProof?.counts.ignored ?? 0, rawIgnored);
-    const knownCount = Math.max(logProof?.counts.known ?? 0, rawKnown);
-    const totalErrors = Math.max(logProof?.counts.errors ?? 0, rawErrors);
-    const top = [...errors].sort((a, b) => b[1] - a[1]).slice(0, 3);
-    const details = [...known, ...top].map(([message, count]) => `${count}× ${message}`);
+    const warns = Math.max(logProof?.counts?.warnings ?? 0, rawWarns);
+    const ignoredCount = Math.max(logProof?.counts?.ignored ?? 0, ignored);
+    const knownCount = Math.max(logProof?.counts?.known ?? 0, observedKnown);
+    const totalErrors = Math.max(logProof?.counts?.errors ?? 0, observedErrors);
+    const details = [...knownReasons].map(([reason, count]) => `${reason}: ${count}`);
     add('node-log', totalErrors ? 'FAIL' : warns || knownCount || ignoredCount || !covered ? 'WARN' : 'PASS',
-        [`${totalErrors} errors, ${ignoredCount ? `${ignoredCount} ignored errors, ` : ''}${warns} warnings; ${covered ? 'deploy coverage present' : 'coverage unknown'}`,
-            ...(knownCount && !known.size ? [`${knownCount} known errors`] : []),
+        [`${totalErrors} unclassified errors, ${knownCount} known errors, ${ignoredCount} ignored errors, ${warns} warnings; ${covered ? 'deploy coverage present' : 'coverage unknown'}`,
             ...(logCaptureFailures.length ? [`${logCaptureFailures.length} log capture failures`] : []),
             ...(!covered ? [`checkpoint continuity unproven${logProof?.reasons?.length ? ` (${logProof.reasons.join(', ')})` : ''}`] : []),
             ...details].join('; '), !covered ? 'coverage-unknown' : totalErrors ? 'observed-errors' : undefined);

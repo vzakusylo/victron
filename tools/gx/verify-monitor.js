@@ -143,7 +143,7 @@ function monitor(mode, config, run = execFileSync, now) {
         let invalidCheckpoint;
         try { priorCheckpoint = read(logCheckpointFile); }
         catch (error) {
-            if (error.code !== 'ENOENT') invalidCheckpoint = 'checkpoint-invalid';
+            if (error.code !== 'ENOENT') invalidCheckpoint = 'checkpoint-corrupt';
             else if (fs.existsSync(quickDir) && fs.readdirSync(quickDir).some(name => /^\d{13}\.json$/.test(name))) {
                 invalidCheckpoint = 'checkpoint-missing';
             }
@@ -158,7 +158,7 @@ function monitor(mode, config, run = execFileSync, now) {
                     }
                 } catch (quickError) {
                     if (quickError.code !== 'ENOENT' && !(quickError instanceof SyntaxError)) {
-                        invalidCheckpoint = invalidCheckpoint ?? 'checkpoint-invalid';
+                        invalidCheckpoint = invalidCheckpoint ?? 'checkpoint-corrupt';
                     }
                 }
             }
@@ -230,7 +230,7 @@ function monitor(mode, config, run = execFileSync, now) {
             try {
                 previous = read(logCheckpointFile, true);
             } catch (checkpointError) {
-                if (checkpointError.code !== 'ENOENT') reason = 'checkpoint-invalid';
+                if (checkpointError.code !== 'ENOENT') reason = 'checkpoint-corrupt';
             }
             const broken = breakLogCheckpoint(previous, reason, deploy);
             if (broken) {
