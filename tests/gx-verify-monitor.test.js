@@ -37,6 +37,15 @@ const rotationName = (when, nanoseconds = 0) => 'node-red/@' +
     nanoseconds.toString(16).padStart(8, '0') + '.s';
 const encode = value => Buffer.from(value).toString('base64');
 const f = (name, value) => fs.writeFileSync(name, JSON.stringify(value));
+const addLogMetadata = capture => {
+    capture.logFiles = Object.fromEntries(Object.entries(capture.files).filter(([name]) => name.startsWith('node-red/'))
+        .map(([name, encoded]) => {
+            const data = Buffer.from(encoded, 'base64');
+            return [name, { identity: `test:${name}`, size: data.length,
+                completeSize: data.lastIndexOf(10) + 1, stable: true }];
+        }));
+    return capture;
+};
 
 function fixture(enabled = false) {
     const journal = flagIds.map(id => ({ id, deployedAt: flagStart, enabled: false }));
@@ -50,7 +59,7 @@ function fixture(enabled = false) {
     const grid = Array.from({ length: 289 }, (_, n) =>
         ({ at: start + n * 5 * MIN, maxGridW: n % 2 ? 6000 : 2000, maxLoadW: 4000, tierW: 5000 }));
     const latest = { ...perf.at(-1), at, cpu: { at, idlePct: 20, samples: 5, low: 0 } };
-    return {
+    return addLogMetadata({
         at, startedAt: at - 1000, perfPresent: true, unavailable: [],
         runtime: { identity: { label: 'd#322 Day / Night Grid Control [i#170]', sha, disabled: false },
             sampledAt: { bms: at, inputs: at, mqtt: at, setpoint: at },
@@ -69,12 +78,13 @@ function fixture(enabled = false) {
             'grid-summary/2026-12-14.jsonl': encode(jsonl(grid)),
             'grid-summary/2026-12-15.jsonl': encode(jsonl([{ ...grid.at(-1), at: at - MIN }]))
         }
-    };
+    });
 }
 
 function collectorFs(performance = {}, readFileSync = () => '') {
     const empty = { data: Buffer.alloc(0) };
-    const stat = size => ({ size, mtimeMs: Date.now(), isFile: () => true, dev: 1, ino: 1 });
+    const mtimeMs = Date.now();
+    const stat = size => ({ size, mtimeMs, ctimeMs: 1, isFile: () => true, dev: 1, ino: 1 });
     return {
         constants: fs.constants,
         readdirSync: dir => dir.endsWith('/perf') ? Object.keys(performance) : [],
@@ -161,6 +171,11 @@ test('fake SSH and GitHub artifacts: read-only quick checks, daily archive and s
     };
     assert.equal(monitor('quick', { ...config, enabled: false }, () => assert.fail('disabled monitor used network')).code, 0);
     assert.equal(monitor('quick', config, run, at).code, 0);
+    const checkpoint = JSON.parse(fs.readFileSync(path.join(dir, 'node-red-log-checkpoint.json')));
+    assert.equal(checkpoint.deployment, `${sha}/${deploy.d}/${deploy.i}`);
+    assert.equal(checkpoint.counts.records, 1);
+    assert.doesNotMatch(JSON.stringify(checkpoint), /Started flows|Runtime marker/);
+    assert.equal(fs.readdirSync(dir).some(name => name.endsWith('.tmp')), false);
     fs.writeFileSync(path.join(dir, 'quick', `${at + 1}.json`), '{malformed');
     assert.equal(monitor('quick', config, run, at).code, 0);
     assert.equal(download, 1, 'cached apply artifact');
@@ -343,7 +358,8 @@ test('fake SSH and GitHub artifacts: read-only quick checks, daily archive and s
         assert.equal(result.report.checks.find(check => check.id === 'deploy-health').level, code === 1 ? 'FAIL' : 'WARN');
         if (health.status === 'WARN') {
             assert.equal(result.report.status, 'INCONCLUSIVE');
-            assert.equal(result.report.checks.filter(check => check.level !== 'PASS').length, 1);
+            assert.deepEqual(result.report.checks.filter(check => check.level !== 'PASS').map(check => check.id).sort(),
+                ['deploy-health', 'node-log']);
         }
         if (code === 2) f(cache, originalApply);
     }
@@ -365,26 +381,26 @@ test('fake SSH and GitHub artifacts: read-only quick checks, daily archive and s
     capture = fixture();
     capture.runtime.mqttConfigured = null;
     const freshMqtt = monitor('quick', config, run, at);
-    assert.equal(freshMqtt.code, 0);
-    assert.equal(freshMqtt.report.status, 'PASS');
+    assert.equal(freshMqtt.code, 2, 'a previously broken continuity chain cannot recover from later captures');
+    assert.equal(freshMqtt.report.status, 'INCONCLUSIVE');
+    assert.equal(freshMqtt.report.checks.find(row => row.id === 'node-log').level, 'WARN');
     assert.equal(freshMqtt.report.checks.find(row => row.id === 'mqtt').level, 'PASS');
     capture.runtime.mqtt.receivedAt -= 3 * MIN;
     const staleMqtt = monitor('quick', config, run, at);
-    assert.equal(staleMqtt.code, 0);
-    assert.equal(staleMqtt.report.status, 'PASS');
-    assert.deepEqual(staleMqtt.report.checks.filter(row => row.level !== 'PASS'),
-        [{ id: 'mqtt', level: 'INFO', detail: 'configuration unknown: evidence missing or unreadable' }]);
+    assert.equal(staleMqtt.code, 2);
+    assert.equal(staleMqtt.report.status, 'INCONCLUSIVE');
+    assert.deepEqual(staleMqtt.report.checks.filter(row => row.level !== 'PASS').map(row => row.id).sort(), ['mqtt', 'node-log']);
     assert.match(staleMqtt.text, /^INFO mqtt: configuration unknown: evidence missing or unreadable$/m);
     for (const [configured, status, level] of [[true, 'INCONCLUSIVE', 'WARN'], [false, 'PASS', 'INFO']]) {
         capture.runtime.mqttConfigured = configured;
         const result = monitor('quick', config, run, at);
-        assert.equal(result.report.status, status);
+        assert.equal(result.report.status, 'INCONCLUSIVE');
         assert.equal(result.report.checks.find(row => row.id === 'mqtt').level, level);
     }
     capture.runtime.mqttConfigured = null;
     capture.runtime.mqtt = { receivedAt: at, connected: false };
     const disconnectedMqtt = monitor('quick', config, run, at);
-    assert.equal(disconnectedMqtt.code, 0);
+    assert.equal(disconnectedMqtt.code, 2);
     assert.equal(disconnectedMqtt.report.checks.find(row => row.id === 'mqtt').level, 'INFO');
 });
 
@@ -598,24 +614,19 @@ test('rotated coverage cannot hide a missing recent record in the current log', 
     }
 });
 
-test('overlapping rotation evidence is deduplicated while observed errors remain failures', () => {
+test('identical lines in separate files do not prove continuity and repeated messages remain distinct', () => {
     let capture = fixture();
     const repeated = log(deploy.at, '[info] Started flows') + log(at - MIN, '[error] synthetic controller failure');
     capture.files['node-red/@400000000000000000000000.s'] = encode(repeated);
     capture.files['node-red/current'] = encode(repeated);
-    const oldDuplicateCount = repeated.split('\n').filter(line => /\[error\]/.test(line)).length * 2;
     const report = quickReport(capture, deploy);
     const check = report.checks.find(row => row.id === 'node-log');
-    assert.equal(oldDuplicateCount, 2, 'old replay counted the overlapping error twice');
     assert.equal(check.level, 'FAIL');
-    assert.match(check.detail, /^1 errors,/);
-    assert.match(check.detail, /2 duplicate log lines removed/);
+    assert.match(check.detail, /^2 errors,/);
+    assert.match(check.detail, /checkpoint continuity unproven/);
 
     capture.files = { 'node-red/current': encode(log(at - MIN, '[error] synthetic controller failure')) };
-    const oldCoverage = at - MIN <= deploy.at;
-    const oldLevel = oldCoverage && oldDuplicateCount ? 'FAIL' : 'WARN';
     const partial = quickReport(capture, deploy).checks.find(row => row.id === 'node-log');
-    assert.equal(oldLevel, 'WARN', 'previous verdict discounted errors when coverage was unknown');
     assert.equal(partial.level, 'FAIL', 'new verdict preserves a genuine error despite unknown coverage');
     assert.match(partial.detail, /coverage unknown/);
 
@@ -625,8 +636,7 @@ test('overlapping rotation evidence is deduplicated while observed errors remain
     capture.files['node-red/current'] = encode(sameFile);
     const sameFileCheck = quickReport(capture, deploy).checks.find(row => row.id === 'node-log');
     assert.equal(sameFileCheck.level, 'FAIL');
-    assert.match(sameFileCheck.detail, /^2 errors,/);
-    assert.match(sameFileCheck.detail, /1 duplicate log lines removed/);
+    assert.match(sameFileCheck.detail, /^3 errors,/);
 });
 
 test('a five-minute gap between rotated logs warns despite intact endpoints', () => {
@@ -638,7 +648,7 @@ test('a five-minute gap between rotated logs warns despite intact endpoints', ()
     const check = quickReport(capture, deploy).checks.find(row => row.id === 'node-log');
     assert.equal(check.level, 'WARN');
     assert.equal(check.reason, 'coverage-unknown');
-    assert.match(check.detail, /5 minute gap between retained log files; rotation continuity unproven/);
+    assert.match(check.detail, /checkpoint continuity unproven/);
 });
 
 test('timestamps bracketing rotated files do not prove continuity', () => {
@@ -651,25 +661,23 @@ test('timestamps bracketing rotated files do not prove continuity', () => {
     const check = quickReport(capture, deploy).checks.find(row => row.id === 'node-log');
     assert.equal(check.level, 'WARN');
     assert.equal(check.reason, 'coverage-unknown');
-    assert.match(check.detail, /rotation continuity unproven/);
+    assert.match(check.detail, /checkpoint continuity unproven/);
 });
 
-test('current-only logs pass coverage when there is no rotation boundary in the window', () => {
+test('a direct report without persistent checkpoint state cannot pass log coverage', () => {
     const check = quickReport(fixture(), deploy).checks.find(row => row.id === 'node-log');
-    assert.equal(check.level, 'PASS');
-    assert.match(check.detail, /deploy coverage present/);
-    assert.doesNotMatch(check.detail, /rotation continuity unproven/);
+    assert.equal(check.level, 'WARN');
+    assert.match(check.detail, /checkpoint continuity unproven/);
 });
 
-test('a shared retained record proves continuity across a rotated-file boundary', () => {
+test('a shared retained record cannot pass without the saved cursor', () => {
     const capture = fixture();
     const shared = log(at - MIN, '[info] shared rollover record');
     capture.files['node-red/@400000000000000000000000.s'] = encode(log(deploy.at, '[info] Started flows') + shared);
     capture.files['node-red/current'] = encode(shared + log(at - 2 * MIN, '[info] current runtime'));
     const check = quickReport(capture, deploy).checks.find(row => row.id === 'node-log');
-    assert.equal(check.level, 'PASS');
-    assert.match(check.detail, /deploy coverage present/);
-    assert.doesNotMatch(check.detail, /rotation continuity unproven/);
+    assert.equal(check.level, 'WARN');
+    assert.match(check.detail, /checkpoint continuity unproven/);
 });
 
 test('an unparseable in-window middle rotation makes coverage unknown', () => {
@@ -683,7 +691,7 @@ test('an unparseable in-window middle rotation makes coverage unknown', () => {
     const check = quickReport(capture, deploy).checks.find(row => row.id === 'node-log');
     assert.equal(check.level, 'WARN');
     assert.equal(check.reason, 'coverage-unknown');
-    assert.match(check.detail, /rotation continuity unproven/);
+    assert.match(check.detail, /checkpoint continuity unproven/);
 });
 
 test('removing a middle rotation leaves an unproven boundary', () => {
@@ -695,7 +703,7 @@ test('removing a middle rotation leaves an unproven boundary', () => {
     const check = quickReport(capture, deploy).checks.find(row => row.id === 'node-log');
     assert.equal(check.level, 'WARN');
     assert.equal(check.reason, 'coverage-unknown');
-    assert.match(check.detail, /rotation continuity unproven/);
+    assert.match(check.detail, /checkpoint continuity unproven/);
 });
 
 test('distinct records in the same millisecond do not prove a rotation boundary', () => {
@@ -708,7 +716,7 @@ test('distinct records in the same millisecond do not prove a rotation boundary'
     const check = quickReport(capture, deploy).checks.find(row => row.id === 'node-log');
     assert.equal(check.level, 'WARN');
     assert.equal(check.reason, 'coverage-unknown');
-    assert.match(check.detail, /rotation continuity unproven/);
+    assert.match(check.detail, /checkpoint continuity unproven/);
 });
 
 test('CPU diagnostics distinguish elevated load, unavailable counters and stale counters', () => {
@@ -764,9 +772,23 @@ test('a rotated listing or replaced current inode during collection invalidates 
         }, () => currentRead && change === 'listing' ? ['current', rotated] : ['current'],
         (_dir, name) => { if (name === 'current') currentRead = true; }, capture.unavailable);
         const check = quickReport(capture, deploy).checks.find(row => row.id === 'node-log');
-        assert.equal(check.level, change ? 'WARN' : 'PASS');
+        assert.equal(check.level, 'WARN');
         if (change) assert.match(check.detail, /coverage unknown/);
     }
+});
+
+test('collector rejects a same-size log changed during its read', async () => {
+    const fsMock = collectorFs();
+    let reads = 0;
+    const mtimeMs = Date.now();
+    const fstat = fsMock.fstatSync;
+    fsMock.fstatSync = file => {
+        const call = ++reads;
+        return { ...fstat(file), mtimeMs: call <= 2 ? call : mtimeMs };
+    };
+    const capture = await collect(false, collectorApi(), { fs: fsMock, execFileSync: () => '[]' });
+    assert.ok(capture.unavailable.some(name => name.startsWith('node-red/current:')));
+    assert.equal(capture.logFiles['node-red/current'], undefined);
 });
 
 test('cadence requires an observed numeric heartbeat age', () => {
@@ -874,6 +896,10 @@ test('unknown log coverage preserves observed failures and redacts previews', ()
     assert.match(check.detail, /coverage unknown.*controller token=\[redacted\]/);
     assert.doesNotMatch(check.detail, /synthetic-secret/);
     assert.equal(report.status, 'FAIL');
+    const interrupted = quickReport(capture, deploy, { logProof: { complete: false,
+        reasons: ['log-capture-incomplete'], records: [], counts: { errors: 0, warnings: 0, ignored: 0, known: 0 } } });
+    assert.equal(interrupted.checks.find(row => row.id === 'node-log').level, 'FAIL',
+        'an observed error survives an incomplete checkpoint update');
 });
 
 test('verified logs warn on SA1 connectivity errors but fail on unrelated errors', () => {
@@ -1041,6 +1067,7 @@ test('collector configuration evidence drives quick MQTT checks independently of
             return JSON.stringify({ msg: evidence });
         }, { fs: collectorFs(), execFileSync: () => '[]' });
         assert.equal(collected.runtime.mqttConfigured, configured);
+        assert.equal(collected.logFiles['node-red/current'].stable, true);
         const capture = fixture();
         capture.runtime.mqtt = null;
         capture.runtime.mqttConfigured = collected.runtime.mqttConfigured;
@@ -1048,7 +1075,7 @@ test('collector configuration evidence drives quick MQTT checks independently of
         const mqtt = report.checks.find(row => row.id === 'mqtt');
         assert.equal(mqtt.level, level);
         if (configured === null) assert.match(mqtt.detail, /^configuration unknown:/);
-        assert.equal(report.status, status);
+        assert.equal(report.status, 'WARN', 'standalone reports have no persisted log checkpoint');
     }
 });
 
