@@ -56,17 +56,23 @@ function quickHistory(dir, start, end) {
         });
 }
 
-function previousRotationManifest(dir, at) {
-    if (!fs.existsSync(dir)) return null;
+function previousRotationEvidence(dir, at) {
+    if (!fs.existsSync(dir)) return { manifest: null, gaps: [] };
     const previous = fs.readdirSync(dir).filter(name => /^\d{13}\.json$/.test(name))
         .map(name => ({ name, time: Number(name.slice(0, -5)) }))
         .filter(row => row.time < at).sort((a, b) => b.time - a.time)[0];
-    if (!previous) return null;
+    if (!previous) return { manifest: null, gaps: [] };
     try {
         const row = read(path.join(dir, previous.name));
-        return row?.at === previous.time && row.rotationManifest?.at === row.at ?
-            row.rotationManifest : null;
-    } catch { return null; }
+        return row?.at === previous.time ? {
+            manifest: row.rotationManifest?.at === row.at ? row.rotationManifest : null,
+            gaps: row.rotationGaps ?? []
+        } : { manifest: null, gaps: [] };
+    } catch { return { manifest: null, gaps: [] }; }
+}
+
+function previousRotationManifest(dir, at) {
+    return previousRotationEvidence(dir, at).manifest;
 }
 
 function archivedWarnings(quick) {
@@ -150,8 +156,9 @@ function monitor(mode, config, run = execFileSync, now) {
         const capture = captureGX(config.sshHost, mode === 'daily', run);
         if (!Number.isSafeInteger(capture.at) || Math.abs(capture.at - (now ?? Date.now())) > 180000) throw new Error('GX clock diverges');
         phase = 'quick verification';
+        const previousRotation = previousRotationEvidence(quickDir, capture.at);
         report = quickReport(capture, deploy, { nodeLogIgnore: config.nodeLogIgnore,
-            previousRotationManifest: previousRotationManifest(quickDir, capture.at) });
+            previousRotationManifest: previousRotation.manifest, previousRotationGaps: previousRotation.gaps });
         if (capture.transportRetry === 'GX_DISCONNECTED') report.transportRetry = capture.transportRetry;
         if (pollError) report.error = pollError;
         write(path.join(quickDir, `${capture.at}.json`), report);
@@ -169,7 +176,8 @@ function monitor(mode, config, run = execFileSync, now) {
             const baselines = baselineWindows(config);
             const evidence = { apply: deploy?.url ?? null, archive: path.relative(dir, archive), files: Object.keys(files).sort(),
                 quick: path.relative(dir, quickDir), missing: capture.unavailable,
-                rotationManifest: report.rotationManifest, baselinesUnavailable: baselines.unavailable };
+                rotationManifest: report.rotationManifest, rotationGaps: report.rotationGaps,
+                baselinesUnavailable: baselines.unavailable };
             const ledgerFile = path.join(archive, 'ledger.json');
             const quick = quickHistory(quickDir, end - DAY, end);
             const failed = [...new Set(quick.flatMap(row => row.checks.filter(check => check.level === 'FAIL').map(check => check.id)))];
@@ -204,8 +212,13 @@ function monitor(mode, config, run = execFileSync, now) {
         report = report ? { ...report, error: failure } : { at: now ?? Date.now(), deploy, error: failure,
             status: transport ? 'WARN' : 'FAIL',
             checks: [{ id: 'monitor', level: transport ? 'WARN' : 'FAIL', detail: `${phase} failed` }] };
-        if (mode === 'quick') write(path.join(quickDir, `${report.at}.json`),
-            transport ? { ...report, status: 'INCONCLUSIVE' } : report);
+        if (mode === 'quick') {
+            if (!Array.isArray(report.rotationGaps)) {
+                report = { ...report, rotationGaps: previousRotationEvidence(quickDir, report.at).gaps };
+            }
+            write(path.join(quickDir, `${report.at}.json`),
+                transport ? { ...report, status: 'INCONCLUSIVE' } : report);
+        }
     }
     const results = ledger ? [...ledger.flagRows, ledger.gridLiveEncode] : [];
     const acceptanceStatus = ledger?.feedbackFailures || results.some(row => row.checks.status === 'FAIL') ? 'FAIL' :
@@ -253,4 +266,4 @@ if (require.main === module) {
     }
 }
 
-module.exports = { monitor, quickHistory, previousRotationManifest, archivedWarnings };
+module.exports = { monitor, quickHistory, previousRotationManifest, previousRotationEvidence, archivedWarnings };

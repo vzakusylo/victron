@@ -35,6 +35,7 @@ const logFraction = (when, nanoseconds, message) => '@' +
 const rotationName = (when, nanoseconds = 0) => 'node-red/@' +
     (BigInt(Math.floor(when / 1000)) + (1n << 62n) + 10n).toString(16).padStart(16, '0') +
     nanoseconds.toString(16).padStart(8, '0') + '.s';
+const rotationManifest = (at, files, valid = true) => ({ at, valid, files, capturedFiles: files });
 const encode = value => Buffer.from(value).toString('base64');
 const f = (name, value) => fs.writeFileSync(name, JSON.stringify(value));
 
@@ -162,7 +163,8 @@ test('fake SSH and GitHub artifacts: read-only quick checks, daily archive and s
     assert.equal(monitor('quick', { ...config, enabled: false }, () => assert.fail('disabled monitor used network')).code, 0);
     assert.equal(monitor('quick', config, run, at).code, 0);
     const storedQuick = JSON.parse(fs.readFileSync(path.join(dir, 'quick', `${at}.json`), 'utf8'));
-    assert.deepEqual(storedQuick.rotationManifest, { at, valid: true, files: [] });
+    assert.deepEqual(storedQuick.rotationManifest, rotationManifest(at, []));
+    assert.deepEqual(storedQuick.rotationGaps, []);
     assert.deepEqual(previousRotationManifest(path.join(dir, 'quick'), at + 1), storedQuick.rotationManifest);
     fs.writeFileSync(path.join(dir, 'quick', `${at + 1}.json`), '{malformed');
     assert.equal(previousRotationManifest(path.join(dir, 'quick'), at + 2), null,
@@ -184,7 +186,8 @@ test('fake SSH and GitHub artifacts: read-only quick checks, daily archive and s
     assert.equal(messages.length, 2, 'reason changes do not resend mail when health is unchanged');
     capture = fixture();
     const daily = monitor('daily', config, run, at);
-    assert.deepEqual(daily.ledger.flagRows[0].evidence.rotationManifest, { at, valid: true, files: [] });
+    assert.deepEqual(daily.ledger.flagRows[0].evidence.rotationManifest, rotationManifest(at, []));
+    assert.deepEqual(daily.ledger.flagRows[0].evidence.rotationGaps, []);
     assert.equal(daily.code, 2);
     assert.equal(daily.report.health.status, 'WARN');
     assert.equal(daily.report.acceptance.status, 'INCONCLUSIVE');
@@ -354,11 +357,18 @@ test('fake SSH and GitHub artifacts: read-only quick checks, daily archive and s
         if (code === 2) f(cache, originalApply);
     }
     sshUnavailable = true;
+    const persistedGap = { name: rotationName(at - 7 * MIN).slice('node-red/'.length),
+        before: rotationName(at - 12 * MIN).slice('node-red/'.length),
+        after: rotationName(at - 2 * MIN).slice('node-red/'.length), detectedAt: at };
+    f(path.join(dir, 'quick', `${at + MIN - 1}.json`), {
+        at: at + MIN - 1, rotationManifest: rotationManifest(at + MIN - 1, []), rotationGaps: [persistedGap]
+    });
     const failedCapture = monitor('quick', config, run, at + MIN);
     assert.equal(failedCapture.code, 2);
     const archivedFailure = JSON.parse(fs.readFileSync(path.join(dir, 'quick', `${at + MIN}.json`)));
     assert.equal(archivedFailure.status, 'INCONCLUSIVE');
     assert.equal(archivedFailure.error.phase, 'read-only GX capture');
+    assert.deepEqual(archivedFailure.rotationGaps, [persistedGap]);
     sshUnavailable = false;
     runs = [21];
     capture = fixture();
@@ -656,27 +666,45 @@ test('a prior complete rotation manifest proves an unchanged healthy sequence', 
             log(at - (12 - index * 5) * MIN, `[info] rotated runtime ${index}`));
     }
     capture.files['node-red/current'] = encode(log(at - MIN, '[info] current runtime'));
-    const previousRotationManifest = { at: at - MIN, valid: true, files: capture.rotationManifest };
+    const previousRotationManifest = rotationManifest(at - MIN, capture.rotationManifest);
     const check = quickReport(capture, deploy, { previousRotationManifest }).checks.find(row => row.id === 'node-log');
     assert.equal(check.level, 'PASS');
     assert.match(check.detail, /deploy coverage present/);
     assert.doesNotMatch(check.detail, /continuity unproven/);
-    capture.rotationManifestComplete = false;
-    const incompleteCheck = quickReport(capture, deploy, { previousRotationManifest }).checks.find(row => row.id === 'node-log');
+    const jitteredPrevious = rotationManifest(at - 15 * MIN - 1000, capture.rotationManifest);
+    assert.equal(quickReport(capture, deploy, { previousRotationManifest: jitteredPrevious })
+        .checks.find(row => row.id === 'node-log').level, 'PASS');
+    const missedCapture = rotationManifest(at - 30 * MIN, capture.rotationManifest);
+    assert.equal(quickReport(capture, deploy, { previousRotationManifest: missedCapture })
+        .checks.find(row => row.id === 'node-log').level, 'WARN');
+    const incomplete = { ...capture, rotationManifestComplete: false };
+    const incompleteCheck = quickReport(incomplete, deploy, { previousRotationManifest }).checks.find(row => row.id === 'node-log');
     assert.equal(incompleteCheck.level, 'WARN');
     assert.match(incompleteCheck.detail, /rotation continuity unproven/);
-    delete capture.rotationManifestComplete;
-    delete capture.rotationManifest;
-    const absentManifestCheck = quickReport(capture, deploy, { previousRotationManifest }).checks.find(row => row.id === 'node-log');
+    const absent = { ...capture };
+    delete absent.rotationManifest;
+    delete absent.rotationManifestComplete;
+    const absentManifestCheck = quickReport(absent, deploy, { previousRotationManifest }).checks.find(row => row.id === 'node-log');
     assert.equal(absentManifestCheck.level, 'WARN');
     assert.match(absentManifestCheck.detail, /rotation continuity unproven/);
+
+    const onlySecondRotation = rotationManifest(at - MIN, [capture.rotationManifest[1]]);
+    const unlistedBoundaryCheck = quickReport({ ...capture, rotationManifest: capture.rotationManifest }, deploy, {
+        previousRotationManifest: onlySecondRotation
+    }).checks.find(row => row.id === 'node-log');
+    assert.equal(unlistedBoundaryCheck.level, 'WARN');
+    assert.match(unlistedBoundaryCheck.detail, /rotation continuity unproven/);
+
+    const mismatched = { ...capture, rotationManifest: [...capture.rotationManifest, rotationName(at).slice('node-red/'.length)] };
+    const membershipCheck = quickReport(mismatched, deploy, { previousRotationManifest }).checks.find(row => row.id === 'node-log');
+    assert.equal(membershipCheck.level, 'WARN');
+    assert.match(membershipCheck.detail, /rotation continuity unproven/);
 });
 
 test('removing a correctly timestamped middle rotation makes coverage inconclusive', () => {
     const capture = fixture();
     const names = [rotationName(at - 12 * MIN), rotationName(at - 7 * MIN), rotationName(at - 2 * MIN)];
-    const previousRotationManifest = { at: at - MIN, valid: true,
-        files: names.map(name => name.slice('node-red/'.length)) };
+    const previousRotationManifest = rotationManifest(at - MIN, names.map(name => name.slice('node-red/'.length)));
     capture.rotationManifest = [names[0], names[2]].map(name => name.slice('node-red/'.length));
     capture.files[names[0]] = encode(log(deploy.at, '[info] Started flows') + log(at - 11 * MIN, '[info] early runtime'));
     capture.files[names[2]] = encode(log(at - 3 * MIN, '[info] late runtime'));
@@ -685,6 +713,78 @@ test('removing a correctly timestamped middle rotation makes coverage inconclusi
     assert.equal(check.level, 'WARN');
     assert.equal(check.reason, 'coverage-unknown');
     assert.match(check.detail, /rotation continuity unproven/);
+});
+
+test('known missing rotations persist through later manifests and expire outside the log window', () => {
+    const names = [rotationName(at - 12 * MIN), rotationName(at - 7 * MIN), rotationName(at - 2 * MIN)];
+    const fullNames = names.map(name => name.slice('node-red/'.length));
+    const makeCapture = (time, selectedNames, markerAt = deploy.at) => {
+        const capture = fixture();
+        capture.at = time;
+        capture.rotationManifest = selectedNames.map(name => name.slice('node-red/'.length));
+        for (const [index, name] of selectedNames.entries()) {
+            capture.files[name] = encode((index === 0 ? log(markerAt, '[info] Started flows') : '') +
+                log(time - (12 - index * 5) * MIN, `[info] rotated runtime ${index}`));
+        }
+        capture.files['node-red/current'] = encode(log(time - MIN, '[info] current runtime'));
+        return capture;
+    };
+    const first = quickReport(makeCapture(at, [names[0], names[2]]), deploy, {
+        previousRotationManifest: rotationManifest(at - MIN, fullNames)
+    });
+    const missingName = fullNames[1];
+    assert.equal(first.checks.find(row => row.id === 'node-log').level, 'WARN');
+    assert.deepEqual(first.rotationGaps.map(gap => gap.name), [missingName]);
+
+    const nextAt = at + 15 * MIN + 1000;
+    const next = quickReport(makeCapture(nextAt, [names[0], names[2]]), deploy, {
+        previousRotationManifest: first.rotationManifest, previousRotationGaps: first.rotationGaps
+    });
+    assert.equal(next.checks.find(row => row.id === 'node-log').level, 'WARN');
+    assert.deepEqual(next.rotationGaps.map(gap => gap.name), [missingName]);
+    assert.match(next.checks.find(row => row.id === 'node-log').detail, /previously missing rotations remain in scope/);
+
+    const makeRecoveredCapture = time => {
+        const capture = fixture();
+        capture.at = time;
+        capture.rotationManifest = fullNames;
+        capture.files[names[0]] = encode(log(deploy.at, '[info] Started flows') + log(at - 11 * MIN, '[info] early runtime'));
+        capture.files[names[1]] = encode(log(at - 8 * MIN, '[info] restored middle runtime'));
+        capture.files[names[2]] = encode(log(at - 3 * MIN, '[info] late runtime'));
+        capture.files['node-red/current'] = encode(log(time - MIN, '[info] current runtime'));
+        return capture;
+    };
+    const restorationAt = nextAt + 15 * MIN + 1000;
+    const seenAgain = quickReport(makeRecoveredCapture(restorationAt), deploy, {
+        previousRotationManifest: next.rotationManifest, previousRotationGaps: next.rotationGaps
+    });
+    assert.deepEqual(seenAgain.rotationGaps.map(gap => gap.name), [missingName]);
+    const confirmedRestoration = quickReport(makeRecoveredCapture(restorationAt + 15 * MIN + 1000), deploy, {
+        previousRotationManifest: seenAgain.rotationManifest, previousRotationGaps: seenAgain.rotationGaps
+    });
+    assert.deepEqual(confirmedRestoration.rotationGaps, []);
+    assert.equal(confirmedRestoration.checks.find(row => row.id === 'node-log').level, 'PASS');
+
+    const nextRotationAt = nextAt + 15 * MIN + 1000;
+    const newRotation = rotationName(nextRotationAt - 2 * MIN);
+    const advanced = quickReport(makeCapture(nextRotationAt, [names[2], newRotation]), deploy, {
+        previousRotationManifest: next.rotationManifest, previousRotationGaps: next.rotationGaps
+    });
+    assert.equal(advanced.checks.find(row => row.id === 'node-log').level, 'WARN');
+    assert.deepEqual(advanced.rotationGaps.map(gap => gap.name), [
+        missingName, names[0].slice('node-red/'.length)
+    ]);
+
+    const laterAt = nextRotationAt + 2 * HOUR;
+    const laterDeploy = { ...deploy, at: laterAt - 5 * MIN };
+    const laterCapture = makeCapture(laterAt, [], laterDeploy.at);
+    laterCapture.files['node-red/current'] = encode(log(laterDeploy.at, '[info] Started flows') +
+        log(laterAt - MIN, '[info] current runtime'));
+    const outsideScope = quickReport(laterCapture, laterDeploy, {
+        previousRotationManifest: advanced.rotationManifest, previousRotationGaps: advanced.rotationGaps
+    });
+    assert.deepEqual(outsideScope.rotationGaps, []);
+    assert.equal(outsideScope.checks.find(row => row.id === 'node-log').level, 'PASS');
 });
 
 test('a stable manifest keeps a normal-day replay covered after its first capture', () => {
@@ -704,19 +804,68 @@ test('a stable manifest keeps a normal-day replay covered after its first captur
         capture.files['node-red/current'] = encode(log(time - MIN, '[info] current runtime'));
         return capture;
     };
-    const replay = initialManifest => {
+    const replay = (initialManifest, jitter = false) => {
         let previousRotationManifest = initialManifest;
         let inconclusive = 0;
         for (let index = 0; index < 96; index++) {
-            const time = captureAt(index);
+            const time = captureAt(index) + (jitter && index % 2 ? 1000 : 0);
             const report = quickReport(makeCapture(time), dailyDeploy, { previousRotationManifest });
             if (report.checks.find(row => row.id === 'node-log').reason === 'coverage-unknown') inconclusive++;
             previousRotationManifest = report.rotationManifest;
         }
         return inconclusive;
     };
-    assert.equal(replay({ at: dayStart - interval, valid: true, files: manifestFiles }), 0);
+    assert.equal(replay(rotationManifest(dayStart - interval, manifestFiles)), 0);
+    assert.equal(replay(rotationManifest(dayStart - interval, manifestFiles), true), 0);
     assert.equal(replay(null), 1);
+    assert.equal(replay(null, true), 1);
+});
+
+test('advancing rotation replay keeps an evicted in-scope file inconclusive across jittered captures', () => {
+    const interval = 15 * MIN;
+    const rotationTimes = [
+        at - 18 * HOUR, at - 12 * HOUR, at - 6 * HOUR,
+        at + 6 * HOUR, at + 12 * HOUR, at + 18 * HOUR, at + 24 * HOUR
+    ];
+    const dayStart = at;
+    const dailyDeploy = { ...deploy, at: dayStart - 5 * MIN };
+    const manifestAt = generation => rotationTimes.slice(generation, generation + 3)
+        .map(time => rotationName(time).slice('node-red/'.length));
+    const makeCapture = time => {
+        const capture = fixture();
+        capture.at = time;
+        const generation = Math.floor((time - dayStart) / (6 * HOUR));
+        const names = manifestAt(generation);
+        capture.rotationManifest = names;
+        for (const [index, name] of names.entries()) {
+            const rotationAt = rotationTimes[generation + index];
+            const marker = rotationAt === dayStart + 6 * HOUR ?
+                log(dailyDeploy.at, '[info] Started flows') : '';
+            capture.files[`node-red/${name}`] = encode(marker + log(rotationAt - MIN, `[info] rotation ${generation + index}`));
+        }
+        const marker = generation === 0 ? log(dailyDeploy.at, '[info] Started flows') : '';
+        capture.files['node-red/current'] = encode(marker + log(time - MIN, '[info] current runtime'));
+        return { capture, names };
+    };
+    let previousRotationManifest = rotationManifest(dayStart - interval, manifestAt(0));
+    let previousRotationGaps = [];
+    let inconclusive = 0;
+    for (let index = 0; index <= 97; index++) {
+        const time = dayStart + index * interval + (index % 2 ? 1000 : 0);
+        const { capture, names } = makeCapture(time);
+        const report = quickReport(capture, dailyDeploy, { previousRotationManifest, previousRotationGaps });
+        const nodeLog = report.checks.find(row => row.id === 'node-log');
+        if (nodeLog.reason === 'coverage-unknown') inconclusive++;
+        if (index === 97) {
+            const evicted = rotationName(dayStart + 6 * HOUR).slice('node-red/'.length);
+            assert.ok(report.rotationGaps.some(gap => gap.name === evicted));
+            assert.equal(report.rotationManifest.files.includes(evicted), false);
+            assert.equal(names.length, 3);
+        }
+        previousRotationManifest = report.rotationManifest;
+        previousRotationGaps = report.rotationGaps;
+    }
+    assert.equal(inconclusive, 5);
 });
 
 test('distinct records in the same millisecond do not prove a rotation boundary', () => {
