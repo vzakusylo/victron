@@ -16,7 +16,6 @@ function copyNodeRedLogs(dir, fs, list, copy, unavailable) {
     if (identity === null || identity !== currentIdentity() || before.join('\n') !== after.join('\n')) {
         unavailable.push('node-red/current: log rotation or identity change during capture');
     }
-    return [...before].sort();
 }
 
 // Sent over SSH as source. Only read fixed telemetry paths and local admin GETs.
@@ -60,8 +59,7 @@ async function capture(archive, api, { wait = ms => new Promise(resolve => setTi
             } finally { fs.closeSync(fd); }
         } catch (error) { unavailable.push(`${key}: ${error.code || error.message}`); }
     }
-    const rotationManifest = copyNodeRedLogs('/var/log/node-red-venus', fs, list, copy, unavailable);
-    const rotationManifestComplete = !unavailable.some(name => /^node-red(?:\/|:)/.test(name));
+    copyNodeRedLogs('/var/log/node-red-venus', fs, list, copy, unavailable);
     copy(root, 'feature-flags.jsonl', 'feature-flags.jsonl');
     copy('/data/home/nodered', 'post-deploy-health.json', 'post-deploy-health.json');
     const perf = list(`${root}/perf`).filter(name => /^perf-\d{4}-\d{2}-\d{2}\.jsonl$/.test(name)).sort().reverse();
@@ -196,8 +194,7 @@ print(json.dumps(float(item.GetValue(dbus_interface='com.victronenergy.BusItem',
     runtime.monotonicAt = Date.now();
     runtime.loadPerCore = os.loadavg()[0] / os.cpus().length;
     runtime.journalPending = fs.existsSync(`${root}/feature-flags.jsonl.committing`);
-    return { at: Date.now(), startedAt: now, runtime, files, perfPresent: !!perf.length, unavailable,
-        rotationManifest, rotationManifestComplete };
+    return { at: Date.now(), startedAt: now, runtime, files, perfPresent: !!perf.length, unavailable };
 }
 
 if (typeof createAdminApi === 'function') {
