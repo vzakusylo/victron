@@ -220,6 +220,13 @@ test('Health snapshots expose delayed, rejected and recovered CPU samples throug
     assert.equal(fresh.cpuDiagnostic.reason, null);
     assert.equal(fresh.cpuDiagnostic.pending, false);
     assert.equal(fresh.cpuDiagnostic.sampleAt, fresh.cpu.at);
+    delayFirst = true;
+    now += 60000;
+    snapshot();
+    now += 95000;
+    assert.equal(snapshot().cpuDiagnostic.reason, 'gap');
+    releaseFirst();
+    await flush();
 });
 
 test('normal-cadence perf snapshots retain a completed CPU rejection through retry and clear it on recovery', async () => {

@@ -115,9 +115,8 @@ const perf = {
         rejectionAt: cpu.lastRejectionAt ?? null,
         pending: cpu.pending,
         reason: cpu.result && now - cpu.result.at <= 90000 ? null :
-            cpu.lastRejection ?? (cpu.result ? 'stale' :
-                cpu.pending && now - (cpu.pendingAt ?? now) > 90000 ? 'gap' :
-                    cpu.pending ? 'pending' : cpu.reason ?? 'baseline')
+            cpu.lastRejection ?? (cpu.pending && now - (cpu.pendingAt ?? now) > 90000 ? 'gap' :
+                cpu.result ? 'stale' : cpu.pending ? 'pending' : cpu.reason ?? 'baseline')
     }
 };
 logPerfSnapshot(fs, __perfProcess, '/data/home/nodered/grid-control-logs/perf', now, perf, rows, text => node.warn(text));

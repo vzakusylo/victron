@@ -185,6 +185,17 @@ test('host CPU counter gaps, resets, duplicate and stale samples clear the windo
     assert.equal(sample(35, 24, at + 101000).idlePct, 70);
 });
 
+test('invalid host counters cannot seed the next utilization delta', () => {
+    const { recordGxCpu } = helper('gx-cpu-health.js', 'recordGxCpu');
+    const state = {};
+    const sample = (total, idle, time) => recordGxCpu(state, { total, idle, processes: new Map() }, time);
+    assert.equal(sample(100, 101, at), null);
+    assert.equal(state.reason, 'unavailable');
+    assert.equal(sample(200, 120, at + MIN), null);
+    assert.equal(state.reason, 'baseline');
+    assert.equal(sample(300, 160, at + 2 * MIN).idlePct, 40);
+});
+
 test('aggregate CPU parsing rejects negative and unsafe counters', () => {
     const { gxCpuCounters } = helper('gx-cpu-health.js', 'gxCpuCounters');
     for (const raw of ['cpu 1 0 0 -1', `cpu ${Number.MAX_SAFE_INTEGER} 1 0 0`, 'cpu 1 0']) {
