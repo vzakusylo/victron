@@ -149,6 +149,69 @@ test('corrupt and foreign checkpoints cannot be reused as the current deployment
     assert.equal(advance(newMarker, first.checkpoint, nextDeployment, trustedApplied).complete, true);
 });
 
+test('every parsed falsy checkpoint value is rejected instead of treated as missing', () => {
+    const sample = capture([['node-red/current', 'dev:1', line(start, '[info] Started flows')]], start + MIN);
+    for (const value of [null, false, 0, '']) {
+        const result = advance(sample, value, deployment, applied, { checkpointPresent: true });
+        assert.equal(result.complete, false, `checkpoint ${JSON.stringify(value)} cannot pass`);
+        assert.ok(result.reasons.includes('checkpoint-corrupt'));
+        assert.equal(result.checkpoint.broken, 'checkpoint-corrupt');
+    }
+});
+
+test('a prior transport failure breaks continuity without discarding persisted faults', () => {
+    const first = anchored(line(start, '[info] Started flows') + line(start + MIN, '[error] persistent fault'));
+    const recovered = advance(capture([['node-red/current', 'dev:1', line(start, '[info] Started flows') +
+        line(start + MIN, '[error] persistent fault') + line(start + 2 * MIN, '[info] recovered read')]], start + 3 * MIN),
+    first.checkpoint, deployment, applied, { invalidCheckpoint: 'capture-failed' });
+    assert.equal(recovered.complete, false);
+    assert.equal(recovered.checkpoint.counts.errors, 1);
+    assert.equal(recovered.checkpoint.broken, 'capture-failed');
+});
+
+test('a rotated marker without a readable current file is stored as valid but unanchored evidence', () => {
+    const content = line(start, '[info] Started flows') + line(start + MIN, '[error] readable rotated fault');
+    const failedCurrent = advance(capture([[rotatedName(start + 2 * MIN), 'dev:1', content]], start + 3 * MIN,
+        ['node-red/current: EIO']), null);
+    assert.equal(failedCurrent.complete, false);
+    assert.equal(failedCurrent.checkpoint.anchored, false);
+    assert.equal(failedCurrent.checkpoint.frontier, null);
+    assert.equal(failedCurrent.checkpoint.counts.errors, 1);
+    assert.equal(advance(capture([[rotatedName(start + 2 * MIN), 'dev:1', content],
+        ['node-red/current', 'dev:2', line(start + 2 * MIN, '[info] current')]], start + 4 * MIN),
+    failedCurrent.checkpoint).checkpoint.broken, 'log-capture-incomplete');
+});
+
+test('duplicate file identities break coverage but retain deduplicated readable faults', () => {
+    const content = line(start, '[info] Started flows') + line(start + MIN, '[error] duplicate-visible fault');
+    const duplicate = advance(capture([[rotatedName(start + 2 * MIN), 'dev:1', content],
+        ['node-red/current', 'dev:1', content]], start + 3 * MIN), null);
+    assert.equal(duplicate.complete, false);
+    assert.ok(duplicate.reasons.includes('duplicate-log-identity'));
+    assert.equal(duplicate.checkpoint.counts.errors, 1);
+    assert.equal(duplicate.records.filter(record => record.line.includes('duplicate-visible fault')).length, 1);
+    const later = advance(capture([['node-red/current', 'dev:2', line(start + 3 * MIN, '[info] later')]], start + 4 * MIN),
+        duplicate.checkpoint);
+    assert.equal(later.complete, false);
+    assert.equal(later.checkpoint.counts.errors, 1);
+});
+
+test('an expired verified anchor retires its inode while retaining the continuity proof', () => {
+    const content = line(start, '[info] Started flows') + line(start + MIN, '[info] initial');
+    const first = anchored(content);
+    const second = advance(capture([[rotatedName(start + 3 * MIN), 'dev:1', content],
+        ['node-red/current', 'dev:2', line(start + 2 * MIN, '[info] second')]], start + 3 * MIN), first.checkpoint);
+    assert.equal(second.complete, true);
+    const expired = advance(capture([[rotatedName(start + 4 * MIN), 'dev:2', line(start + 2 * MIN, '[info] second')],
+        ['node-red/current', 'dev:3', line(start + 3 * MIN, '[info] third')]], start + 4 * MIN), second.checkpoint);
+    assert.equal(expired.complete, true);
+    assert.equal(expired.checkpoint.anchor.identity, null);
+    const reused = advance(capture([[rotatedName(start + 5 * MIN), 'dev:3', line(start + 3 * MIN, '[info] third')],
+        ['node-red/current', 'dev:1', line(start + 4 * MIN, '[info] reused inode')]], start + 5 * MIN), expired.checkpoint);
+    assert.equal(reused.complete, true);
+    assert.equal(reused.checkpoint.anchored, true);
+});
+
 test('an in-window fault before the deploy marker is still persisted', () => {
     const beforeMarker = line(start, '[error] marker-adjacent controller fault') + line(start, '[info] Started flows');
     const result = advance(capture([['node-red/current', 'dev:1', beforeMarker]], start + MIN), null);

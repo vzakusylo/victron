@@ -8,7 +8,7 @@ const sha256 = value => crypto.createHash('sha256').update(value).digest('hex');
 const deploymentKey = deployment => `${deployment.sha}/${deployment.d}/${deployment.i}`;
 const knownLogErrors = require('./verify-log-config');
 const reasons = new Set(['capture-failed', 'checkpoint-corrupt', 'checkpoint-missing', 'deploy-marker-missing',
-    'file-limit', 'log-capture-incomplete', 'missing-file', 'revision-change', 'truncated-or-replaced',
+    'duplicate-log-identity', 'file-limit', 'log-capture-incomplete', 'missing-file', 'revision-change', 'truncated-or-replaced',
     'unobserved-rotation']);
 const logTime = line => require('./post-deploy-health').logTime(line);
 const logName = /^node-red\/(?:@[0-9a-f]{24}\.[su]|current)$/;
@@ -33,8 +33,7 @@ function snapshot(capture, names) {
         }
         files.push({ name, identity: meta.identity, data, completeSize });
     }
-    if (new Set(files.map(file => file.identity)).size !== files.length) throw new Error('duplicate-log-identity');
-    return files;
+    return { files, duplicateIdentity: new Set(files.map(file => file.identity)).size !== files.length };
 }
 
 function observedFile(file) {
@@ -66,8 +65,9 @@ function validCheckpoint(checkpoint, key) {
         typeof row.identity === 'string' && row.identity.length > 0 && row.identity.length <= 160 &&
         Number.isSafeInteger(row.recordStart) && row.recordStart >= 0 && Number.isSafeInteger(row.offset) &&
         row.offset > row.recordStart && digest(row.recordHash);
-    const anchor = row => onlyKeys(row, ['identity', 'offset', 'recordHash']) &&
-        typeof row.identity === 'string' && row.identity.length > 0 && row.identity.length <= 160 &&
+    const anchor = row => onlyKeys(row, ['identity', 'name', 'offset', 'recordHash']) &&
+        (row.identity === null || typeof row.identity === 'string' && row.identity.length > 0 && row.identity.length <= 160) &&
+        typeof row.name === 'string' && logName.test(row.name) &&
         Number.isSafeInteger(row.offset) && row.offset > 0 && digest(row.recordHash);
     const validKey = value => typeof value === 'string' && /^[a-f0-9]{40}\/d#\d+\/i#\d+$/.test(value);
     const expectedKeys = ['version', 'stream', 'deployment', 'broken', 'anchored', 'frontier', 'observed', 'counts', 'cursor', 'anchor'];
@@ -159,7 +159,7 @@ function checkContinuity(checkpoint, files) {
             return 'truncated-or-replaced';
         }
     }
-    if (checkpoint.anchor) {
+    if (checkpoint.anchor?.identity) {
         const anchorFile = current.get(checkpoint.anchor.identity);
         if (anchorFile) {
             const recordStart = anchorFile.data.lastIndexOf(10, checkpoint.anchor.offset - 2) + 1;
@@ -184,8 +184,10 @@ function advanceLogCheckpoint(capture, deployment, applied, previous, options = 
     const trustedApply = applied?.sha === deployment.sha && applied?.d === deployment.d && applied?.i === deployment.i;
     let old = previous;
     let invalid = options.invalidCheckpoint;
-    if (old && !validCheckpoint(old)) invalid = invalid || 'checkpoint-corrupt';
-    if (invalid) old = null;
+    const hasPrevious = options.checkpointPresent === true || old !== undefined && old !== null;
+    if (hasPrevious && !validCheckpoint(old)) invalid = 'checkpoint-corrupt';
+    const preserveBrokenCheckpoint = invalid === 'capture-failed' && validCheckpoint(old, key);
+    if (invalid && !preserveBrokenCheckpoint) old = null;
     const foreign = old && old.deployment !== key;
     if (foreign && !trustedApply) {
         old = null;
@@ -194,8 +196,14 @@ function advanceLogCheckpoint(capture, deployment, applied, previous, options = 
     if (foreign && trustedApply) old = null;
 
     let files = [];
-    try { files = snapshot(capture, orderedLogs(capture)); }
+    let duplicateIdentity = false;
+    try {
+        const captured = snapshot(capture, orderedLogs(capture));
+        files = captured.files;
+        duplicateIdentity = captured.duplicateIdentity;
+    }
     catch { reasons.push('log-capture-incomplete'); }
+    if (duplicateIdentity) reasons.push('duplicate-log-identity');
     const captureFailed = capture.unavailable?.some(name => /^(?:node-red\/|node-red-venus:)/.test(name)) ||
         !files.some(file => file.name === 'node-red/current');
     if (captureFailed && !reasons.includes('log-capture-incomplete')) reasons.push('log-capture-incomplete');
@@ -203,20 +211,27 @@ function advanceLogCheckpoint(capture, deployment, applied, previous, options = 
     const sameDeployment = old?.deployment === key;
     let checkpoint = sameDeployment ? structuredClone(old) : emptyCheckpoint(key);
     if (invalid) {
-        checkpoint = emptyCheckpoint(key, invalid === 'checkpoint-invalid' ? 'checkpoint-corrupt' : invalid);
-        reasons.push(checkpoint.broken);
+        if (invalid === 'capture-failed' && sameDeployment) {
+            checkpoint.broken = checkpoint.broken || 'capture-failed';
+            reasons.push('capture-failed');
+        } else {
+            checkpoint = emptyCheckpoint(key, invalid === 'checkpoint-invalid' ? 'checkpoint-corrupt' : invalid);
+            reasons.push(checkpoint.broken);
+        }
     } else if (sameDeployment && checkpoint.broken) {
         reasons.push(checkpoint.broken);
     }
 
+    const current = files.find(file => file.name === 'node-red/current');
     let marker = null;
-    if (!checkpoint.anchored && !checkpoint.broken && trustedApply && files.length) {
+    if (!checkpoint.anchored && !checkpoint.broken && trustedApply && current) {
         marker = markerRecord(files, deployment.at);
         if (!marker) reasons.push('deploy-marker-missing');
         else if (marker.fileIndex < files.length - 2) reasons.push('unobserved-rotation');
         else {
             checkpoint.anchored = true;
-            checkpoint.anchor = { identity: marker.identity, offset: marker.offset, recordHash: marker.recordHash };
+            checkpoint.anchor = { identity: marker.identity, name: files[marker.fileIndex].name,
+                offset: marker.offset, recordHash: marker.recordHash };
         }
     } else if (!trustedApply) reasons.push('revision-change');
 
@@ -226,6 +241,7 @@ function advanceLogCheckpoint(capture, deployment, applied, previous, options = 
     }
 
     const priorObservations = sameDeployment ? new Map(old.observed.map(file => [file.identity, file])) : new Map();
+    const seenRecords = new Set();
     for (const file of files) {
         const saved = priorObservations.get(file.identity);
         let from = saved?.scanOffset ?? 0;
@@ -235,14 +251,20 @@ function advanceLogCheckpoint(capture, deployment, applied, previous, options = 
             if (!reasons.includes('truncated-or-replaced')) reasons.push('truncated-or-replaced');
         }
         for (const record of completedRecords(file, from)) {
+            const recordKey = `${record.identity}\0${record.offset}\0${record.recordHash}`;
+            if (seenRecords.has(recordKey)) continue;
+            seenRecords.add(recordKey);
             records.push(record);
             countFaults(checkpoint, record, deployment.at, capture.at, options.ignorePatterns || []);
         }
     }
 
-    const current = files.find(file => file.name === 'node-red/current');
     if (files.length > MAX_FILES) reasons.push('file-limit');
-    const observed = files.map(observedFile);
+    const uniqueFiles = new Map();
+    for (const file of files) {
+        if (!uniqueFiles.has(file.identity) || file.name === 'node-red/current') uniqueFiles.set(file.identity, file);
+    }
+    const observed = [...uniqueFiles.values()].map(observedFile);
     if (!files.length && sameDeployment) observed.push(...old.observed);
     if (!current && checkpoint.frontier && !observed.some(file => file.identity === checkpoint.frontier.identity)) {
         const previousFrontier = sameDeployment && old.observed.find(file => file.identity === checkpoint.frontier.identity);
@@ -250,6 +272,9 @@ function advanceLogCheckpoint(capture, deployment, applied, previous, options = 
     }
     checkpoint.observed = observed.slice(-MAX_FILES);
     checkpoint.frontier = current ? observedFile(current) : checkpoint.frontier;
+    if (checkpoint.anchor?.identity && !captureFailed && !files.some(file => file.identity === checkpoint.anchor.identity)) {
+        checkpoint.anchor = { ...checkpoint.anchor, identity: null };
+    }
     const lastCaptured = [...files].reverse().map(file => lastRecord(file)).find(Boolean);
     if (lastCaptured && checkpoint.observed.some(file => file.identity === lastCaptured.identity)) checkpoint.cursor = lastCaptured;
     else if (files.length) checkpoint.cursor = null;
@@ -259,7 +284,7 @@ function advanceLogCheckpoint(capture, deployment, applied, previous, options = 
         complete: checkpoint.anchored && !checkpoint.broken && uniqueReasons.length === 0 };
 }
 
-function breakLogCheckpoint(checkpoint, reason, deployment) {
+function breakLogCheckpoint(checkpoint, reason, deployment, checkpointPresent = false) {
     const validDeployment = /^[a-f0-9]{40}$/.test(deployment?.sha || '') && /^d#\d+$/.test(deployment?.d || '') &&
         /^i#\d+$/.test(deployment?.i || '');
     if (validCheckpoint(checkpoint)) {
@@ -269,7 +294,7 @@ function breakLogCheckpoint(checkpoint, reason, deployment) {
         return { ...checkpoint, broken: checkpoint.broken || reason };
     }
     if (validDeployment) {
-        return emptyCheckpoint(deploymentKey(deployment), checkpoint ? 'checkpoint-corrupt' : reason);
+        return emptyCheckpoint(deploymentKey(deployment), checkpointPresent || checkpoint ? 'checkpoint-corrupt' : reason);
     }
     return null;
 }

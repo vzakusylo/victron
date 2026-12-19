@@ -417,6 +417,68 @@ test('quick verification does not pass on stale telemetry, bad journal or new ru
     }
 });
 
+test('monitor rejects parsed falsy checkpoints and preserves node-log faults across outage recovery', t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gx-checkpoint-state-test-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const config = { enabled: true, repo: 'example/example', sshHost: 'gx-test', stateDir: dir,
+        mailConfig: path.join(dir, 'mail.json') };
+    let capture = fixture();
+    let sshUnavailable = false;
+    const run = (tool, args, options) => {
+        if (tool === 'ssh') {
+            if (sshUnavailable) throw new Error('fake SSH outage');
+            return gzipSync(JSON.stringify(capture));
+        }
+        if (tool === process.execPath) return '{"ok":true}';
+        assert.equal(tool, 'gh');
+        if (args[0] === 'api') return JSON.stringify([{ id: 20, updated_at: iso }]);
+        if (args[1] === 'view') return JSON.stringify({ jobs: [{ name: 'deploy', conclusion: 'success', steps: [
+            { name: 'Monitor post-deploy health', conclusion: 'success' }
+        ] }] });
+        if (args[1] === 'download') {
+            const archive = args.at(-1);
+            f(path.join(archive, 'gx-deploy-public-summary.json'), { mode: 'apply', outcome: 'success',
+                commit: sha, repositoryVersion: { d: deploy.d, i: deploy.i } });
+            f(path.join(archive, 'gx-post-deploy-health.json'), { id: '20-1', commit: sha, version: deploy.d,
+                startedAt: deploy.at, status: 'OK', finishedAt: deploy.at + HOUR });
+            return '';
+        }
+        throw new Error(`unexpected fake command: ${args.join(' ')}`);
+    };
+    const nodeLogLevel = result => result.report.checks.find(check => check.id === 'node-log').level;
+    assert.equal(nodeLogLevel(monitor('quick', config, run, at)), 'PASS');
+
+    capture = fixture();
+    capture.at = at + MIN;
+    const rotation = rotationName(capture.at);
+    const content = log(deploy.at, '[info] Started flows') + log(capture.at, '[error] retained duplicate fault');
+    capture.files[rotation] = encode(content);
+    capture.files['node-red/current'] = encode(content);
+    addLogMetadata(capture);
+    capture.logFiles[rotation].identity = 'test:duplicate-identity';
+    capture.logFiles['node-red/current'].identity = 'test:duplicate-identity';
+    const duplicate = monitor('quick', config, run, capture.at);
+    assert.equal(nodeLogLevel(duplicate), 'FAIL');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'node-red-log-checkpoint.json'))).counts.errors, 1);
+
+    sshUnavailable = true;
+    const failed = monitor('quick', config, run, at + 2 * MIN);
+    assert.equal(failed.code, 2);
+    sshUnavailable = false;
+    capture = fixture();
+    capture.at = at + 3 * MIN;
+    const recovered = monitor('quick', config, run, capture.at);
+    assert.equal(nodeLogLevel(recovered), 'FAIL');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'node-red-log-checkpoint.json'))).counts.errors, 1);
+
+    const checkpointFile = path.join(dir, 'node-red-log-checkpoint.json');
+    for (const value of [null, false, 0, '']) {
+        fs.writeFileSync(checkpointFile, JSON.stringify(value));
+        const result = monitor('quick', config, run, capture.at);
+        assert.equal(nodeLogLevel(result), 'WARN', `persisted ${JSON.stringify(value)} must not pass`);
+    }
+});
+
 test('node-log ignores configured error patterns as warnings only', () => {
     const tuya = '[error] [tuya-smart-device:SA1 power meter (heat pump)] site-specific diagnostic';
     const nodeLogIgnore = ['tuya-smart-device:SA1 power meter \\(heat pump\\)'];
