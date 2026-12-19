@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { createHash } = require('node:crypto');
 const { gunzipSync } = require('node:zlib');
 const { execFileSync } = require('node:child_process');
 const { logTime, redactDiagnostic } = require('./post-deploy-health');
@@ -44,13 +45,45 @@ function makeRotationManifest(capture, files, at) {
         files: namesValid ? [...listed].sort() : [], capturedFiles };
 }
 function validPreviousManifest(manifest, at) {
-    return manifest?.valid === true && schema.count(manifest.at) && manifest.at < at &&
-        fresh(manifest.at, at, ROTATION_MANIFEST_MAX_AGE) && Array.isArray(manifest.files) &&
-        Array.isArray(manifest.capturedFiles) &&
-        manifest.files.every(name => typeof name === 'string' && ROTATION_NAME.test(name)) &&
-        manifest.files.every((name, index, files) => index === 0 || files[index - 1] < name) &&
-        manifest.capturedFiles.length === manifest.files.length &&
-        manifest.capturedFiles.every((name, index) => name === manifest.files[index]);
+    return validRotationInventory(manifest) && manifest.at < at &&
+        fresh(manifest.at, at, ROTATION_MANIFEST_MAX_AGE);
+}
+function validRotationInventory(inventory) {
+    return inventory?.valid === true && schema.count(inventory.at) && Array.isArray(inventory.files) &&
+        Array.isArray(inventory.capturedFiles) &&
+        inventory.files.every(name => typeof name === 'string' && ROTATION_NAME.test(name)) &&
+        inventory.files.every((name, index, files) => index === 0 || files[index - 1] < name) &&
+        inventory.capturedFiles.length === inventory.files.length &&
+        inventory.capturedFiles.every((name, index) => name === inventory.files[index]);
+}
+function validPreviousCurrentEvidence(evidence, at) {
+    return evidence?.verified === true && schema.count(evidence.at) && evidence.at < at &&
+        fresh(evidence.at, at, ROTATION_MANIFEST_MAX_AGE) && Array.isArray(evidence.hashes) &&
+        evidence.hashes.length > 0 && evidence.hashes.length <= 128 &&
+        evidence.hashes.every(hash => /^[a-f0-9]{64}$/.test(hash)) &&
+        new Set(evidence.hashes).size === evidence.hashes.length;
+}
+function provesFromPreviousCurrent(file, next, current, previousInventory, previousCurrent, at) {
+    if (!current.valid || !validRotationInventory(previousInventory) ||
+        !validPreviousCurrentEvidence(previousCurrent, at)) return false;
+    const currentHashes = new Set(previousCurrent.hashes);
+    const rowsMatch = rows => rows.some(row =>
+        currentHashes.has(createHash('sha256').update(row.line).digest('hex')));
+    const name = file.name.slice('node-red/'.length);
+    if (next.name === 'node-red/current') {
+        return current.files.at(-1) === name && rowsMatch(file.rows);
+    }
+    const nextName = next.name.slice('node-red/'.length);
+    const previousIndex = previousInventory.files.indexOf(name);
+    const currentIndex = current.files.indexOf(name);
+    return previousIndex === previousInventory.files.length - 1 &&
+        currentIndex >= 0 && current.files[currentIndex + 1] === nextName &&
+        !previousInventory.files.includes(nextName) && rowsMatch(next.rows);
+}
+function currentLogEvidence(at, rows, verified) {
+    const hashes = [...new Set(rows.slice(-128).map(row =>
+        createHash('sha256').update(row.line).digest('hex')))];
+    return { at, verified, hashes };
 }
 function rotationTime(name) {
     const match = /^@([0-9a-f]{24})\.[su]$/.exec(name);
@@ -199,18 +232,23 @@ function quickReport(capture, deploy, options = {}) {
     logs.sort((a, b) => a.at - b.at);
     const logCaptureFailures = capture.unavailable.filter(name => /^(?:node-red\/|node-red-venus:)/.test(name));
     const logStart = validDeploy ? deploy.at - LOG_AGE : at - LOG_AGE;
+    const gapScopeStart = validDeploy ? logStart : Number.NEGATIVE_INFINITY;
     const invalidPreviousGaps = options.previousRotationGaps !== undefined &&
         !validRotationGaps(options.previousRotationGaps);
     let rotationGaps = validRotationGaps(options.previousRotationGaps) ?
-        options.previousRotationGaps.filter(gap => rotationInScope(gap.name, logStart)) : [];
+        options.previousRotationGaps.filter(gap => rotationInScope(gap.name, gapScopeStart)) : [];
     const previousManifest = options.previousRotationManifest;
-    if (rotationManifest.valid && validPreviousManifest(previousManifest, at)) {
-        previousManifest.files.forEach((name, index, names) => {
-            if (rotationManifest.files.includes(name) || !rotationInScope(name, logStart)) return;
+    const inventoryCandidate = options.previousRotationInventory ?? previousManifest;
+    const previousInventory = validRotationInventory(inventoryCandidate) && inventoryCandidate.at < at ?
+        inventoryCandidate : null;
+    if (rotationManifest.valid && previousInventory) {
+        previousInventory.files.forEach((name, index, names) => {
+            if (rotationManifest.files.includes(name) || !rotationInScope(name, gapScopeStart)) return;
             rotationGaps.push({ name, before: names[index - 1] ?? null, after: names[index + 1] ?? null, detectedAt: at });
         });
     }
     rotationGaps = [...new Map(rotationGaps.map(gap => [`${gap.name}:${gap.before}:${gap.after}`, gap])).values()];
+    const rotationInventory = rotationManifest.valid ? rotationManifest : previousInventory;
     const continuityFiles = logFiles.map(file => ({
         ...file, rows: file.rows.filter(row => row.at >= logStart)
     })).filter(file => file.rows.length).sort((a, b) => {
@@ -224,7 +262,9 @@ function quickReport(capture, deploy, options = {}) {
         const file = continuityFiles[i], next = continuityFiles[i + 1];
         const nextLines = new Set(next.rows.map(row => row.line));
         if (file.rows.some(row => nextLines.has(row.line))) continue;
-        if (!manifestProvesBoundary(file.name, next.name, rotationManifest, previousManifest, at, logStart)) {
+        if (!manifestProvesBoundary(file.name, next.name, rotationManifest, previousManifest, at, gapScopeStart) &&
+            !provesFromPreviousCurrent(file, next, rotationManifest, previousInventory,
+                options.previousCurrentLogEvidence, at)) {
             rotationContinuity = false;
         }
     }
@@ -238,6 +278,8 @@ function quickReport(capture, deploy, options = {}) {
     };
     rotationGaps = rotationGaps.filter(gap => !restoredGap(gap));
     if (rotationGaps.length || invalidPreviousGaps) rotationContinuity = false;
+    const currentLog = currentLogEvidence(at, current.filter(row => row.at >= logStart),
+        rotationManifest.valid && rotationContinuity && logCaptureFailures.length === 0);
     const logSegments = continuityFiles.map(file => file.rows
         .map(row => row.at).sort((a, b) => a - b))
         .filter(times => times.length).map(times => ({ start: times[0], end: times.at(-1) }))
@@ -401,7 +443,7 @@ function quickReport(capture, deploy, options = {}) {
             'Post-deploy health recorded a warning or has no valid successful sample for this apply');
     const status = checks.some(row => row.level === 'FAIL') ? 'FAIL' : checks.some(row => row.level === 'WARN') ? 'WARN' : 'PASS';
     return { at, deploy, applied, status, checks, flags, cadenceP95Ms: r.loop?.intervalP95Ms ?? null,
-        rotationManifest, rotationGaps };
+        rotationManifest, rotationInventory, rotationGaps, currentLogEvidence: currentLog };
 }
 
 module.exports = { captureGX, quickReport, nodeLogPatterns, filesOf, jsonl, text, featureRegistry, sha, parsePerf };

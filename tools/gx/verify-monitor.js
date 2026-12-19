@@ -57,18 +57,21 @@ function quickHistory(dir, start, end) {
 }
 
 function previousRotationEvidence(dir, at) {
-    if (!fs.existsSync(dir)) return { manifest: null, gaps: [] };
+    const empty = { manifest: null, inventory: null, gaps: [], currentLogEvidence: null };
+    if (!fs.existsSync(dir)) return empty;
     const previous = fs.readdirSync(dir).filter(name => /^\d{13}\.json$/.test(name))
         .map(name => ({ name, time: Number(name.slice(0, -5)) }))
         .filter(row => row.time < at).sort((a, b) => b.time - a.time)[0];
-    if (!previous) return { manifest: null, gaps: [] };
+    if (!previous) return empty;
     try {
         const row = read(path.join(dir, previous.name));
         return row?.at === previous.time ? {
             manifest: row.rotationManifest?.at === row.at ? row.rotationManifest : null,
-            gaps: row.rotationGaps ?? []
-        } : { manifest: null, gaps: [] };
-    } catch { return { manifest: null, gaps: [] }; }
+            inventory: row.rotationInventory ?? row.rotationManifest ?? null,
+            gaps: row.rotationGaps ?? [],
+            currentLogEvidence: row.currentLogEvidence ?? null
+        } : { manifest: null, inventory: null, gaps: [], currentLogEvidence: null };
+    } catch { return { manifest: null, inventory: null, gaps: [], currentLogEvidence: null }; }
 }
 
 function previousRotationManifest(dir, at) {
@@ -158,7 +161,10 @@ function monitor(mode, config, run = execFileSync, now) {
         phase = 'quick verification';
         const previousRotation = previousRotationEvidence(quickDir, capture.at);
         report = quickReport(capture, deploy, { nodeLogIgnore: config.nodeLogIgnore,
-            previousRotationManifest: previousRotation.manifest, previousRotationGaps: previousRotation.gaps });
+            previousRotationManifest: previousRotation.manifest,
+            previousRotationInventory: previousRotation.inventory,
+            previousRotationGaps: previousRotation.gaps,
+            previousCurrentLogEvidence: previousRotation.currentLogEvidence });
         if (capture.transportRetry === 'GX_DISCONNECTED') report.transportRetry = capture.transportRetry;
         if (pollError) report.error = pollError;
         write(path.join(quickDir, `${capture.at}.json`), report);
@@ -176,7 +182,8 @@ function monitor(mode, config, run = execFileSync, now) {
             const baselines = baselineWindows(config);
             const evidence = { apply: deploy?.url ?? null, archive: path.relative(dir, archive), files: Object.keys(files).sort(),
                 quick: path.relative(dir, quickDir), missing: capture.unavailable,
-                rotationManifest: report.rotationManifest, rotationGaps: report.rotationGaps,
+                rotationManifest: report.rotationManifest, rotationInventory: report.rotationInventory,
+                rotationGaps: report.rotationGaps,
                 baselinesUnavailable: baselines.unavailable };
             const ledgerFile = path.join(archive, 'ledger.json');
             const quick = quickHistory(quickDir, end - DAY, end);
@@ -213,9 +220,13 @@ function monitor(mode, config, run = execFileSync, now) {
             status: transport ? 'WARN' : 'FAIL',
             checks: [{ id: 'monitor', level: transport ? 'WARN' : 'FAIL', detail: `${phase} failed` }] };
         if (mode === 'quick') {
-            if (!Array.isArray(report.rotationGaps)) {
-                report = { ...report, rotationGaps: previousRotationEvidence(quickDir, report.at).gaps };
-            }
+            const previousRotation = previousRotationEvidence(quickDir, report.at);
+            report = {
+                ...report,
+                rotationInventory: report.rotationInventory ?? previousRotation.inventory,
+                rotationGaps: report.rotationGaps ?? previousRotation.gaps,
+                currentLogEvidence: report.currentLogEvidence ?? previousRotation.currentLogEvidence
+            };
             write(path.join(quickDir, `${report.at}.json`),
                 transport ? { ...report, status: 'INCONCLUSIVE' } : report);
         }
