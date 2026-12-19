@@ -173,7 +173,7 @@ test('fake SSH and GitHub artifacts: read-only quick checks, daily archive and s
     assert.equal(monitor('quick', { ...config, enabled: false }, () => assert.fail('disabled monitor used network')).code, 0);
     assert.equal(monitor('quick', config, run, at).code, 0);
     const checkpoint = JSON.parse(fs.readFileSync(path.join(dir, 'node-red-log-checkpoint.json')));
-    assert.equal(checkpoint.deployment, `${sha}/${deploy.d}/${deploy.i}/${deploy.id}`);
+    assert.equal(checkpoint.deployment, `${sha}/${deploy.d}/${deploy.i}/${deploy.id}/${deploy.at}`);
     assert.equal(checkpoint.counts.records, 2);
     assert.doesNotMatch(JSON.stringify(checkpoint), /Started flows|Runtime marker/);
     assert.equal(fs.readdirSync(dir).some(name => name.endsWith('.tmp')), false);

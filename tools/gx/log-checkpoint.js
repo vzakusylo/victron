@@ -2,10 +2,10 @@
 
 const crypto = require('node:crypto');
 
-const VERSION = 3;
+const VERSION = 4;
 const MAX_FILES = 256;
 const sha256 = value => crypto.createHash('sha256').update(value).digest('hex');
-const deploymentKey = deployment => `${deployment.sha}/${deployment.d}/${deployment.i}/${deployment.id}`;
+const deploymentKey = deployment => `${deployment.sha}/${deployment.d}/${deployment.i}/${deployment.id}/${deployment.at}`;
 const knownLogErrors = require('./verify-log-config');
 const reasons = new Set(['capture-failed', 'checkpoint-corrupt', 'checkpoint-missing', 'deploy-marker-missing',
     'duplicate-log-identity', 'file-limit', 'log-capture-incomplete', 'missing-file', 'revision-change', 'truncated-or-replaced',
@@ -23,26 +23,31 @@ function orderedLogs(capture) {
 function snapshot(capture, names) {
     const files = [];
     let incomplete = false;
+    const unreadableIdentities = new Set();
     for (const name of names) {
         const meta = capture.logFiles?.[name];
+        const identityValid = typeof meta?.identity === 'string' && meta.identity.length > 0 && meta.identity.length <= 160;
         let data;
         try {
             if (typeof capture.files[name] !== 'string') throw new Error('missing-log-data');
             data = Buffer.from(capture.files[name], 'base64');
         } catch {
             incomplete = true;
+            if (identityValid) unreadableIdentities.add(meta.identity);
             continue;
         }
         const completeSize = data.lastIndexOf(10) + 1;
-        if (!meta || typeof meta.identity !== 'string' || !meta.identity || meta.identity.length > 160 ||
+        if (!meta || !identityValid ||
             !Number.isSafeInteger(meta.size) || meta.size < 0 || meta.size !== data.length ||
             !Number.isSafeInteger(meta.completeSize) || meta.completeSize !== completeSize || meta.stable !== true) {
             incomplete = true;
+            if (identityValid) unreadableIdentities.add(meta.identity);
             continue;
         }
         files.push({ name, identity: meta.identity, data, completeSize });
     }
-    return { files, duplicateIdentity: new Set(files.map(file => file.identity)).size !== files.length, incomplete };
+    return { files, duplicateIdentity: new Set(files.map(file => file.identity)).size !== files.length,
+        incomplete, unreadableIdentities };
 }
 
 function observedFile(file) {
@@ -78,7 +83,7 @@ function validCheckpoint(checkpoint, key) {
         (row.identity === null || typeof row.identity === 'string' && row.identity.length > 0 && row.identity.length <= 160) &&
         typeof row.name === 'string' && logName.test(row.name) &&
         Number.isSafeInteger(row.offset) && row.offset > 0 && digest(row.recordHash);
-    const validKey = value => typeof value === 'string' && /^[a-f0-9]{40}\/d#\d+\/i#\d+\/[1-9]\d*$/.test(value);
+    const validKey = value => typeof value === 'string' && /^[a-f0-9]{40}\/d#\d+\/i#\d+\/[1-9]\d*\/[1-9]\d*$/.test(value);
     const expectedKeys = ['version', 'stream', 'deployment', 'broken', 'anchored', 'frontier', 'observed', 'counts', 'cursor', 'anchor'];
     if (!checkpoint || !onlyKeys(checkpoint, expectedKeys) || checkpoint.version !== VERSION ||
         checkpoint.stream !== 'node-red' || !validKey(checkpoint.deployment) || (key && checkpoint.deployment !== key) ||
@@ -112,13 +117,15 @@ function completedRecords(file, from, to = file.completeSize) {
     return records;
 }
 
-function markerRecord(files, deploymentAt) {
+function markerRecord(files, deploymentAt, consumedAnchor) {
     const min = deploymentAt - 15 * 60000, max = deploymentAt + 15 * 60000;
     let marker = null;
     for (let i = 0; i < files.length; i++) {
         for (const record of completedRecords(files[i], 0)) {
             const time = logTime(record.line);
             if (time !== null && time >= min && time <= max && /Started (?:modified nodes|flows)/i.test(record.line)) {
+                if (consumedAnchor && record.offset === consumedAnchor.offset &&
+                    record.recordHash === consumedAnchor.recordHash) continue;
                 marker = { fileIndex: i, ...record };
             }
         }
@@ -188,7 +195,7 @@ function advanceLogCheckpoint(capture, deployment, applied, previous, options = 
     const records = [];
     const validDeployment = /^[a-f0-9]{40}$/.test(deployment?.sha || '') && /^d#\d+$/.test(deployment?.d || '') &&
         /^i#\d+$/.test(deployment?.i || '') && Number.isSafeInteger(deployment?.id) && deployment.id > 0 &&
-        Number.isSafeInteger(deployment?.at);
+        Number.isSafeInteger(deployment?.at) && deployment.at > 0;
     if (!validDeployment) return { checkpoint: null, records, reasons: ['revision-change'], complete: false };
     const key = deploymentKey(deployment);
     const trustedApply = applied?.sha === deployment.sha && applied?.d === deployment.d && applied?.i === deployment.i;
@@ -197,6 +204,7 @@ function advanceLogCheckpoint(capture, deployment, applied, previous, options = 
     const hasPrevious = options.checkpointPresent === true || old !== undefined && old !== null;
     if (hasPrevious && !validCheckpoint(old)) invalid = 'checkpoint-corrupt';
     const preserveBrokenCheckpoint = invalid === 'capture-failed' && validCheckpoint(old, key);
+    const consumedAnchor = validCheckpoint(old) && old.deployment !== key ? old.anchor : null;
     if (invalid && !preserveBrokenCheckpoint) old = null;
     const foreign = old && old.deployment !== key;
     if (foreign && !trustedApply) {
@@ -208,11 +216,13 @@ function advanceLogCheckpoint(capture, deployment, applied, previous, options = 
     let files = [];
     let duplicateIdentity = false;
     let snapshotIncomplete = false;
+    let unreadableIdentities = new Set();
     try {
         const captured = snapshot(capture, orderedLogs(capture));
         files = captured.files;
         duplicateIdentity = captured.duplicateIdentity;
         snapshotIncomplete = captured.incomplete;
+        unreadableIdentities = captured.unreadableIdentities;
     }
     catch { reasons.push('log-capture-incomplete'); }
     if (snapshotIncomplete && !reasons.includes('log-capture-incomplete')) reasons.push('log-capture-incomplete');
@@ -238,7 +248,7 @@ function advanceLogCheckpoint(capture, deployment, applied, previous, options = 
     const current = files.find(file => file.name === 'node-red/current');
     let marker = null;
     if (!checkpoint.anchored && !checkpoint.broken && trustedApply && current) {
-        marker = markerRecord(files, deployment.at);
+        marker = markerRecord(files, deployment.at, consumedAnchor);
         if (!marker) reasons.push('deploy-marker-missing');
         else if (marker.fileIndex < files.length - 2) reasons.push('unobserved-rotation');
         else {
@@ -278,6 +288,13 @@ function advanceLogCheckpoint(capture, deployment, applied, previous, options = 
         if (!uniqueFiles.has(file.identity) || file.name === 'node-red/current') uniqueFiles.set(file.identity, file);
     }
     const observed = [...uniqueFiles.values()].map(observedFile);
+    const observedIdentities = new Set(observed.map(file => file.identity));
+    if (sameDeployment) for (const saved of old.observed) {
+        if (unreadableIdentities.has(saved.identity) && !observedIdentities.has(saved.identity)) {
+            observed.push(saved);
+            observedIdentities.add(saved.identity);
+        }
+    }
     if (!files.length && sameDeployment) observed.push(...old.observed);
     if (!current && checkpoint.frontier && !observed.some(file => file.identity === checkpoint.frontier.identity)) {
         const previousFrontier = sameDeployment && old.observed.find(file => file.identity === checkpoint.frontier.identity);
@@ -299,7 +316,8 @@ function advanceLogCheckpoint(capture, deployment, applied, previous, options = 
 
 function breakLogCheckpoint(checkpoint, reason, deployment, checkpointPresent = false) {
     const validDeployment = /^[a-f0-9]{40}$/.test(deployment?.sha || '') && /^d#\d+$/.test(deployment?.d || '') &&
-        /^i#\d+$/.test(deployment?.i || '') && Number.isSafeInteger(deployment?.id) && deployment.id > 0;
+        /^i#\d+$/.test(deployment?.i || '') && Number.isSafeInteger(deployment?.id) && deployment.id > 0 &&
+        Number.isSafeInteger(deployment?.at) && deployment.at > 0;
     if (validCheckpoint(checkpoint)) {
         if (validDeployment && checkpoint.deployment !== deploymentKey(deployment)) {
             return emptyCheckpoint(deploymentKey(deployment), reason);

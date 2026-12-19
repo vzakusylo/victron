@@ -149,18 +149,30 @@ test('corrupt and foreign checkpoints cannot be reused as the current deployment
     assert.equal(advance(newMarker, first.checkpoint, nextDeployment, trustedApplied).complete, true);
 });
 
-test('a same-revision reapply requires a new marker and rejects pre-apply checkpoints', () => {
+test('same-revision reapplies require a fresh marker even inside the marker time window', () => {
     const content = line(start, '[info] Started flows') + line(start + MIN, '[info] before reapply');
     const first = anchored(content);
-    const reapplied = { ...deployment, id: 21, at: start + 60 * MIN };
-    const reapplyCapture = capture([['node-red/current', 'dev:1', content +
-        line(reapplied.at + MIN, '[info] after reapply without marker')]], reapplied.at + 2 * MIN);
-    const result = advance(reapplyCapture, first.checkpoint, reapplied, applied);
-    assert.equal(result.complete, false);
-    assert.ok(result.reasons.includes('deploy-marker-missing'));
-    assert.equal(result.checkpoint.deployment, `${deployment.sha}/${deployment.d}/${deployment.i}/${reapplied.id}`);
+    for (const reapplied of [
+        { ...deployment, at: start + 60 * MIN },
+        { ...deployment, id: 21, at: start + 5 * MIN }
+    ]) {
+        const reapplyCapture = capture([['node-red/current', 'dev:1', content +
+            line(reapplied.at + MIN, '[info] after reapply without marker')]], reapplied.at + 2 * MIN);
+        const result = advance(reapplyCapture, first.checkpoint, reapplied, applied);
+        assert.equal(result.complete, false);
+        assert.ok(result.reasons.includes('deploy-marker-missing'));
+        assert.equal(result.checkpoint.deployment,
+            `${deployment.sha}/${deployment.d}/${deployment.i}/${reapplied.id}/${reapplied.at}`);
+    }
 
-    const oldFormat = advance(reapplyCapture, { ...first.checkpoint, version: 2 });
+    const sameRevisionReapply = { ...deployment, id: 21, at: start + 5 * MIN };
+    const freshMarkerCapture = capture([['node-red/current', 'dev:1', content +
+        line(sameRevisionReapply.at, '[info] Started flows') +
+        line(sameRevisionReapply.at + MIN, '[info] after fresh marker')]], sameRevisionReapply.at + 2 * MIN);
+    assert.equal(advance(freshMarkerCapture, first.checkpoint, sameRevisionReapply, applied).complete, true);
+
+    const oldFormat = advance(capture([['node-red/current', 'dev:1', content]], start + 2 * MIN),
+        { ...first.checkpoint, version: 3 });
     assert.equal(oldFormat.complete, false);
     assert.ok(oldFormat.reasons.includes('checkpoint-corrupt'));
 });
@@ -227,6 +239,29 @@ test('stable files retain observed faults when another rotated file is unstable'
         start + 5 * MIN), first.checkpoint);
     assert.equal(later.complete, false);
     assert.equal(later.checkpoint.counts.errors, 1);
+});
+
+test('a temporarily unreadable rotated file retains its scan offset and does not recount on recovery', () => {
+    const rotated = rotatedName(start + 2 * MIN);
+    const fault = line(start + MIN, '[error] rotated fault');
+    const firstCapture = capture([[rotated, 'dev:0', fault],
+        ['node-red/current', 'dev:1', line(start, '[info] Started flows')]], start + 3 * MIN);
+    const first = advance(firstCapture, null);
+    assert.equal(first.checkpoint.counts.errors, 1);
+
+    const unstableCapture = capture([[rotated, 'dev:0', fault],
+        ['node-red/current', 'dev:1', line(start, '[info] Started flows') + line(start + 2 * MIN, '[info] current')]],
+    start + 4 * MIN);
+    unstableCapture.logFiles[rotated].stable = false;
+    const unstable = advance(unstableCapture, first.checkpoint);
+    assert.equal(unstable.complete, false);
+    assert.equal(unstable.checkpoint.counts.errors, 1);
+
+    const restored = advance(capture([[rotated, 'dev:0', fault],
+        ['node-red/current', 'dev:1', line(start, '[info] Started flows') + line(start + 2 * MIN, '[info] current')]],
+    start + 5 * MIN), unstable.checkpoint);
+    assert.equal(restored.complete, false);
+    assert.equal(restored.checkpoint.counts.errors, 1);
 });
 
 test('an expired verified anchor retires its inode while retaining the continuity proof', () => {
