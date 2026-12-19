@@ -177,6 +177,20 @@ test('same-revision reapplies require a fresh marker even inside the marker time
     assert.ok(oldFormat.reasons.includes('checkpoint-corrupt'));
 });
 
+test('reapply marker must be beyond the previous checkpoint consumed bytes', () => {
+    const consumed = line(start, '[info] Started flows') + line(start + MIN, '[info] Started modified nodes');
+    const first = advance(capture([['node-red/current', 'dev:1', consumed]], start + 2 * MIN), null);
+    const reapplied = { ...deployment, id: 21, at: start + 5 * MIN };
+    const withoutFreshMarker = advance(capture([['node-red/current', 'dev:1', consumed]], start + 6 * MIN),
+        first.checkpoint, reapplied, applied);
+    assert.equal(withoutFreshMarker.complete, false);
+    assert.ok(withoutFreshMarker.reasons.includes('deploy-marker-missing'));
+
+    const withFreshMarker = advance(capture([['node-red/current', 'dev:1', consumed +
+        line(reapplied.at, '[info] Started flows')]], start + 6 * MIN), first.checkpoint, reapplied, applied);
+    assert.equal(withFreshMarker.complete, true);
+});
+
 test('every parsed falsy checkpoint value is rejected instead of treated as missing', () => {
     const sample = capture([['node-red/current', 'dev:1', line(start, '[info] Started flows')]], start + MIN);
     for (const value of [null, false, 0, '']) {
@@ -262,6 +276,40 @@ test('a temporarily unreadable rotated file retains its scan offset and does not
     start + 5 * MIN), unstable.checkpoint);
     assert.equal(restored.complete, false);
     assert.equal(restored.checkpoint.counts.errors, 1);
+});
+
+test('a rotated file omitted after an I/O error retains its offset for restoration', () => {
+    const rotated = rotatedName(start + 2 * MIN);
+    const fault = line(start + MIN, '[error] temporarily missing rotated fault');
+    const first = advance(capture([[rotated, 'dev:0', fault],
+        ['node-red/current', 'dev:1', line(start, '[info] Started flows')]], start + 3 * MIN), null);
+    assert.equal(first.checkpoint.counts.errors, 1);
+
+    const missing = advance(capture([['node-red/current', 'dev:1', line(start, '[info] Started flows')]],
+        start + 4 * MIN, [`${rotated}: EIO`]), first.checkpoint);
+    assert.equal(missing.checkpoint.counts.errors, 1);
+    assert.ok(missing.checkpoint.observed.some(file => file.identity === 'dev:0'));
+
+    const restored = advance(capture([[rotated, 'dev:0', fault],
+        ['node-red/current', 'dev:1', line(start, '[info] Started flows')]], start + 5 * MIN), missing.checkpoint);
+    assert.equal(restored.checkpoint.counts.errors, 1);
+});
+
+test('all unstable files preserve prior observations without duplicating identities', () => {
+    const content = line(start, '[info] Started flows') + line(start + MIN, '[info] initial');
+    const first = advance(capture([['node-red/current', 'dev:1', content]], start + 2 * MIN), null);
+    const rotated = rotatedName(start + 3 * MIN);
+    const second = advance(capture([[rotated, 'dev:1', content],
+        ['node-red/current', 'dev:2', line(start + 2 * MIN, '[info] current')]], start + 3 * MIN), first.checkpoint);
+    const unstable = capture([[rotated, 'dev:1', content],
+        ['node-red/current', 'dev:2', line(start + 2 * MIN, '[info] current')]], start + 4 * MIN);
+    for (const meta of Object.values(unstable.logFiles)) meta.stable = false;
+
+    const result = advance(unstable, second.checkpoint);
+    const identities = result.checkpoint.observed.map(file => file.identity);
+    assert.equal(new Set(identities).size, identities.length);
+    const next = advance(unstable, result.checkpoint);
+    assert.ok(!next.reasons.includes('checkpoint-corrupt'));
 });
 
 test('an expired verified anchor retires its inode while retaining the continuity proof', () => {

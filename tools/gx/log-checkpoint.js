@@ -117,15 +117,20 @@ function completedRecords(file, from, to = file.completeSize) {
     return records;
 }
 
-function markerRecord(files, deploymentAt, consumedAnchor) {
+function markerRecord(files, deploymentAt, previous) {
     const min = deploymentAt - 15 * 60000, max = deploymentAt + 15 * 60000;
     let marker = null;
     for (let i = 0; i < files.length; i++) {
         for (const record of completedRecords(files[i], 0)) {
             const time = logTime(record.line);
             if (time !== null && time >= min && time <= max && /Started (?:modified nodes|flows)/i.test(record.line)) {
-                if (consumedAnchor && record.offset === consumedAnchor.offset &&
-                    record.recordHash === consumedAnchor.recordHash) continue;
+                const saved = previous?.observed.find(file => file.identity === record.identity);
+                if (saved && (files[i].data.length < saved.observedSize ||
+                    sha256(files[i].data.subarray(0, saved.observedSize)) !== saved.prefixHash ||
+                    record.offset <= Math.max(saved.scanOffset,
+                        previous.anchor?.identity === record.identity ? previous.anchor.offset : 0))) continue;
+                if (!saved && previous?.anchor?.identity === record.identity &&
+                    record.offset <= previous.anchor.offset) continue;
                 marker = { fileIndex: i, ...record };
             }
         }
@@ -204,7 +209,7 @@ function advanceLogCheckpoint(capture, deployment, applied, previous, options = 
     const hasPrevious = options.checkpointPresent === true || old !== undefined && old !== null;
     if (hasPrevious && !validCheckpoint(old)) invalid = 'checkpoint-corrupt';
     const preserveBrokenCheckpoint = invalid === 'capture-failed' && validCheckpoint(old, key);
-    const consumedAnchor = validCheckpoint(old) && old.deployment !== key ? old.anchor : null;
+    const previousForMarker = validCheckpoint(old) ? old : null;
     if (invalid && !preserveBrokenCheckpoint) old = null;
     const foreign = old && old.deployment !== key;
     if (foreign && !trustedApply) {
@@ -248,7 +253,7 @@ function advanceLogCheckpoint(capture, deployment, applied, previous, options = 
     const current = files.find(file => file.name === 'node-red/current');
     let marker = null;
     if (!checkpoint.anchored && !checkpoint.broken && trustedApply && current) {
-        marker = markerRecord(files, deployment.at, consumedAnchor);
+        marker = markerRecord(files, deployment.at, previousForMarker);
         if (!marker) reasons.push('deploy-marker-missing');
         else if (marker.fileIndex < files.length - 2) reasons.push('unobserved-rotation');
         else {
@@ -289,13 +294,22 @@ function advanceLogCheckpoint(capture, deployment, applied, previous, options = 
     }
     const observed = [...uniqueFiles.values()].map(observedFile);
     const observedIdentities = new Set(observed.map(file => file.identity));
+    const unavailableNames = new Set((capture.unavailable || [])
+        .map(item => /^(node-red\/(?:@[0-9a-f]{24}\.[su]|current)):/i.exec(item)?.[1])
+        .filter(Boolean));
     if (sameDeployment) for (const saved of old.observed) {
-        if (unreadableIdentities.has(saved.identity) && !observedIdentities.has(saved.identity)) {
+        if ((unreadableIdentities.has(saved.identity) || unavailableNames.has(saved.name)) &&
+            !observedIdentities.has(saved.identity)) {
             observed.push(saved);
             observedIdentities.add(saved.identity);
         }
     }
-    if (!files.length && sameDeployment) observed.push(...old.observed);
+    if (!files.length && sameDeployment) for (const saved of old.observed) {
+        if (!observedIdentities.has(saved.identity)) {
+            observed.push(saved);
+            observedIdentities.add(saved.identity);
+        }
+    }
     if (!current && checkpoint.frontier && !observed.some(file => file.identity === checkpoint.frontier.identity)) {
         const previousFrontier = sameDeployment && old.observed.find(file => file.identity === checkpoint.frontier.identity);
         if (previousFrontier) observed.push(previousFrontier);
