@@ -28,120 +28,163 @@ function advance(value, previous, revision = deployment, currentRevision = appli
     return advanceLogCheckpoint(value, revision, currentRevision, previous, options);
 }
 
-test('disjoint single and multiple rotations continue from saved identity and offset', () => {
-    const first = capture([['node-red/current', 'dev:1', line(start, '[info] Started flows') +
-        line(start + MIN, '[info] first')]], start + 2 * MIN);
-    const initial = advance(first, null);
-    assert.equal(initial.complete, true);
-    assert.equal(initial.checkpoint.counts.records, 1);
+function anchored(content = line(start, '[info] Started flows')) {
+    return advance(capture([['node-red/current', 'dev:1', content]], start + 2 * MIN), null);
+}
 
-    const second = capture([[rotatedName(start + 10 * MIN), 'dev:1', Buffer.from(first.files['node-red/current'], 'base64').toString()],
-        [rotatedName(start + 20 * MIN), 'dev:2', line(start + 5 * MIN, '[info] second')],
-        ['node-red/current', 'dev:3', line(start + 6 * MIN, '[info] third')]], start + 7 * MIN);
-    const continued = advance(second, initial.checkpoint);
+test('a rotation unseen between polls fails closed even when the old current survives', () => {
+    const first = anchored(line(start, '[info] Started flows') + line(start + MIN, '[info] initial'));
+    const missed = capture([
+        [rotatedName(start + 3 * MIN), 'dev:1', line(start, '[info] Started flows') + line(start + MIN, '[info] initial')],
+        [rotatedName(start + 4 * MIN), 'dev:2', line(start + 2 * MIN, '[info] never observed as current')],
+        ['node-red/current', 'dev:3', line(start + 3 * MIN, '[info] current')]
+    ], start + 5 * MIN);
+    const result = advance(missed, first.checkpoint);
+    assert.equal(result.complete, false);
+    assert.ok(result.reasons.includes('unobserved-rotation'));
+    assert.equal(advance(missed, result.checkpoint).complete, false, 'a later poll cannot heal a broken chain');
+});
+
+test('a single rotation extends the previously observed current prefix', () => {
+    const content = line(start, '[info] Started flows') + line(start + MIN, '[info] first');
+    const first = anchored(content);
+    const second = capture([[rotatedName(start + 3 * MIN), 'dev:1', content],
+        ['node-red/current', 'dev:2', line(start + 2 * MIN, '[info] second')]], start + 3 * MIN);
+    const continued = advance(second, first.checkpoint);
     assert.equal(continued.complete, true);
-    assert.equal(continued.records.length, 2);
+    assert.equal(continued.records.length, 1);
     assert.equal(continued.checkpoint.counts.records, 3);
 });
 
-test('restart recovery consumes only bytes after the persisted completed-record cursor', () => {
-    const first = capture([['node-red/current', 'dev:1', line(start, '[info] Started flows') +
-        line(start + MIN, '[warn] persistent warning')]], start + 2 * MIN);
-    const initial = advance(first, null);
-    const reloaded = JSON.parse(JSON.stringify(initial.checkpoint));
+test('same-inode rewrites and truncation of a previously observed partial line fail prefix validation', () => {
+    const original = line(start, '[info] Started flows') + line(start + MIN, '[info] earlier A') +
+        line(start + 2 * MIN, '[info] final');
+    const first = anchored(original);
+    const rewritten = line(start, '[info] Started flows') + line(start + MIN, '[info] earlier B') +
+        line(start + 2 * MIN, '[info] final');
+    const changed = advance(capture([['node-red/current', 'dev:1', rewritten]], start + 3 * MIN), first.checkpoint);
+    assert.ok(changed.reasons.includes('truncated-or-replaced'));
+    assert.equal(changed.complete, false);
+
+    const partial = line(start, '[info] Started flows') + `${timestamp(start + MIN)}[error] unfinished`;
+    const partialFirst = anchored(partial);
+    const truncated = advance(capture([['node-red/current', 'dev:1', line(start, '[info] Started flows')]], start + 3 * MIN),
+        partialFirst.checkpoint);
+    assert.ok(truncated.reasons.includes('truncated-or-replaced'));
+    assert.equal(truncated.complete, false);
+});
+
+test('restart recovery consumes only bytes after the saved completed offset', () => {
+    const first = anchored(line(start, '[info] Started flows') + line(start + MIN, '[warn] persistent warning'));
+    const reloaded = JSON.parse(JSON.stringify(first.checkpoint));
     const next = capture([['node-red/current', 'dev:1', line(start, '[info] Started flows') +
         line(start + MIN, '[warn] persistent warning') + line(start + 2 * MIN, '[info] after restart')]], start + 3 * MIN);
     const resumed = advance(next, reloaded);
     assert.equal(resumed.complete, true);
     assert.equal(resumed.records.length, 1);
-    assert.equal(resumed.checkpoint.counts.records, 2);
     assert.equal(resumed.checkpoint.counts.warnings, 1);
 });
 
-test('partial trailing lines are not consumed until newline completes the record', () => {
+test('partial trailing lines wait for completion and repeated captures do not recount', () => {
     const partialText = line(start, '[info] Started flows') + `${timestamp(start + MIN)}[error] unfinished`;
-    const first = capture([['node-red/current', 'dev:1', partialText]], start + 2 * MIN);
-    const initial = advance(first, null);
-    assert.equal(initial.complete, true);
-    assert.equal(initial.checkpoint.counts.errors, 0);
+    const first = anchored(partialText);
+    assert.equal(first.checkpoint.counts.errors, 0);
     const finished = capture([['node-red/current', 'dev:1', `${partialText}\n`]], start + 3 * MIN);
-    const next = advance(finished, initial.checkpoint);
-    assert.equal(next.complete, true);
-    assert.equal(next.records.length, 1);
-    assert.equal(next.checkpoint.counts.errors, 1);
+    const completed = advance(finished, first.checkpoint);
+    assert.equal(completed.complete, true);
+    assert.equal(completed.records.length, 1);
+    assert.equal(completed.checkpoint.counts.errors, 1);
+    assert.equal(advance(finished, completed.checkpoint).checkpoint.counts.errors, 1);
 });
 
-test('repeated captures do not count a completed record twice', () => {
-    const sample = capture([['node-red/current', 'dev:1', line(start, '[info] Started flows') +
-        line(start + MIN, '[error] repeated message')]], start + 2 * MIN);
-    const first = advance(sample, null);
-    const repeated = advance(sample, first.checkpoint);
-    assert.equal(repeated.complete, true);
+test('faults from a completed rotated record advance the cursor past a partial current line once', () => {
+    const original = line(start, '[info] Started flows') + line(start + MIN, '[info] initial');
+    const first = anchored(original);
+    const next = capture([[rotatedName(start + 3 * MIN), 'dev:1', original + line(start + 2 * MIN, '[error] rotated fault')],
+        ['node-red/current', 'dev:2', `${timestamp(start + 3 * MIN)}[error] partial`]], start + 4 * MIN);
+    const result = advance(next, first.checkpoint);
+    assert.equal(result.complete, true);
+    assert.equal(result.checkpoint.counts.errors, 1);
+    assert.equal(result.checkpoint.cursor.identity, 'dev:1');
+    assert.equal(result.records.length, 1);
+    const repeated = advance(next, result.checkpoint);
     assert.equal(repeated.records.length, 0);
     assert.equal(repeated.checkpoint.counts.errors, 1);
-
-    const repeatedMessage = capture([['node-red/current', 'dev:2', line(start, '[info] Started flows') +
-        line(start + MIN, '[error] same message') + line(start + 2 * MIN, '[error] same message')]], start + 3 * MIN);
-    assert.equal(advance(repeatedMessage, null).checkpoint.counts.errors, 2);
 });
 
-test('removed, truncated, or replaced checkpointed files break coverage', () => {
-    const original = capture([['node-red/current', 'dev:1', line(start, '[info] Started flows') +
-        line(start + MIN, '[info] record')]], start + 2 * MIN);
-    const first = advance(original, null);
+test('a readable fault survives an incomplete capture and later disappearance', () => {
+    const fault = line(start, '[error] observed before marker') + line(start, '[info] Started flows');
+    const interrupted = capture([['node-red/current', 'dev:1', fault]], start + MIN,
+        ['node-red/@400000000000000000000000.s: EIO']);
+    const first = advance(interrupted, null);
+    assert.equal(first.complete, false);
+    assert.equal(first.checkpoint.counts.errors, 1);
+    const later = advance(capture([['node-red/current', 'dev:2', line(start + 2 * MIN, '[info] no fault')]], start + 3 * MIN),
+        first.checkpoint);
+    assert.equal(later.checkpoint.counts.errors, 1);
+    assert.equal(later.complete, false);
+});
+
+test('corrupt and foreign checkpoints cannot be reused as the current deployment', () => {
+    const clean = line(start, '[info] Started flows');
+    const sample = capture([['node-red/current', 'dev:1', clean]], start + MIN);
+    const corrupt = advance(sample, {});
+    assert.equal(corrupt.complete, false);
+    assert.ok(corrupt.reasons.includes('checkpoint-corrupt'));
+
+    const first = advance(sample, null);
+    const nextDeployment = { sha: 'b'.repeat(40), d: 'd#323', i: 'i#171', at: start + 5 * MIN };
+    const wrongApplied = advance(sample, first.checkpoint, nextDeployment, applied);
+    assert.equal(wrongApplied.complete, false);
+    assert.ok(wrongApplied.reasons.includes('revision-change'));
+
+    const trustedApplied = { sha: nextDeployment.sha, d: nextDeployment.d, i: nextDeployment.i };
+    const noMarker = advance(capture([['node-red/current', 'dev:2', line(start + 2 * MIN, '[info] no marker')]],
+        start + 3 * MIN), first.checkpoint, nextDeployment, trustedApplied);
+    assert.equal(noMarker.complete, false);
+    assert.ok(noMarker.reasons.includes('deploy-marker-missing'));
+
+    const newMarker = capture([['node-red/current', 'dev:2', line(nextDeployment.at, '[info] Started flows')]],
+        nextDeployment.at + MIN);
+    assert.equal(advance(newMarker, first.checkpoint, nextDeployment, trustedApplied).complete, true);
+});
+
+test('an in-window fault before the deploy marker is still persisted', () => {
+    const beforeMarker = line(start, '[error] marker-adjacent controller fault') + line(start, '[info] Started flows');
+    const result = advance(capture([['node-red/current', 'dev:1', beforeMarker]], start + MIN), null);
+    assert.equal(result.complete, true);
+    assert.equal(result.checkpoint.counts.errors, 1);
+});
+
+test('removed frontier, truncated file, unstable reads and revision changes fail closed', () => {
+    const original = line(start, '[info] Started flows') + line(start + MIN, '[info] record');
+    const first = anchored(original);
     const removed = capture([['node-red/current', 'dev:2', line(start + 3 * MIN, '[info] new')]], start + 4 * MIN);
     assert.ok(advance(removed, first.checkpoint).reasons.includes('missing-file'));
 
-    const truncated = capture([['node-red/current', 'dev:1', line(start, '[info] Started flows')]], start + 4 * MIN);
-    const truncatedResult = advance(truncated, first.checkpoint);
-    assert.equal(truncatedResult.complete, false);
-    assert.ok(truncatedResult.reasons.length > 0);
+    const unstable = capture([['node-red/current', 'dev:1', original]], start + 4 * MIN,
+        ['node-red/current: log rotation during capture']);
+    assert.ok(advance(unstable, first.checkpoint).reasons.includes('log-capture-incomplete'));
 
-    const replaced = capture([['node-red/current', 'dev:2', line(start, '[info] Started flows') +
-        line(start + 3 * MIN, '[info] new')]], start + 4 * MIN);
-    const replacedResult = advance(replaced, first.checkpoint);
-    assert.equal(replacedResult.complete, false);
-    assert.ok(replacedResult.reasons.length > 0);
+    assert.ok(advance(capture([['node-red/current', 'dev:1', original]], start + 4 * MIN), first.checkpoint,
+        deployment, { ...applied, sha: 'b'.repeat(40) }).reasons.includes('revision-change'));
 });
 
-test('missing intermediate rotations, failed reads, unstable capture, corrupt checkpoint and revision changes fail closed', () => {
-    const base = capture([['node-red/current', 'dev:1', line(start, '[info] Started flows') +
-        line(start + MIN, '[info] initial')]], start + 2 * MIN);
-    const first = advance(base, null);
-    const middle = rotatedName(start + 5 * MIN);
-    const next = capture([[rotatedName(start + 4 * MIN), 'dev:1', Buffer.from(base.files['node-red/current'], 'base64').toString()],
-        [middle, 'dev:2', line(start + 3 * MIN, '[info] middle')],
-        ['node-red/current', 'dev:3', line(start + 4 * MIN, '[info] newest')]], start + 5 * MIN);
-    const second = advance(next, first.checkpoint);
-    assert.equal(second.complete, true);
-    const withoutMiddle = capture([[rotatedName(start + 4 * MIN), 'dev:1', Buffer.from(base.files['node-red/current'], 'base64').toString()],
-        ['node-red/current', 'dev:3', line(start + 4 * MIN, '[info] newest')]], start + 6 * MIN);
-    assert.ok(advance(withoutMiddle, second.checkpoint).reasons.includes('missing-file'));
-
-    assert.ok(advance(base, null, deployment, applied, { invalidCheckpoint: 'checkpoint-invalid' }).reasons.includes('checkpoint-invalid'));
-    assert.ok(advance({ ...base, unavailable: ['node-red/current: EIO'] }, first.checkpoint).reasons.includes('log-capture-incomplete'));
-    assert.ok(advance({ ...base, unavailable: ['node-red/current: log rotation or identity change during capture'] },
-        first.checkpoint).reasons.includes('log-capture-incomplete'));
-    assert.ok(advance(base, first.checkpoint, deployment, { ...applied, sha: 'b'.repeat(40) }).reasons.includes('revision-change'));
-});
-
-function replay(removeAt = -1) {
-    let current = { identity: 'inode-0', content: line(start, '[info] Started flows') +
-        line(start + MIN, '[info] synthetic capture 0') };
-    const rotations = [];
+function replay({ removeAt = -1, retention = 3 } = {}) {
+    let current = { identity: 'inode-0', content: line(start, '[info] Started flows') };
+    let rotations = [];
     let previous = null;
     let complete = 0;
     const reasonCounts = {};
     for (let index = 0; index < 96; index++) {
         const at = start + (index + 1) * 15 * MIN;
-        if (index) {
-            if (index % 2 === 0) {
-                rotations.push({ name: rotatedName(at), ...current });
-                current = { identity: `inode-${index}`, content: '' };
-            }
-            current.content += line(at, `[info] synthetic capture ${index}`);
+        if (index && index % 2 === 0) {
+            rotations.push({ name: rotatedName(at), ...current });
+            if (index === removeAt) rotations.pop();
+            rotations = rotations.slice(-retention);
+            current = { identity: `inode-${index}`, content: '' };
         }
-        if (index === removeAt && rotations.length > 1) rotations.splice(1, 1);
+        current.content += line(at, `[info] synthetic capture ${index}`);
         const sample = capture([...rotations.map(file => [file.name, file.identity, file.content]),
             ['node-red/current', current.identity, current.content]], at);
         const result = advance(sample, previous);
@@ -152,15 +195,15 @@ function replay(removeAt = -1) {
     return { complete, checkpoint: previous, reasonCounts };
 }
 
-test('96-capture synthetic 24-hour replay stays continuous; removing a file never passes again', () => {
+test('96-capture replay proves continuity with 30-minute rotations and three-file retention', () => {
     const positive = replay();
     assert.equal(positive.complete, 96);
-    assert.equal(positive.checkpoint.counts.records, 96);
+    assert.equal(positive.checkpoint.counts.errors, 0);
     assert.deepEqual(positive.reasonCounts, {});
 
-    const negative = replay(50);
-    assert.ok(negative.complete < 96);
+    const negative = replay({ removeAt: 50 });
     assert.equal(negative.complete, 50);
     assert.ok(negative.reasonCounts['missing-file'] > 0);
-    console.log(`log continuity replay: positive coverage ${positive.complete}/96; reasons none; negative coverage ${negative.complete}/96; reason counts ${JSON.stringify(negative.reasonCounts)}`);
+    console.log(`log continuity replay: positive coverage ${positive.complete}/96 (30-minute rotations, 3-file retention); ` +
+        `reasons none; negative coverage ${negative.complete}/96; reason counts ${JSON.stringify(negative.reasonCounts)}`);
 });

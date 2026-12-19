@@ -9,6 +9,7 @@ const { test } = require('node:test');
 const { EventEmitter } = require('node:events');
 const { loadNode } = require('./harness');
 const { monitor } = require('../tools/gx/verify-monitor');
+const { advanceLogCheckpoint } = require('../tools/gx/log-checkpoint');
 const { makeLedger, missingQuickIntervals } = require('../tools/gx/verify-ledger');
 const { captureGX, quickReport, featureRegistry } = require('../tools/gx/verify-24h');
 const { latestApply } = require('../tools/gx/verify-deploy-run');
@@ -173,7 +174,7 @@ test('fake SSH and GitHub artifacts: read-only quick checks, daily archive and s
     assert.equal(monitor('quick', config, run, at).code, 0);
     const checkpoint = JSON.parse(fs.readFileSync(path.join(dir, 'node-red-log-checkpoint.json')));
     assert.equal(checkpoint.deployment, `${sha}/${deploy.d}/${deploy.i}`);
-    assert.equal(checkpoint.counts.records, 1);
+    assert.equal(checkpoint.counts.records, 2);
     assert.doesNotMatch(JSON.stringify(checkpoint), /Started flows|Runtime marker/);
     assert.equal(fs.readdirSync(dir).some(name => name.endsWith('.tmp')), false);
     fs.writeFileSync(path.join(dir, 'quick', `${at + 1}.json`), '{malformed');
@@ -260,7 +261,7 @@ test('fake SSH and GitHub artifacts: read-only quick checks, daily archive and s
     const logFile = 'node-red/current';
     covered.files[logFile] = encode(log(at, '[error] controller lost state; coverage unknown'));
     const coveredReport = quickReport(covered, deploy);
-    assert.match(coveredReport.checks.find(row => row.id === 'node-log').detail, /coverage unknown$/);
+    assert.match(coveredReport.checks.find(row => row.id === 'node-log').detail, /coverage unknown/);
     const legacyPoll = path.join(dir, 'quick', `${end - 2 * MIN}.json`);
     f(legacyPoll, { at: end - 2 * MIN, status: 'FAIL', checks: [
         { id: 'node-log', level: 'FAIL', detail: '7 errors, 20 warnings; coverage unknown' }
@@ -426,16 +427,16 @@ test('node-log ignores configured error patterns as warnings only', () => {
     };
     const ignored = nodeLog([tuya], { nodeLogIgnore });
     assert.equal(ignored.level, 'WARN');
-    assert.match(ignored.detail, /^0 errors, 1 ignored errors, 0 warnings/);
+    assert.match(ignored.detail, /^0 unclassified errors, 0 known errors, 1 ignored errors, 0 warnings/);
     assert.equal(nodeLog([tuya, '[error] controller'], { nodeLogIgnore }).level, 'FAIL');
     const unchanged = nodeLog([tuya]);
     assert.equal(unchanged.level, 'FAIL');
-    assert.match(unchanged.detail, /^1 errors, 0 warnings/);
+    assert.match(unchanged.detail, /^1 unclassified errors, 0 known errors, 0 ignored errors, 0 warnings/);
     const known = '[error] [tuya-smart-device:SA1 power meter (heat pump)] Error: connection timed out';
     const combined = nodeLog([tuya, known], { nodeLogIgnore });
     assert.equal(combined.level, 'WARN');
-    assert.match(combined.detail, /^0 errors, 1 ignored errors, 0 warnings/);
-    assert.match(combined.detail, /1× known: tracked by SA1-METER-HEALTH/);
+    assert.match(combined.detail, /^0 unclassified errors, 1 known errors, 1 ignored errors, 0 warnings/);
+    assert.match(combined.detail, /known: tracked by SA1-METER-HEALTH \/ TEMP-SENSOR-HEALTH: 1/);
     for (const bad of ['(', [42], 'x', Array(21).fill('x')]) {
         assert.throws(() => nodeLog([tuya], { nodeLogIgnore: bad === 'x' ? 'x' : (typeof bad === 'string' ? [bad] : bad) }), /Invalid nodeLogIgnore pattern/);
     }
@@ -622,7 +623,7 @@ test('identical lines in separate files do not prove continuity and repeated mes
     const report = quickReport(capture, deploy);
     const check = report.checks.find(row => row.id === 'node-log');
     assert.equal(check.level, 'FAIL');
-    assert.match(check.detail, /^2 errors,/);
+    assert.match(check.detail, /^2 unclassified errors,/);
     assert.match(check.detail, /checkpoint continuity unproven/);
 
     capture.files = { 'node-red/current': encode(log(at - MIN, '[error] synthetic controller failure')) };
@@ -636,7 +637,7 @@ test('identical lines in separate files do not prove continuity and repeated mes
     capture.files['node-red/current'] = encode(sameFile);
     const sameFileCheck = quickReport(capture, deploy).checks.find(row => row.id === 'node-log');
     assert.equal(sameFileCheck.level, 'FAIL');
-    assert.match(sameFileCheck.detail, /^3 errors,/);
+    assert.match(sameFileCheck.detail, /^3 unclassified errors,/);
 });
 
 test('a five-minute gap between rotated logs warns despite intact endpoints', () => {
@@ -886,20 +887,44 @@ test('setpoint evidence needs a fresh post-apply write and a later sampled read-
     }
 });
 
-test('unknown log coverage preserves observed failures and redacts previews', () => {
+test('unknown log coverage preserves observed failures without including raw messages', () => {
     const capture = fixture();
     capture.files['node-red/current'] = encode(log(at - MIN, '[error] controller token=synthetic-secret'));
     const report = quickReport(capture, { ...deploy, at: at + MIN });
     assert.equal(report.checks.find(check => check.id === 'revision').level, 'WARN');
     const check = report.checks.find(check => check.id === 'node-log');
     assert.equal(check.level, 'FAIL');
-    assert.match(check.detail, /coverage unknown.*controller token=\[redacted\]/);
+    assert.match(check.detail, /coverage unknown/);
+    assert.doesNotMatch(check.detail, /controller token|\[redacted\]/);
     assert.doesNotMatch(check.detail, /synthetic-secret/);
     assert.equal(report.status, 'FAIL');
     const interrupted = quickReport(capture, deploy, { logProof: { complete: false,
         reasons: ['log-capture-incomplete'], records: [], counts: { errors: 0, warnings: 0, ignored: 0, known: 0 } } });
     assert.equal(interrupted.checks.find(row => row.id === 'node-log').level, 'FAIL',
         'an observed error survives an incomplete checkpoint update');
+});
+
+test('an observed log fault survives an incomplete capture and later disappearance', () => {
+    const firstCapture = fixture();
+    firstCapture.files['node-red/current'] = encode(log(deploy.at, '[info] Started flows') +
+        log(at, '[error] private controller diagnostic'));
+    firstCapture.unavailable = ['node-red/@400000000000000000000000.s: EIO'];
+    addLogMetadata(firstCapture);
+    const applied = { sha, d: deploy.d, i: deploy.i };
+    const first = advanceLogCheckpoint(firstCapture, deploy, applied, null);
+    assert.equal(first.complete, false);
+    assert.equal(first.checkpoint.counts.errors, 1);
+
+    const laterCapture = fixture();
+    laterCapture.files['node-red/current'] = encode(log(deploy.at, '[info] Started flows') + log(at, '[info] clean'));
+    addLogMetadata(laterCapture);
+    const later = advanceLogCheckpoint(laterCapture, deploy, applied, first.checkpoint);
+    const report = quickReport(laterCapture, deploy, { logProof: { complete: later.complete,
+        reasons: later.reasons, records: later.records, counts: later.checkpoint.counts } });
+    const nodeLog = report.checks.find(row => row.id === 'node-log');
+    assert.equal(nodeLog.level, 'FAIL');
+    assert.match(nodeLog.detail, /^1 unclassified errors,/);
+    assert.doesNotMatch(nodeLog.detail, /private controller diagnostic/);
 });
 
 test('verified logs warn on SA1 connectivity errors but fail on unrelated errors', () => {
@@ -912,10 +937,10 @@ test('verified logs warn on SA1 connectivity errors but fail on unrelated errors
     const result = () => quickReport(capture, deploy).checks.find(row => row.id === 'node-log');
     capture.files[name] = encode([base, ...known].join('\n'));
     assert.equal(result().level, 'WARN');
-    assert.match(result().detail, /3× known: tracked by SA1-METER-HEALTH \/ TEMP-SENSOR-HEALTH/);
+    assert.match(result().detail, /known: tracked by SA1-METER-HEALTH \/ TEMP-SENSOR-HEALTH: 3/);
     capture.files[name] = encode([base, ...known, log(at, `${meter} Error: invalid session key`)].join('\n'));
     assert.equal(result().level, 'FAIL');
-    assert.match(result().detail, /invalid session key/);
+    assert.doesNotMatch(result().detail, /invalid session key/);
     for (const [source, message, configured, expected] of [
         [meter, 'Error: connection timed out; invalid session key', false, 'FAIL'],
         [meter, 'Error from tuyaDevice. shouldTryReconnect = true, error = {}', false, 'WARN'],
@@ -938,7 +963,7 @@ test('verified logs warn on SA1 connectivity errors but fail on unrelated errors
     }
 });
 
-test('error output redacts synthetic host, IP and secret before truncating to 160 characters', () => {
+test('node-log reports contain only counts and allowlisted known classifications', () => {
     const capture = fixture();
     const name = 'node-red/current';
     const host = ['synthetic-broker', 'example'].join('.');
@@ -949,8 +974,8 @@ test('error output redacts synthetic host, IP and secret before truncating to 16
         log(at, `[error] ${'detail '.repeat(30)}END-OF-MESSAGE`));
     const detail = quickReport(capture, deploy).checks.find(row => row.id === 'node-log').detail;
     for (const value of [host, ip, secret, 'END-OF-MESSAGE']) assert.equal(detail.includes(value), false);
-    assert.match(detail, /\[redacted host\].*\[redacted IP\].*password=\[redacted\]/);
-    assert.equal(detail.split('; ').at(-1).slice('1× '.length).length, 160);
+    assert.match(detail, /^2 unclassified errors,/);
+    assert.doesNotMatch(detail, /connection to|password=|detail |redacted/);
 });
 
 test('setpoint reports sanitized reason codes while preserving human details and levels', () => {
@@ -1100,7 +1125,7 @@ test('collector projects telemetry without probing settings or environment', asy
     assert.equal(report.checks.find(row => row.id === 'mqtt').level, 'PASS');
     const nodeLog = report.checks.find(row => row.id === 'node-log');
     assert.equal(nodeLog.level, 'WARN');
-    assert.match(nodeLog.detail, /1× known: tracked by SOLARASSISTANT-CONFIG-EVIDENCE/);
+    assert.match(nodeLog.detail, /known: tracked by SOLARASSISTANT-CONFIG-EVIDENCE: 1/);
     capture.files[name] = encode(Buffer.from(capture.files[name], 'base64').toString() +
         log(at, '[error] [mqtt-broker:SolarAssistant] authorization failure'));
     assert.equal(quickReport(capture, deploy).checks.find(row => row.id === 'node-log').level, 'FAIL');
