@@ -10,8 +10,8 @@ function copyNodeRedLogs(dir, fs, list, copy, unavailable) {
     };
     const before = rotated();
     const identity = currentIdentity();
-    for (const name of before) copy(dir, name, `node-red/${name}`);
-    copy(dir, 'current', 'node-red/current');
+    for (const name of before) copy(dir, name, `node-red/${name}`, 0, false, true);
+    copy(dir, 'current', 'node-red/current', 0, false, true);
     const after = rotated();
     if (identity === null || identity !== currentIdentity() || before.join('\n') !== after.join('\n')) {
         unavailable.push('node-red/current: log rotation or identity change during capture');
@@ -26,13 +26,14 @@ async function capture(archive, api, { wait = ms => new Promise(resolve => setTi
     const root = '/data/home/nodered/grid-control-logs';
     const now = Date.now();
     const files = {};
+    const logFiles = {};
     const unavailable = [];
     let remaining = 36 * 1024 * 1024;
     function list(dir) {
         try { return fs.readdirSync(dir); }
         catch (error) { unavailable.push(`${path.basename(dir)}: ${error.code}`); return []; }
     }
-    function copy(dir, name, key, since = 0, performance = false) {
+    function copy(dir, name, key, since = 0, performance = false, trackLog = false) {
         try {
             const filename = path.join(dir, name);
             const fd = fs.openSync(filename, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
@@ -47,6 +48,11 @@ async function capture(archive, api, { wait = ms => new Promise(resolve => setTi
                     if (!count) throw new Error('file changed during read');
                     offset += count;
                 }
+                const after = fs.fstatSync(fd);
+                if (after.dev !== stat.dev || after.ino !== stat.ino || after.size !== stat.size ||
+                    after.mtimeMs !== stat.mtimeMs || after.ctimeMs !== stat.ctimeMs) {
+                    throw new Error('file changed during read');
+                }
                 let end = data.length;
                 if (performance && end && data[end - 1] !== 10) {
                     // We always read from byte zero. Only omit the last line if a byte past
@@ -55,6 +61,12 @@ async function capture(archive, api, { wait = ms => new Promise(resolve => setTi
                     if (fs.readSync(fd, next, 0, 1, end) && next[0] !== 10) end = data.lastIndexOf(10) + 1;
                 }
                 files[key] = data.subarray(0, end).toString('base64');
+                if (trackLog) {
+                    const head = data.subarray(0, 256);
+                    const identity = Number.isSafeInteger(stat.dev) && Number.isSafeInteger(stat.ino) ?
+                        `${stat.dev}:${stat.ino}` : `${name}:${require('node:crypto').createHash('sha256').update(head).digest('hex')}`;
+                    logFiles[key] = { identity, size: data.length, completeSize: data.lastIndexOf(10) + 1, stable: true };
+                }
                 remaining -= data.length;
             } finally { fs.closeSync(fd); }
         } catch (error) { unavailable.push(`${key}: ${error.code || error.message}`); }
@@ -194,7 +206,7 @@ print(json.dumps(float(item.GetValue(dbus_interface='com.victronenergy.BusItem',
     runtime.monotonicAt = Date.now();
     runtime.loadPerCore = os.loadavg()[0] / os.cpus().length;
     runtime.journalPending = fs.existsSync(`${root}/feature-flags.jsonl.committing`);
-    return { at: Date.now(), startedAt: now, runtime, files, perfPresent: !!perf.length, unavailable };
+    return { at: Date.now(), startedAt: now, runtime, files, logFiles, perfPresent: !!perf.length, unavailable };
 }
 
 if (typeof createAdminApi === 'function') {

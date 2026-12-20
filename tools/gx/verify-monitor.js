@@ -7,6 +7,7 @@ const { captureGX, quickReport, nodeLogPatterns, filesOf, featureRegistry } = re
 const { makeLedger, missingQuickIntervals } = require('./verify-ledger');
 const { latestApply } = require('./verify-deploy-run');
 const { buildDigest, readInputs } = require('./monitor-24h');
+const { advanceLogCheckpoint, breakLogCheckpoint } = require('./log-checkpoint');
 
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
@@ -118,6 +119,7 @@ function monitor(mode, config, run = execFileSync, now) {
     const dir = privatePath(config.stateDir);
     const reportFile = path.join(dir, `${mode}.json`);
     const lastApply = path.join(dir, 'applied-run.json');
+    const logCheckpointFile = path.join(dir, 'node-red-log-checkpoint.json');
     const quickDir = path.join(dir, 'quick');
     let report;
     let ledger;
@@ -136,8 +138,47 @@ function monitor(mode, config, run = execFileSync, now) {
         phase = 'read-only GX capture';
         const capture = captureGX(config.sshHost, mode === 'daily', run);
         if (!Number.isSafeInteger(capture.at) || Math.abs(capture.at - (now ?? Date.now())) > 180000) throw new Error('GX clock diverges');
+        phase = 'log continuity checkpoint';
+        let priorCheckpoint = null;
+        let checkpointPresent = false;
+        let invalidCheckpoint;
+        try {
+            priorCheckpoint = read(logCheckpointFile);
+            checkpointPresent = true;
+        }
+        catch (error) {
+            if (error.code !== 'ENOENT') invalidCheckpoint = 'checkpoint-corrupt';
+            else if (fs.existsSync(quickDir) && fs.readdirSync(quickDir).some(name => /^\d{13}\.json$/.test(name))) {
+                invalidCheckpoint = 'checkpoint-missing';
+            }
+        }
+        if (fs.existsSync(quickDir)) {
+            const previousQuick = fs.readdirSync(quickDir).filter(name => /^\d{13}\.json$/.test(name) &&
+                Number(name.slice(0, -5)) < capture.at).sort().at(-1);
+            if (previousQuick) {
+                try {
+                    if (read(path.join(quickDir, previousQuick)).error?.phase === 'read-only GX capture') {
+                        invalidCheckpoint = invalidCheckpoint ?? 'capture-failed';
+                    }
+                } catch (quickError) {
+                    if (quickError.code !== 'ENOENT' && !(quickError instanceof SyntaxError)) {
+                        invalidCheckpoint = invalidCheckpoint ?? 'checkpoint-corrupt';
+                    }
+                }
+            }
+        }
+        const label = capture.runtime?.identity?.label || '';
+        const applied = { sha: capture.runtime?.identity?.sha ?? null,
+            d: /^d#\d+/.exec(label)?.[0] ?? null, i: /\[(i#\d+)\]/.exec(label)?.[1] ?? null };
+        const logResult = deploy ? advanceLogCheckpoint(capture, deploy, applied, priorCheckpoint,
+            { invalidCheckpoint, checkpointPresent, ignorePatterns: nodeLogPatterns(config.nodeLogIgnore) }) :
+            { checkpoint: breakLogCheckpoint(priorCheckpoint, 'revision-change', undefined, checkpointPresent), complete: false,
+                reasons: ['revision-change'], records: [], counts: { errors: 0, warnings: 0, ignored: 0, known: 0 } };
+        if (logResult.checkpoint) write(logCheckpointFile, logResult.checkpoint);
+        const logProof = { complete: logResult.complete, reasons: logResult.reasons,
+            records: logResult.records, counts: logResult.checkpoint?.counts ?? logResult.counts };
         phase = 'quick verification';
-        report = quickReport(capture, deploy, { nodeLogIgnore: config.nodeLogIgnore });
+        report = quickReport(capture, deploy, { nodeLogIgnore: config.nodeLogIgnore, logProof });
         if (capture.transportRetry === 'GX_DISCONNECTED') report.transportRetry = capture.transportRetry;
         if (pollError) report.error = pollError;
         write(path.join(quickDir, `${capture.at}.json`), report);
@@ -187,6 +228,22 @@ function monitor(mode, config, run = execFileSync, now) {
         // CLI diagnostics stay local. Child stderr can include private connection settings.
         const failure = { phase, type: error.code || error.name };
         const transport = phase === 'read-only GX capture';
+        if (transport) {
+            let previous;
+            let checkpointPresent = fs.existsSync(logCheckpointFile);
+            let reason = 'capture-failed';
+            try {
+                previous = read(logCheckpointFile, true);
+            } catch (checkpointError) {
+                checkpointPresent = true;
+                if (checkpointError.code !== 'ENOENT') reason = 'checkpoint-corrupt';
+            }
+            const broken = breakLogCheckpoint(previous, reason, deploy, checkpointPresent);
+            if (broken) {
+                try { write(logCheckpointFile, broken); }
+                catch (checkpointError) { failure.checkpoint = checkpointError.code || checkpointError.name; }
+            }
+        }
         report = report ? { ...report, error: failure } : { at: now ?? Date.now(), deploy, error: failure,
             status: transport ? 'WARN' : 'FAIL',
             checks: [{ id: 'monitor', level: transport ? 'WARN' : 'FAIL', detail: `${phase} failed` }] };

@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { gunzipSync } = require('node:zlib');
 const { execFileSync } = require('node:child_process');
-const { logTime, redactDiagnostic } = require('./post-deploy-health');
+const { logTime } = require('./post-deploy-health');
 const knownLogErrors = require('./verify-log-config');
 const schema = require('./evidence-schema');
 const root = path.join(__dirname, '..', '..');
@@ -119,68 +119,27 @@ function quickReport(capture, deploy, options = {}) {
     else check('revision', applied.sha === deploy.sha && applied.d === deploy.d && applied.i === deploy.i,
         `${applied.d} · ${applied.i} ${applied.sha}`, 'Applied stamp does not match the successful apply artifact');
     check('node-red', r.identity?.disabled === false, 'Admin API reachable; grid controller loaded', 'Admin API or active controller unavailable');
-    const parsedLog = name => (text(files, name) ?? '').split('\n')
-        .map(line => ({ at: logTime(line), line })).filter(row => row.at !== null && row.at <= at);
+    const parsedLog = name => {
+        const content = text(files, name) ?? '';
+        const completed = content.slice(0, content.lastIndexOf('\n') + 1);
+        return completed.split('\n')
+            .map(line => ({ at: logTime(line), line })).filter(row => row.at !== null && row.at <= at);
+    };
     const logFiles = ['node-red/current', ...Object.keys(files).filter(name => name.startsWith('node-red/@'))]
         .filter(name => files[name] !== undefined).map(name => ({ name, rows: parsedLog(name) }));
     const current = logFiles.find(file => file.name === 'node-red/current')?.rows ?? [];
-    const byLine = new Map();
-    for (const file of logFiles) for (const row of file.rows) {
-        if (!byLine.has(row.line)) byLine.set(row.line, new Map());
-        const occurrences = byLine.get(row.line);
-        if (!occurrences.has(file.name)) occurrences.set(file.name, []);
-        occurrences.get(file.name).push(row);
-    }
-    let duplicateLogLines = 0;
-    const logs = [];
-    for (const occurrences of byLine.values()) {
-        const sources = [...occurrences.values()];
-        const representative = sources.sort((a, b) => b.length - a.length)[0];
-        const retained = representative.length;
-        duplicateLogLines += sources.reduce((sum, rows) => sum + rows.length, 0) - retained;
-        logs.push(...representative);
-    }
-    logs.sort((a, b) => a.at - b.at);
+    const logProof = options.logProof;
+    const rawLogs = logFiles.flatMap(file => file.rows);
+    const logs = logProof?.complete ? logProof.records.map(({ line }) => ({ at: logTime(line), line }))
+        .filter(row => row.at !== null && row.at <= at) : rawLogs;
     const logCaptureFailures = capture.unavailable.filter(name => /^(?:node-red\/|node-red-venus:)/.test(name));
-    const logStart = validDeploy ? deploy.at - LOG_AGE : at - LOG_AGE;
-    const continuityFiles = logFiles.map(file => ({
-        ...file,
-        rows: file.rows.filter(row => row.at >= logStart),
-        rotationAt: file.name === 'node-red/current' ? null :
-            logTime(`${file.name.slice('node-red/'.length, -2)} `)
-    })).filter(file => file.rows.length || file.name.startsWith('node-red/@') &&
-        (file.rotationAt === null || file.rotationAt >= logStart && file.rotationAt <= at)).sort((a, b) => {
-        if (a.name === 'node-red/current') return 1;
-        if (b.name === 'node-red/current') return -1;
-        return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
-    });
-    let rotationContinuity = true;
-    for (let i = 0; i + 1 < continuityFiles.length; i++) {
-        const file = continuityFiles[i], next = continuityFiles[i + 1];
-        const nextLines = new Set(next.rows.map(row => row.line));
-        if (!file.rows.some(row => nextLines.has(row.line))) rotationContinuity = false;
-    }
-    const logSegments = continuityFiles.map(file => file.rows
-        .map(row => row.at).sort((a, b) => a - b))
-        .filter(times => times.length).map(times => ({ start: times[0], end: times.at(-1) }))
-        .sort((a, b) => a.start - b.start);
-    let largestLogGap = 0, coveredLogEnd = null;
-    for (const segment of logSegments) {
-        if (coveredLogEnd !== null && segment.start > coveredLogEnd) {
-            largestLogGap = Math.max(largestLogGap, segment.start - coveredLogEnd);
-        }
-        coveredLogEnd = Math.max(coveredLogEnd ?? 0, segment.end);
-    }
-    const logGap = largestLogGap >= 60000 ?
-        `${Math.floor(largestLogGap / 60000)} minute gap between retained log files` : null;
-    const applyMarker = validDeploy && logs.some(row => row.at >= deploy.at - LOG_AGE && row.at <= deploy.at + LOG_AGE &&
-        /Started (?:modified nodes|flows)/i.test(row.line));
-    const covered = validDeploy && applyMarker &&
-        current.some(row => fresh(row.at, at, LOG_AGE)) &&
-        logCaptureFailures.length === 0 && rotationContinuity;
+    const covered = validDeploy && logProof?.complete === true && current.some(row => fresh(row.at, at, LOG_AGE)) &&
+        logCaptureFailures.length === 0;
     const since = validDeploy ? logs.filter(row => row.at >= deploy.at) :
         logs.filter(row => fresh(row.at, at, LOG_AGE));
-    const errors = new Map(), known = new Map();
+    const knownReasons = new Map();
+    let observedErrors = 0;
+    let observedKnown = 0;
     let ignored = 0;
     for (const { line } of since) {
         const match = /\[(error|fatal)\]\s*(?:\[([^\]]+)\]\s*)?(.*)/.exec(line);
@@ -192,20 +151,21 @@ function quickReport(capture, deploy, options = {}) {
             ignored++;
             continue;
         }
-        const counts = rule ? known : errors;
-        const key = rule ? rule.reason : redactDiagnostic(message) || '(no message)';
-        counts.set(key, (counts.get(key) ?? 0) + 1);
+        if (rule) {
+            observedKnown++;
+            knownReasons.set(rule.reason, (knownReasons.get(rule.reason) ?? 0) + 1);
+        } else observedErrors++;
     }
-    const warns = since.filter(row => /\[warn\]/.test(row.line)).length;
-    const totalErrors = [...errors.values()].reduce((sum, count) => sum + count, 0);
-    const top = [...errors].sort((a, b) => b[1] - a[1]).slice(0, 3);
-    const details = [...known, ...top].map(([message, count]) => `${count}× ${message}`);
-    add('node-log', totalErrors ? 'FAIL' : warns || known.size || ignored || !covered ? 'WARN' : 'PASS',
-        [`${totalErrors} errors, ${ignored ? `${ignored} ignored errors, ` : ''}${warns} warnings; ${covered ? 'deploy coverage present' : 'coverage unknown'}`,
-            ...(duplicateLogLines ? [`${duplicateLogLines} duplicate log lines removed`] : []),
+    const rawWarns = since.filter(row => /\[warn\]/i.test(row.line)).length;
+    const warns = Math.max(logProof?.counts?.warnings ?? 0, rawWarns);
+    const ignoredCount = Math.max(logProof?.counts?.ignored ?? 0, ignored);
+    const knownCount = Math.max(logProof?.counts?.known ?? 0, observedKnown);
+    const totalErrors = Math.max(logProof?.counts?.errors ?? 0, observedErrors);
+    const details = [...knownReasons].map(([reason, count]) => `${reason}: ${count}`);
+    add('node-log', totalErrors ? 'FAIL' : warns || knownCount || ignoredCount || !covered ? 'WARN' : 'PASS',
+        [`${totalErrors} unclassified errors, ${knownCount} known errors, ${ignoredCount} ignored errors, ${warns} warnings; ${covered ? 'deploy coverage present' : 'coverage unknown'}`,
             ...(logCaptureFailures.length ? [`${logCaptureFailures.length} log capture failures`] : []),
-            ...(!rotationContinuity && logGap ? [logGap] : []),
-            ...(!rotationContinuity ? ['rotation continuity unproven'] : []),
+            ...(!covered ? [`checkpoint continuity unproven${logProof?.reasons?.length ? ` (${logProof.reasons.join(', ')})` : ''}`] : []),
             ...details].join('; '), !covered ? 'coverage-unknown' : totalErrors ? 'observed-errors' : undefined);
     const flags = {};
     try {
