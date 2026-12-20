@@ -1,5 +1,5 @@
 {
-  "i": 198,
+  "i": 199,
   "changes": [
     {
       "i": 1,
@@ -1188,6 +1188,12 @@
       "date": "2026-12-19",
       "pr": null,
       "what": "Harden persistent log continuity verification"
+    },
+    {
+      "i": 199,
+      "date": "2026-12-20",
+      "pr": null,
+      "what": "Add gated hourly window optimization"
     }
   ]
 }

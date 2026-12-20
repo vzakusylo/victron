@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 process.env.TZ = 'Europe/Oslo';
-const { verifyRun, benchmark, attribution } = require('../tools/perf/bench-grid-replay');
+const { verifyRun, benchmark, attribution, compareWindowOptimization } = require('../tools/perf/bench-grid-replay');
 
 test('fixed replay excludes warm-up and counts each timed block once', () => {
     const [report, second] = benchmark('fixed', 2);
@@ -37,6 +37,16 @@ test('mixed replay exercises stale CT recovery, the tier and hour close reproduc
     first.blocks.gridLiveHourClose.calls = 0;
     assert.throws(() => verifyRun(first), /hour close/);
 });
+
+test('hour-window optimization preserves commands and retained samples in fixed and mixed replays', () => {
+    for (const workload of ['fixed', 'mixed']) {
+        const report = compareWindowOptimization(workload, 2);
+        assert.equal(report.pairs.length, 2);
+        assert.ok(Number.isFinite(report.medianDeltaMsPerCall));
+        assert.ok(Number.isFinite(report.madDeltaMsPerCall));
+    }
+});
+
 test('attribution reconciles exclusive costs and reports paired overhead for both workloads', () => {
     for (const workload of ['fixed', 'mixed']) {
         const [r] = attribution(workload, 1);

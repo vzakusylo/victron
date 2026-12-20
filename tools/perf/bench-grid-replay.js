@@ -18,13 +18,16 @@ const commandPorts = [[0, 0], [1, 1], [2, 2], [10, 0], [11, 1]];
 const stateKeys = ['activeWindow', 'gridSetpoint', 'gridCurrentLimitA', 'forceChargeLimiterActive',
     'boostActive', 'voltageLimitActive', 'exportGuard', 'gridControlHourKey'];
 
-function replay(workload, timing = false) {
+function replay(workload, timing = false, windowOptimization = false) {
     assert.ok(Object.hasOwn(starts, workload), 'Expected fixed or mixed');
     const start = starts[workload];
     const mixed = workload === 'mixed';
     const proc = { hrtime: process.hrtime };
     const node = loadNode(name, source, undefined, { __perfProcess: proc, gridPerfHooks: { performance } });
-    node.global.set('featureFlags', { 'grid-stage-timing': { enabled: timing } });
+    node.global.set('featureFlags', {
+        'grid-stage-timing': { enabled: timing },
+        'perf-grid-hour-window': { enabled: windowOptimization }
+    });
     const inputs = {};
     const device = [];
     const hash = createHash('sha256');
@@ -55,7 +58,9 @@ function replay(workload, timing = false) {
         if (!measured) return;
         inputs[topic] = (inputs[topic] || 0) + 1;
         const flags = node.context.get('gridBudgetPlan')?.flags ?? [];
-        const state = JSON.stringify([...stateKeys.map(key => node.context.get(key)), flags, feedback.map(c => c.phase)]);
+        const plan = node.context.get('gridBudgetPlan');
+        const state = JSON.stringify([...stateKeys.map(key => node.context.get(key)), flags,
+            feedback.map(c => c.phase), plan?.load, plan?.grid]);
         if (state !== previous) {
             hash.update(JSON.stringify([ms, topic, state]));
             if (previous !== undefined) transitions++;
@@ -95,6 +100,7 @@ function replay(workload, timing = false) {
     for (const block of Object.values(blocks)) block.syncMsPerSecond = block.syncMs / seconds;
     return { workload, seconds, inputs, calls, commands, transitions, trace: hash.digest('hex'),
         staleSeconds, overTierSeconds, syncMs, syncMsPerSecond: syncMs / seconds,
+        planGridHourSyncMsPerCall: blocks.planGridHour.syncMs / blocks.planGridHour.calls,
         blocks, residualMs, residualMsPerSecond: residualMs / seconds };
 }
 
@@ -143,9 +149,46 @@ function attribution(workload, runs = 5) {
     return reports;
 }
 
+function median(values) {
+    const sorted = [...values].sort((a, b) => a - b);
+    const middle = Math.floor(sorted.length / 2);
+    return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+function compareWindowOptimization(workload, runs = 5) {
+    const pairs = [];
+    for (let i = 0; i < runs; i++) {
+        const enabledFirst = i % 2 === 1;
+        const reports = (enabledFirst ? [true, false] : [false, true])
+            .map(enabled => replay(workload, false, enabled));
+        const off = reports[enabledFirst ? 1 : 0];
+        const on = reports[enabledFirst ? 0 : 1];
+        verifyRun(off);
+        verifyRun(on);
+        assert.equal(on.trace, off.trace, 'ON command, decision or retained-sample trace differs from OFF/master');
+        pairs.push({ trace: off.trace, offMsPerCall: off.planGridHourSyncMsPerCall,
+            onMsPerCall: on.planGridHourSyncMsPerCall,
+            pairedDeltaMsPerCall: on.planGridHourSyncMsPerCall - off.planGridHourSyncMsPerCall });
+    }
+    const deltas = pairs.map(pair => pair.pairedDeltaMsPerCall);
+    const medianDeltaMsPerCall = median(deltas);
+    return { workload, warmupSeconds: seconds, trace: pairs[0].trace, pairs,
+        medianOffMsPerCall: median(pairs.map(pair => pair.offMsPerCall)),
+        medianOnMsPerCall: median(pairs.map(pair => pair.onMsPerCall)), medianDeltaMsPerCall,
+        madDeltaMsPerCall: median(deltas.map(delta => Math.abs(delta - medianDeltaMsPerCall))),
+        minDeltaMsPerCall: Math.min(...deltas), maxDeltaMsPerCall: Math.max(...deltas) };
+}
+
 if (require.main === module) {
     process.env.TZ = 'Europe/Oslo';
     const args = process.argv.slice(2);
+    if (args[0] === '--window-compare') {
+        args.shift();
+        for (const workload of args.length ? args : Object.keys(starts)) {
+            console.log(JSON.stringify(compareWindowOptimization(workload)));
+        }
+        process.exit(0);
+    }
     const run = args[0] === '--attribute' ? attribution : benchmark;
     if (run === attribution) args.shift();
     for (const workload of args.length ? args : Object.keys(starts)) {
@@ -153,4 +196,4 @@ if (require.main === module) {
     }
 }
 
-module.exports = { replay, verifyRun, benchmark, attribution };
+module.exports = { replay, verifyRun, benchmark, attribution, compareWindowOptimization };

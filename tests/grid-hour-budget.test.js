@@ -328,3 +328,120 @@ test('first-deploy defaults record measured import without replacing fixed setpo
     assert.equal(outputs[1].payload, 1950);
     assert.equal(outputs[2].payload, 9.5);
 });
+
+test('hour-window flag stays OFF by default and ON expires only samples at or before the strict cutoff', () => {
+    const rows = Object.freeze([Object.freeze([0, 100]), Object.freeze([1, 200]),
+        Object.freeze([1, 300]), Object.freeze([2, 400])]);
+    const constants = { ...C, HOUR_BUDGET_LOAD_WINDOW_S: 2, HOUR_BUDGET_GRID_WINDOW_S: 2 };
+    const previous = Object.freeze({ ...planGridHour(null, input, C), second: 2, projectedAt: 2,
+        load: rows, grid: rows });
+    const nextInput = { ...input, second: 3, loadW: 500, measuredW: 600 };
+    const off = planGridHour(previous, nextInput, constants);
+    const on = planGridHour(previous, nextInput, constants, true);
+    assert.equal(Object.hasOwn(previous, 'windowOrder'), false);
+    assert.equal(Object.hasOwn(off, 'windowOrder'), false);
+    assert.equal(Object.hasOwn(on, 'windowOrder'), false);
+    assert.deepEqual(on, off);
+    assert.deepEqual(on.load, [[2, 400], [3, 500]]);
+    assert.deepEqual(on.grid, [[2, 400], [3, 600]]);
+    assert.equal(rows.length, 4);
+});
+
+test('ordered hourly windows skip the retained tail without mutating previous state', () => {
+    let reads = 0;
+    const load = Array.from({ length: 600 }, (_, i) => {
+        const row = [i, 800];
+        Object.defineProperty(row, '0', { get() { reads++; return i; } });
+        return Object.freeze(row);
+    });
+    const previous = planGridHour(null, input, C, true);
+    previous.second = 599;
+    previous.projectedAt = 599;
+    previous.load = Object.freeze(load);
+    previous.grid = Object.freeze([[480, 250], [481, 300]]);
+    Object.freeze(previous);
+    const plan = planGridHour(previous, { ...input, second: 600, measuredW: null }, C, true);
+    assert.ok(reads <= 2, 'only inspect the expired prefix and first retained sample');
+    assert.equal(plan.load.length, 600);
+    assert.equal(plan.load[0], load[1]);
+    assert.deepEqual(plan.load.at(-1), [600, 800]);
+    assert.deepEqual(plan.grid, [[481, 300]]);
+    assert.equal(previous.grid.length, 2);
+});
+
+test('ordered proof survives planner reconstruction but not JSON restoration', () => {
+    const createPlanner = () => new Function(
+        `${lib('constants')}\n${lib('helpers')}\n${lib('hour-budget')}\nreturn { C: getConstants(), planGridHour };`
+    )();
+    const firstPlanner = createPlanner();
+    const nextPlanner = createPlanner();
+    const previous = firstPlanner.planGridHour(null, input, firstPlanner.C, true);
+    let reads = 0;
+    const load = Array.from({ length: 600 }, (_, i) => {
+        const sample = [i, 800];
+        Object.defineProperty(sample, '0', { get() { reads++; return i; } });
+        return Object.freeze(sample);
+    });
+    previous.second = 599;
+    previous.projectedAt = 599;
+    previous.load = Object.freeze(load);
+    previous.grid = Object.freeze([[480, 250], [481, 300]]);
+    const [proof] = Object.getOwnPropertySymbols(previous);
+    assert.equal(Object.getOwnPropertyDescriptor(previous, proof).enumerable, false);
+    assert.equal(previous[Symbol.for('victron.grid-hour-window.ordered-plan')], true);
+    assert.equal(JSON.stringify(previous).includes('ordered-plan'), false);
+    reads = 0;
+
+    const next = nextPlanner.planGridHour(previous, { ...input, second: 600, measuredW: null, loadW: NaN },
+        nextPlanner.C, true);
+    assert.ok(reads <= 2, `a recompiled planner should trust the nonserialized proof; read ${reads} samples`);
+    assert.equal(next.load.length, 599);
+    assert.deepEqual(next.grid, [[481, 300]]);
+
+    const restored = JSON.parse(JSON.stringify(previous));
+    restored.second = 2;
+    restored.projectedAt = 2;
+    restored.load = [[2, 400], [1, 900]];
+    restored.windowOrder = true;
+    const restoredNext = nextPlanner.planGridHour(restored, { ...input, second: 3, loadW: NaN },
+        { ...nextPlanner.C, HOUR_BUDGET_LOAD_WINDOW_S: 2 }, true);
+    assert.deepEqual(restoredNext.load, [[2, 400]]);
+});
+
+test('restored out-of-order samples and clock rollback retain exact filter semantics', () => {
+    const restored = { ...planGridHour(null, input, C), second: 10, projectedAt: -Infinity,
+        load: [[1, 100], [4, 400], [2, 200]], grid: [[0, 50], [4, 500], [1, 150]], windowOrder: true };
+    for (const second of [5, 4, 11, 12]) {
+        const nextInput = { ...input, second, loadW: 700 + second, measuredW: 900 + second };
+        const expected = planGridHour(restored, nextInput, C);
+        const actual = planGridHour(restored, nextInput, C, true);
+        assert.deepEqual(actual, expected, `second ${second}`);
+        restored.second = second;
+        restored.load = actual.load;
+        restored.grid = actual.grid;
+        restored.projectedAt = actual.projectedAt;
+    }
+});
+
+test('restored stale ordered marker cannot bypass exact filtering of out-of-order samples', () => {
+    const constants = { ...C, HOUR_BUDGET_LOAD_WINDOW_S: 2 };
+    const previous = { ...planGridHour(null, input, C), second: 2, projectedAt: 2,
+        load: [[2, 400], [1, 900]], windowOrder: true };
+    const nextInput = { ...input, second: 3, loadW: NaN };
+    const expected = planGridHour(previous, nextInput, constants);
+    const actual = planGridHour(previous, nextInput, constants, true);
+    assert.deepEqual(actual, expected);
+    assert.deepEqual(actual.load, [[2, 400]]);
+    assert.equal(Object.hasOwn(actual, 'windowOrder'), false);
+});
+
+test('hour rollover preserves ordered sample state and matches the exact-filter planner', () => {
+    const oldPlan = planGridHour(null, { ...input, second: 3599 }, C, true);
+    const rolled = { ...oldPlan, second: -2, projectedAt: -Infinity, overSince: null,
+        load: oldPlan.load.map(([at, watts]) => [at - 3600, watts]),
+        grid: oldPlan.grid.map(([at, watts]) => [at - 3600, watts]) };
+    const nextInput = { ...input, second: 0, loadW: 1200, measuredW: 350 };
+    const expected = planGridHour(rolled, nextInput, C);
+    const actual = planGridHour(rolled, nextInput, C, true);
+    assert.deepEqual(actual, expected);
+});

@@ -48,14 +48,17 @@ const addLogMetadata = capture => {
     return capture;
 };
 
-function fixture(enabled = false) {
+function fixture(enabled = false, enabledFlag = flag) {
     const journal = flagIds.map(id => ({ id, deployedAt: flagStart, enabled: false }));
-    if (enabled) journal.push({ id: flag, deployedAt: flagStart, enabled: true, changedBy: 'owner',
+    if (enabled) journal.push({ id: enabledFlag, deployedAt: flagStart, enabled: true, changedBy: 'owner',
         changedAt: flagChange, overrideEarly: true, reason: 'Reviewed measurement trial' });
     const perf = Array.from({ length: 145 }, (_, n) => ({
         at: start + n * 10 * MIN, pid: 7, since: start - HOUR, memoryUsage: { rss: 40 * 1048576 },
         nodes: [{ name: 'Battery + Grid Controller', calls: n * 300, syncMs: n * 54000 }],
-        gridBlocks: { gridOutputStage: { calls: n * 300, syncMs: n * 3000 } }
+        gridBlocks: {
+            gridOutputStage: { calls: n * 300, syncMs: n * 3000 },
+            planGridHour: { calls: n * 60, syncMs: n * 120 }
+        }
     }));
     const grid = Array.from({ length: 289 }, (_, n) =>
         ({ at: start + n * 5 * MIN, maxGridW: n % 2 ? 6000 : 2000, maxLoadW: 4000, tierW: 5000 }));
@@ -64,7 +67,7 @@ function fixture(enabled = false) {
         at, startedAt: at - 1000, perfPresent: true, unavailable: [],
         runtime: { identity: { label: 'd#322 Day / Night Grid Control [i#170]', sha, disabled: false },
             sampledAt: { bms: at, inputs: at, mqtt: at, setpoint: at },
-            flags: Object.fromEntries(flagIds.map(id => [id, id === flag && enabled])), journalHealth: 'healthy',
+            flags: Object.fromEntries(flagIds.map(id => [id, id === enabledFlag && enabled])), journalHealth: 'healthy',
             loop: { silent: false, ageMs: 200, intervalP95Ms: 2000 },
             write: { phase: 'verified', value: 1200, sent: 50000 }, monotonicMs: 60000, monotonicAt: at, setpoint: 1200,
             inputs: { gridPowerW: at, acLoadPowerW: at }, mqttConfigured: true, mqtt: { receivedAt: at }, connected: [1],
@@ -80,6 +83,18 @@ function fixture(enabled = false) {
             'grid-summary/2026-12-15.jsonl': encode(jsonl([{ ...grid.at(-1), at: at - MIN }]))
         }
     });
+}
+
+function setPlannerCost(capture, msPerCall) {
+    for (const name of Object.keys(capture.files).filter(name => name.startsWith('perf-'))) {
+        const rows = Buffer.from(capture.files[name], 'base64').toString().trimEnd().split('\n').map(JSON.parse);
+        for (const row of rows) {
+            const planner = row.gridBlocks?.planGridHour;
+            if (planner) planner.syncMs = planner.calls * msPerCall;
+        }
+        capture.files[name] = encode(jsonl(rows));
+    }
+    return capture;
 }
 
 function collectorFs(performance = {}, readFileSync = () => '') {
@@ -640,7 +655,32 @@ test('ledger evaluates an ON window only against matching measured OFF evidence'
     const gapped = makeLedger({ ...args, baselines, files: { ...files,
         'perf-2026-12-14.jsonl': Buffer.from(jsonl(perf)) } });
     assert.equal(gapped.flagRows[0].window.coverage.gridOutputStageSyncMsPerCall.largestGapMs, 20 * MIN);
+    assert.equal(gapped.flagRows[0].window.coverage.planGridHourSyncMsPerCall.largestGapMs, 20 * MIN);
+    assert.equal(gapped.flagRows[0].window.coverage.planGridHourSyncMsPerCall.valid, false);
     assert.equal(gapped.flagRows[0].checks.status, 'INCONCLUSIVE');
+    const reset = files['perf-2026-12-14.jsonl'].toString().trimEnd().split('\n').map(line => JSON.parse(line));
+    for (let i = 40; i < reset.length; i++) {
+        reset[i].since = reset[40].at;
+        const elapsed = i - 40;
+        reset[i].nodes[0].calls = elapsed * 300;
+        reset[i].nodes[0].syncMs = elapsed * 54000;
+        reset[i].gridBlocks.gridOutputStage.calls = elapsed * 300;
+        reset[i].gridBlocks.gridOutputStage.syncMs = elapsed * 3000;
+        reset[i].gridBlocks.planGridHour.calls = elapsed * 60;
+        reset[i].gridBlocks.planGridHour.syncMs = elapsed * 120;
+    }
+    const resetWindow = makeLedger({ ...args, baselines, files: { ...files,
+        'perf-2026-12-14.jsonl': Buffer.from(jsonl(reset)) } }).flagRows[0].window;
+    assert.equal(resetWindow.coverage.planGridHourSyncMsPerCall.largestGapMs, 10 * MIN);
+    assert.equal(resetWindow.coverage.planGridHourSyncMsPerCall.valid, false);
+    assert.equal(resetWindow.metrics.planGridHourSyncMsPerCall, undefined);
+    const pidChange = files['perf-2026-12-14.jsonl'].toString().trimEnd().split('\n').map(line => JSON.parse(line));
+    pidChange[40].pid += 1;
+    const pidWindow = makeLedger({ ...args, baselines, files: { ...files,
+        'perf-2026-12-14.jsonl': Buffer.from(jsonl(pidChange)) } }).flagRows[0].window;
+    assert.equal(pidWindow.coverage.node01SyncMsPerSecond.largestGapMs, 20 * MIN);
+    assert.equal(pidWindow.coverage.gridOutputStageSyncMsPerCall.largestGapMs, 20 * MIN);
+    assert.equal(pidWindow.coverage.planGridHourSyncMsPerCall.valid, false);
     const mixedRevisionPerf = perf.map((row, index) => index === 40 ?
         { ...row, sha: 'c'.repeat(40), d: deploy.d, i: deploy.i } : row);
     const mixedRevision = makeLedger({ ...args, baselines, files: { ...files,
@@ -670,6 +710,39 @@ test('ledger evaluates an ON window only against matching measured OFF evidence'
         assert.equal(result.window.metrics.sustainedRssGrowthBytes, growth);
         assert.equal(result.checks.status, growth ? 'FAIL' : 'INCONCLUSIVE');
     }
+});
+
+test('hour-window flag evaluates independently measured planner costs against OFF evidence', () => {
+    const id = 'perf-grid-hour-window';
+    const prepare = (enabled, cost) => {
+        const capture = setPlannerCost(fixture(enabled, id), cost);
+        const report = quickReport(capture, deploy);
+        const files = Object.fromEntries(Object.entries(capture.files)
+            .map(([name, value]) => [name, Buffer.from(value, 'base64')]));
+        const quick = Array.from({ length: 97 }, (_, n) => ({ ...report, at: start + n * 15 * MIN }));
+        return { args: { files, report, quick, registry: featureRegistry(),
+            evidence: { archive: 'evidence/test' }, end, baselines: {} } };
+    };
+    const off = prepare(false, 2);
+    const offWindow = makeLedger(off.args).flagRows.find(row => row.id === id).window;
+    assert.equal(offWindow.coverage.planGridHourSyncMsPerCall.valid, true);
+    assert.equal(offWindow.metrics.planGridHourSyncMsPerCall, 2);
+    const baseline = { ...offWindow, cohort: 'OFF', start: start - DAY, end: start,
+        sampleTimes: offWindow.sampleTimes.map(time => time - DAY),
+        applied: { sha, d: deploy.d, i: deploy.i },
+        deployment: { ...deploy, at: start - 2 * DAY } };
+
+    const faster = prepare(true, 1.5);
+    const fasterResult = makeLedger({ ...faster.args, baselines: { [id]: baseline } }).flagRows
+        .find(row => row.id === id);
+    assert.equal(fasterResult.checks.checks.find(check => check.metric === 'planGridHourSyncMsPerCall').status, 'PASS');
+    assert.equal(fasterResult.checks.status, 'PASS');
+
+    const slower = prepare(true, 3);
+    const slowerResult = makeLedger({ ...slower.args, baselines: { [id]: baseline } }).flagRows
+        .find(row => row.id === id);
+    assert.equal(slowerResult.checks.checks.find(check => check.metric === 'planGridHourSyncMsPerCall').status, 'FAIL');
+    assert.equal(slowerResult.checks.status, 'FAIL');
 });
 
 test('rotated coverage cannot hide a missing recent record in the current log', () => {

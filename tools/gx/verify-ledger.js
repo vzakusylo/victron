@@ -129,26 +129,46 @@ function observe(files, quick, start, end, deploy, missing = []) {
     const cadence = polls.filter(row => schema.cadence(row.cadenceP95Ms) &&
         row.checks.some(check => check.id === 'cadence' && check.level === 'PASS'));
     const missingIntervals = missingQuickIntervals(uniqueQuick, start, end);
-    const metrics = {}, coverage = {}, nodeIntervals = [], blockIntervals = [];
+    const metrics = {}, coverage = {}, nodeIntervals = [], blockIntervals = [], plannerIntervals = [];
     let nodeCalls = 0, nodeSync = 0, nodeMs = 0, blockCalls = 0, blockSync = 0;
+    let plannerCalls = 0, plannerSync = 0, plannerIntervalsValid = true;
     const findNode = row => Array.isArray(row.nodes) ? row.nodes.find(node => node?.name === 'Battery + Grid Controller') : null;
     const delta = (a, b) => [a?.calls, a?.syncMs, b?.calls, b?.syncMs].every(value => valid(value) && value >= 0) &&
         b.calls > a.calls && b.syncMs >= a.syncMs ? [b.calls - a.calls, b.syncMs - a.syncMs] : null;
     for (let i = 1; i < perf.length; i++) {
         const [a, b] = [perf[i - 1], perf[i]];
         const dt = b.at - a.at;
-        if (a.since !== b.since || a.pid !== b.pid || dt <= 0 || dt > 15 * MIN) continue;
+        if (a.since !== b.since || a.pid !== b.pid) {
+            plannerIntervalsValid = false;
+            continue;
+        }
+        if (dt <= 0 || dt > 15 * MIN) {
+            plannerIntervalsValid = false;
+            continue;
+        }
         const node = delta(findNode(a), findNode(b));
         if (node) { nodeCalls += node[0]; nodeSync += node[1]; nodeMs += dt; nodeIntervals.push([a.at, b.at]); }
         const block = delta(a.gridBlocks?.gridOutputStage, b.gridBlocks?.gridOutputStage);
         if (block) { blockCalls += block[0]; blockSync += block[1]; blockIntervals.push([a.at, b.at]); }
+        const planner = delta(a.gridBlocks?.planGridHour, b.gridBlocks?.planGridHour);
+        if (planner) {
+            plannerCalls += planner[0];
+            plannerSync += planner[1];
+            plannerIntervals.push([a.at, b.at]);
+        } else plannerIntervalsValid = false;
     }
     coverage.node01SyncMsPerSecond = intervalCoverage(nodeIntervals, start, end);
     coverage.gridOutputStageSyncMsPerCall = intervalCoverage(blockIntervals, start, end);
+    const plannerCoverage = intervalCoverage(plannerIntervals, start, end);
+    coverage.planGridHourSyncMsPerCall = { ...plannerCoverage,
+        valid: plannerCoverage.valid && plannerIntervalsValid };
     coverage.performanceRevision = { valid: perfRevisionValid };
     coverage.performanceDuplicates = { valid: !duplicatePerf, count: performance.duplicates.filter(at => at >= start && at <= end).length };
     if (coverage.node01SyncMsPerSecond.valid && nodeCalls > 0) metrics.node01SyncMsPerSecond = nodeSync / (nodeMs / 1000);
     if (coverage.gridOutputStageSyncMsPerCall.valid && blockCalls > 0) metrics.gridOutputStageSyncMsPerCall = blockSync / blockCalls;
+    if (coverage.planGridHourSyncMsPerCall.valid && plannerCalls > 0) {
+        metrics.planGridHourSyncMsPerCall = plannerSync / plannerCalls;
+    }
     coverage.cadenceP95Ms = { valid: cadence.length === polls.length && sampled(cadence, start, end, 20 * MIN) &&
         missingIntervals === 0 };
     if (coverage.cadenceP95Ms.valid) metrics.cadenceP95Ms = quantile(cadence.map(row => row.cadenceP95Ms), 0.95);
