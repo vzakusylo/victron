@@ -299,7 +299,7 @@ function advanceLogCheckpoint(capture, deployment, applied, previous, options = 
         .filter(Boolean));
     if (sameDeployment) for (const saved of old.observed) {
         if ((unreadableIdentities.has(saved.identity) || unavailableNames.has(saved.name) ||
-            unavailableLogCapture && old.frontier?.identity === saved.identity) &&
+            unavailableLogCapture) &&
             !observedIdentities.has(saved.identity)) {
             observed.push(saved);
             observedIdentities.add(saved.identity);

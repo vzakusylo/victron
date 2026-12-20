@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { advanceLogCheckpoint } = require('../tools/gx/log-checkpoint');
+const { advanceLogCheckpoint, MAX_FILES } = require('../tools/gx/log-checkpoint');
 
 const MIN = 60000;
 const start = Date.UTC(2026, 11, 1);
@@ -321,6 +321,29 @@ test('a rotated unreadable frontier retains its offset across the current-to-rot
     const restored = advance(capture([[rotated, 'dev:A', content],
         ['node-red/current', 'dev:B', line(start + 3 * MIN, '[info] current B')]], start + 5 * MIN), missing.checkpoint);
     assert.equal(restored.checkpoint.counts.errors, 1);
+});
+
+test('repeated rotated-file I/O failures retain offsets until recovery', () => {
+    const rotated = rotatedName(start + 2 * MIN);
+    const content = line(start, '[info] Started flows') + line(start + MIN, '[error] preserved through repeated EIO');
+    const first = advance(capture([['node-red/current', 'dev:A', content]], start + 2 * MIN), null);
+    const poll1 = advance(capture([['node-red/current', 'dev:B', line(start + 3 * MIN, '[info] current B')]],
+        start + 4 * MIN, [`${rotated}: EIO`]), first.checkpoint);
+    const poll2Content = line(start + 3 * MIN, '[info] current B') + line(start + 4 * MIN, '[info] current B continued');
+    const poll2 = advance(capture([['node-red/current', 'dev:B', poll2Content]], start + 5 * MIN,
+        [`${rotated}: EIO`]), poll1.checkpoint);
+    assert.equal(poll2.checkpoint.counts.errors, 1);
+    assert.ok(poll2.checkpoint.observed.some(file => file.identity === 'dev:A'));
+    assert.ok(poll2.checkpoint.observed.length <= MAX_FILES);
+
+    const unchanged = advance(capture([[rotated, 'dev:A', content],
+        ['node-red/current', 'dev:B', poll2Content]], start + 6 * MIN), poll2.checkpoint);
+    assert.equal(unchanged.checkpoint.counts.errors, 1);
+
+    const withNewFault = advance(capture([[rotated, 'dev:A', content +
+        line(start + 5 * MIN, '[error] appended after recovery')],
+    ['node-red/current', 'dev:B', poll2Content]], start + 6 * MIN), poll2.checkpoint);
+    assert.equal(withNewFault.checkpoint.counts.errors, 2);
 });
 
 test('all unstable files preserve prior observations without duplicating identities', () => {
