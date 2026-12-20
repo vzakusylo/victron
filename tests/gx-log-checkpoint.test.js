@@ -191,6 +191,18 @@ test('reapply marker must be beyond the previous checkpoint consumed bytes', () 
     assert.equal(withFreshMarker.complete, true);
 });
 
+test('a marker completed after reapply is rejected when its start was already observed', () => {
+    const partialMarker = `${timestamp(start + MIN)}[info] Started flows`;
+    const content = line(start, '[info] Started flows') + partialMarker;
+    const first = advance(capture([['node-red/current', 'dev:1', content]], start + 2 * MIN), null);
+    assert.ok(first.checkpoint.observed[0].observedSize > first.checkpoint.observed[0].scanOffset);
+    const reapplied = { ...deployment, id: 21, at: start + 5 * MIN };
+    const completedByNewline = advance(capture([['node-red/current', 'dev:1', content + '\n']], start + 6 * MIN),
+        first.checkpoint, reapplied, applied);
+    assert.equal(completedByNewline.complete, false);
+    assert.ok(completedByNewline.reasons.includes('deploy-marker-missing'));
+});
+
 test('every parsed falsy checkpoint value is rejected instead of treated as missing', () => {
     const sample = capture([['node-red/current', 'dev:1', line(start, '[info] Started flows')]], start + MIN);
     for (const value of [null, false, 0, '']) {
@@ -292,6 +304,22 @@ test('a rotated file omitted after an I/O error retains its offset for restorati
 
     const restored = advance(capture([[rotated, 'dev:0', fault],
         ['node-red/current', 'dev:1', line(start, '[info] Started flows')]], start + 5 * MIN), missing.checkpoint);
+    assert.equal(restored.checkpoint.counts.errors, 1);
+});
+
+test('a rotated unreadable frontier retains its offset across the current-to-rotation rename', () => {
+    const rotated = rotatedName(start + 2 * MIN);
+    const content = line(start, '[info] Started flows') + line(start + MIN, '[error] rotated frontier fault');
+    const first = advance(capture([['node-red/current', 'dev:A', content]], start + 2 * MIN), null);
+    assert.equal(first.checkpoint.counts.errors, 1);
+
+    const missing = advance(capture([['node-red/current', 'dev:B', line(start + 3 * MIN, '[info] current B')]],
+        start + 4 * MIN, [`${rotated}: EIO`]), first.checkpoint);
+    assert.equal(missing.checkpoint.counts.errors, 1);
+    assert.ok(missing.checkpoint.observed.some(file => file.identity === 'dev:A'));
+
+    const restored = advance(capture([[rotated, 'dev:A', content],
+        ['node-red/current', 'dev:B', line(start + 3 * MIN, '[info] current B')]], start + 5 * MIN), missing.checkpoint);
     assert.equal(restored.checkpoint.counts.errors, 1);
 });
 

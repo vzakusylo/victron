@@ -127,10 +127,10 @@ function markerRecord(files, deploymentAt, previous) {
                 const saved = previous?.observed.find(file => file.identity === record.identity);
                 if (saved && (files[i].data.length < saved.observedSize ||
                     sha256(files[i].data.subarray(0, saved.observedSize)) !== saved.prefixHash ||
-                    record.offset <= Math.max(saved.scanOffset,
+                    record.recordStart < Math.max(saved.observedSize,
                         previous.anchor?.identity === record.identity ? previous.anchor.offset : 0))) continue;
                 if (!saved && previous?.anchor?.identity === record.identity &&
-                    record.offset <= previous.anchor.offset) continue;
+                    record.recordStart < previous.anchor.offset) continue;
                 marker = { fileIndex: i, ...record };
             }
         }
@@ -232,8 +232,8 @@ function advanceLogCheckpoint(capture, deployment, applied, previous, options = 
     catch { reasons.push('log-capture-incomplete'); }
     if (snapshotIncomplete && !reasons.includes('log-capture-incomplete')) reasons.push('log-capture-incomplete');
     if (duplicateIdentity) reasons.push('duplicate-log-identity');
-    const captureFailed = snapshotIncomplete || capture.unavailable?.some(name => /^(?:node-red\/|node-red-venus:)/.test(name)) ||
-        !files.some(file => file.name === 'node-red/current');
+    const unavailableLogCapture = capture.unavailable?.some(name => /^(?:node-red\/|node-red-venus:)/.test(name));
+    const captureFailed = snapshotIncomplete || unavailableLogCapture || !files.some(file => file.name === 'node-red/current');
     if (captureFailed && !reasons.includes('log-capture-incomplete')) reasons.push('log-capture-incomplete');
 
     const sameDeployment = old?.deployment === key;
@@ -298,7 +298,8 @@ function advanceLogCheckpoint(capture, deployment, applied, previous, options = 
         .map(item => /^(node-red\/(?:@[0-9a-f]{24}\.[su]|current)):/i.exec(item)?.[1])
         .filter(Boolean));
     if (sameDeployment) for (const saved of old.observed) {
-        if ((unreadableIdentities.has(saved.identity) || unavailableNames.has(saved.name)) &&
+        if ((unreadableIdentities.has(saved.identity) || unavailableNames.has(saved.name) ||
+            unavailableLogCapture && old.frontier?.identity === saved.identity) &&
             !observedIdentities.has(saved.identity)) {
             observed.push(saved);
             observedIdentities.add(saved.identity);
