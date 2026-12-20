@@ -2,7 +2,7 @@
 
 const crypto = require('node:crypto');
 
-const VERSION = 4;
+const VERSION = 5;
 const MAX_FILES = 256;
 const sha256 = value => crypto.createHash('sha256').update(value).digest('hex');
 const deploymentKey = deployment => `${deployment.sha}/${deployment.d}/${deployment.i}/${deployment.id}/${deployment.at}`;
@@ -84,8 +84,20 @@ function validCheckpoint(checkpoint, key) {
         typeof row.name === 'string' && logName.test(row.name) &&
         Number.isSafeInteger(row.offset) && row.offset > 0 && digest(row.recordHash);
     const validKey = value => typeof value === 'string' && /^[a-f0-9]{40}\/d#\d+\/i#\d+\/[1-9]\d*\/[1-9]\d*$/.test(value);
-    const expectedKeys = ['version', 'stream', 'deployment', 'broken', 'anchored', 'frontier', 'observed', 'counts', 'cursor', 'anchor'];
-    if (!checkpoint || !onlyKeys(checkpoint, expectedKeys) || checkpoint.version !== VERSION ||
+    const checkpointKeys = ['version', 'stream', 'deployment', 'broken', 'anchored', 'frontier', 'observed', 'counts', 'cursor', 'anchor'];
+    const legacy = checkpoint?.version === VERSION - 1;
+    const expectedKeys = legacy ? checkpointKeys : [...checkpointKeys, 'transition'];
+    const transition = row => onlyKeys(row, ['runtime', 'boundary', 'blocked']) &&
+        onlyKeys(row.runtime, ['sha', 'd', 'i']) && /^[a-f0-9]{40}$/.test(row.runtime.sha || '') &&
+        /^d#\d+$/.test(row.runtime.d || '') && /^i#\d+$/.test(row.runtime.i || '') &&
+        onlyKeys(row.boundary, ['observed', 'frontier']) && Array.isArray(row.boundary.observed) &&
+        row.boundary.observed.length <= MAX_FILES && row.boundary.observed.every(observation) &&
+        new Set(row.boundary.observed.map(file => file.identity)).size === row.boundary.observed.length &&
+        observation(row.boundary.frontier) && row.boundary.observed.some(file =>
+            file.identity === row.boundary.frontier.identity && file.name === row.boundary.frontier.name &&
+            file.observedSize === row.boundary.frontier.observedSize && file.prefixHash === row.boundary.frontier.prefixHash) &&
+        (row.blocked === null || reasons.has(row.blocked));
+    if (!checkpoint || !onlyKeys(checkpoint, expectedKeys) || ![VERSION, VERSION - 1].includes(checkpoint.version) ||
         checkpoint.stream !== 'node-red' || !validKey(checkpoint.deployment) || (key && checkpoint.deployment !== key) ||
         !(checkpoint.broken === null || reasons.has(checkpoint.broken)) || typeof checkpoint.anchored !== 'boolean' ||
         !Array.isArray(checkpoint.observed) || checkpoint.observed.length > MAX_FILES ||
@@ -95,7 +107,8 @@ function validCheckpoint(checkpoint, key) {
             Number.isSafeInteger(checkpoint.counts[name]) && checkpoint.counts[name] >= 0) ||
         !(checkpoint.cursor === null || cursor(checkpoint.cursor)) ||
         !(checkpoint.frontier === null || observation(checkpoint.frontier)) ||
-        !(checkpoint.anchor === undefined || anchor(checkpoint.anchor))) return false;
+        !(checkpoint.anchor === undefined || anchor(checkpoint.anchor)) ||
+        !(legacy || checkpoint.transition === null || transition(checkpoint.transition))) return false;
     if (checkpoint.frontier && !checkpoint.observed.some(file => file.identity === checkpoint.frontier.identity &&
         file.name === checkpoint.frontier.name && file.observedSize === checkpoint.frontier.observedSize &&
         file.prefixHash === checkpoint.frontier.prefixHash)) return false;
@@ -117,8 +130,8 @@ function completedRecords(file, from, to = file.completeSize) {
     return records;
 }
 
-function markerRecord(files, deploymentAt, previous) {
-    const min = deploymentAt - 15 * 60000, max = deploymentAt + 15 * 60000;
+function markerRecord(files, deploymentAt, previous, min = deploymentAt - 15 * 60000,
+    max = deploymentAt + 15 * 60000) {
     let marker = null;
     for (let i = 0; i < files.length; i++) {
         for (const record of completedRecords(files[i], 0)) {
@@ -140,8 +153,26 @@ function markerRecord(files, deploymentAt, previous) {
 
 function emptyCheckpoint(key, broken = null) {
     return { version: VERSION, stream: 'node-red', deployment: key, broken, anchored: false,
-        frontier: null, observed: [], cursor: null,
+        frontier: null, observed: [], cursor: null, transition: null,
         counts: { records: 0, errors: 0, warnings: 0, ignored: 0, known: 0 } };
+}
+
+function upgradeCheckpoint(checkpoint) {
+    const upgraded = structuredClone(checkpoint);
+    if (upgraded.version === VERSION - 1) {
+        upgraded.version = VERSION;
+        upgraded.transition = null;
+    }
+    return upgraded;
+}
+
+function revisionMatches(revision, applied) {
+    return revision?.sha === applied?.sha && revision?.d === applied?.d && revision?.i === applied?.i;
+}
+
+function validRevision(revision) {
+    return /^[a-f0-9]{40}$/.test(revision?.sha || '') && /^d#\d+$/.test(revision?.d || '') &&
+        /^i#\d+$/.test(revision?.i || '');
 }
 
 function countFaults(checkpoint, record, deploymentAt, captureAt, ignorePatterns) {
@@ -209,14 +240,16 @@ function advanceLogCheckpoint(capture, deployment, applied, previous, options = 
     const hasPrevious = options.checkpointPresent === true || old !== undefined && old !== null;
     if (hasPrevious && !validCheckpoint(old)) invalid = 'checkpoint-corrupt';
     const preserveBrokenCheckpoint = invalid === 'capture-failed' && validCheckpoint(old, key);
-    const previousForMarker = validCheckpoint(old) ? old : null;
+    const previousForMarker = validCheckpoint(old) ? upgradeCheckpoint(old) : null;
     if (invalid && !preserveBrokenCheckpoint) old = null;
     const foreign = old && old.deployment !== key;
     if (foreign && !trustedApply) {
         old = null;
         invalid = 'revision-change';
     }
-    if (foreign && trustedApply) old = null;
+    const recoveryCandidate = foreign && trustedApply && old?.transition &&
+        revisionMatches(old.transition.runtime, applied) ? old : null;
+    if (foreign && trustedApply && !recoveryCandidate) old = null;
 
     let files = [];
     let duplicateIdentity = false;
@@ -236,8 +269,58 @@ function advanceLogCheckpoint(capture, deployment, applied, previous, options = 
     const captureFailed = snapshotIncomplete || unavailableLogCapture || !files.some(file => file.name === 'node-red/current');
     if (captureFailed && !reasons.includes('log-capture-incomplete')) reasons.push('log-capture-incomplete');
 
+    const current = files.find(file => file.name === 'node-red/current');
+    const captureProblem = captureFailed ? 'log-capture-incomplete' : duplicateIdentity ? 'duplicate-log-identity' :
+        files.length > MAX_FILES ? 'file-limit' : null;
     const sameDeployment = old?.deployment === key;
-    let checkpoint = sameDeployment ? structuredClone(old) : emptyCheckpoint(key);
+    let pendingTransition = null;
+    const invalidTransitionReason = invalid === 'capture-failed' || invalid === 'revision-change' ? invalid : null;
+    if (sameDeployment && old.transition && !revisionMatches(old.transition.runtime, applied) &&
+        !trustedApply && validRevision(applied)) {
+        const continuity = checkContinuity(old, files);
+        pendingTransition = { runtime: { sha: applied.sha, d: applied.d, i: applied.i },
+            boundary: { observed: old.observed, frontier: old.frontier }, blocked: captureProblem || continuity || invalidTransitionReason };
+    } else if (sameDeployment && old.transition) {
+        const continuity = checkContinuity(old, files);
+        pendingTransition = { ...old.transition, blocked: old.transition.blocked || captureProblem || continuity ||
+            invalidTransitionReason || (!revisionMatches(old.transition.runtime, applied) ? 'revision-change' : null) };
+    } else if (sameDeployment && validRevision(applied) && old.frontier &&
+        [null, 'checkpoint-missing', 'deploy-marker-missing', 'revision-change'].includes(old.broken)) {
+        const continuity = checkContinuity(old, files);
+        const freshMarker = trustedApply && markerRecord(files, capture.at,
+            { observed: old.observed }, capture.at - 15 * 60000, capture.at);
+        if (!trustedApply || freshMarker) pendingTransition = {
+            runtime: { sha: applied.sha, d: applied.d, i: applied.i },
+            boundary: { observed: old.observed, frontier: old.frontier },
+            blocked: captureProblem || continuity || invalidTransitionReason
+        };
+    }
+
+    let recoveryMarker = null;
+    let recoveryFailure = null;
+    if (recoveryCandidate) {
+        const continuity = checkContinuity(recoveryCandidate, files);
+        recoveryFailure = recoveryCandidate.transition.blocked || captureProblem || continuity ||
+            (!revisionMatches(recoveryCandidate.transition.runtime, applied) ? 'revision-change' : null);
+        if (!recoveryFailure) {
+            recoveryMarker = markerRecord(files, deployment.at,
+                { observed: recoveryCandidate.transition.boundary.observed }, deployment.at, deployment.at + 15 * 60000);
+            if (!recoveryMarker) recoveryFailure = 'deploy-marker-missing';
+            else if (recoveryMarker.fileIndex < files.length - 2) recoveryFailure = 'unobserved-rotation';
+        }
+    }
+    const recovered = Boolean(recoveryCandidate && !invalid && !recoveryFailure && recoveryMarker);
+    if (recoveryCandidate && !recovered) reasons.push(recoveryFailure || 'revision-change');
+
+    let checkpoint = sameDeployment ? upgradeCheckpoint(old) : emptyCheckpoint(key,
+        recoveryCandidate && !recovered ? recoveryFailure || 'revision-change' : null);
+    if (sameDeployment) checkpoint.transition = pendingTransition;
+    if (recovered) {
+        checkpoint = emptyCheckpoint(key);
+        checkpoint.anchored = true;
+        checkpoint.anchor = { identity: recoveryMarker.identity, name: files[recoveryMarker.fileIndex].name,
+            offset: recoveryMarker.offset, recordHash: recoveryMarker.recordHash };
+    }
     if (invalid) {
         if (invalid === 'capture-failed' && sameDeployment) {
             checkpoint.broken = checkpoint.broken || 'capture-failed';
@@ -250,9 +333,8 @@ function advanceLogCheckpoint(capture, deployment, applied, previous, options = 
         reasons.push(checkpoint.broken);
     }
 
-    const current = files.find(file => file.name === 'node-red/current');
     let marker = null;
-    if (!checkpoint.anchored && !checkpoint.broken && trustedApply && current) {
+    if (!recovered && !checkpoint.anchored && !checkpoint.broken && trustedApply && current) {
         marker = markerRecord(files, deployment.at, previousForMarker);
         if (!marker) reasons.push('deploy-marker-missing');
         else if (marker.fileIndex < files.length - 2) reasons.push('unobserved-rotation');
@@ -263,12 +345,15 @@ function advanceLogCheckpoint(capture, deployment, applied, previous, options = 
         }
     } else if (!trustedApply) reasons.push('revision-change');
 
-    if (sameDeployment && checkpoint.anchored && !checkpoint.broken) {
+    if (sameDeployment && !pendingTransition && checkpoint.anchored && !checkpoint.broken) {
         const continuity = checkContinuity(checkpoint, files);
         if (continuity) reasons.push(continuity);
     }
 
-    const priorObservations = sameDeployment ? new Map(old.observed.map(file => [file.identity, file])) : new Map();
+    if (pendingTransition?.blocked) reasons.push(pendingTransition.blocked);
+    const priorObservations = recovered ?
+        new Map(recoveryCandidate.transition.boundary.observed.map(file => [file.identity, file])) :
+        sameDeployment ? new Map(old.observed.map(file => [file.identity, file])) : new Map();
     const seenRecords = new Set();
     for (const file of files) {
         const saved = priorObservations.get(file.identity);
@@ -337,7 +422,10 @@ function breakLogCheckpoint(checkpoint, reason, deployment, checkpointPresent = 
         if (validDeployment && checkpoint.deployment !== deploymentKey(deployment)) {
             return emptyCheckpoint(deploymentKey(deployment), reason);
         }
-        return { ...checkpoint, broken: checkpoint.broken || reason };
+        const transition = checkpoint.transition ? {
+            transition: { ...checkpoint.transition, blocked: checkpoint.transition.blocked || reason }
+        } : {};
+        return { ...checkpoint, ...transition, broken: checkpoint.broken || reason };
     }
     if (validDeployment) {
         return emptyCheckpoint(deploymentKey(deployment), checkpointPresent || checkpoint ? 'checkpoint-corrupt' : reason);

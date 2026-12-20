@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { advanceLogCheckpoint, MAX_FILES } = require('../tools/gx/log-checkpoint');
+const { advanceLogCheckpoint, breakLogCheckpoint, MAX_FILES } = require('../tools/gx/log-checkpoint');
 
 const MIN = 60000;
 const start = Date.UTC(2026, 11, 1);
@@ -221,6 +221,239 @@ test('a prior transport failure breaks continuity without discarding persisted f
     assert.equal(recovered.complete, false);
     assert.equal(recovered.checkpoint.counts.errors, 1);
     assert.equal(recovered.checkpoint.broken, 'capture-failed');
+});
+
+test('a verified apply replays post-boundary faults once after a consumed transition marker', () => {
+    const original = line(start, '[info] Started flows') + line(start + MIN, '[error] before transition');
+    const first = advance(capture([['node-red/current', 'dev:1', original]], start + 2 * MIN), null);
+    const nextDeployment = { id: 21, sha: 'b'.repeat(40), d: 'd#323', i: 'i#171', at: start + 10 * MIN };
+    const nextApplied = { sha: nextDeployment.sha, d: nextDeployment.d, i: nextDeployment.i };
+    const transition = original + line(nextDeployment.at + MIN, '[info] Started modified nodes') +
+        line(nextDeployment.at + 2 * MIN, '[error] transition fault');
+
+    const poll15 = advance(capture([['node-red/current', 'dev:1', transition]], nextDeployment.at + 15 * MIN),
+        first.checkpoint, deployment, nextApplied);
+    assert.equal(poll15.checkpoint.broken, 'revision-change');
+    const poll30Content = transition + line(nextDeployment.at + 29 * MIN, '[info] second pending poll');
+    const poll30 = advance(capture([['node-red/current', 'dev:1', poll30Content]], nextDeployment.at + 30 * MIN),
+        poll15.checkpoint, deployment, nextApplied);
+    assert.equal(poll30.checkpoint.broken, 'revision-change');
+
+    const finalContent = poll30Content + line(nextDeployment.at + 38 * MIN, '[info] apply artifact validated');
+    const recovered = advance(capture([['node-red/current', 'dev:1', finalContent]], nextDeployment.at + 39 * MIN),
+        poll30.checkpoint, nextDeployment, nextApplied);
+    assert.equal(recovered.complete, true);
+    assert.equal(recovered.checkpoint.deployment,
+        `${nextDeployment.sha}/${nextDeployment.d}/${nextDeployment.i}/${nextDeployment.id}/${nextDeployment.at}`);
+    assert.equal(recovered.checkpoint.counts.errors, 1);
+    assert.equal(recovered.records.length, 4);
+    assert.equal(advance(capture([['node-red/current', 'dev:1', finalContent]], nextDeployment.at + 39 * MIN),
+        recovered.checkpoint, nextDeployment, nextApplied).checkpoint.counts.errors, 1);
+});
+
+test('an unanchored checkpoint with a real frontier recovers at the next verified apply', () => {
+    const before = line(start - 30 * MIN, '[info] Started flows') +
+        line(start + MIN, '[error] prior deployment fault');
+    const first = advance(capture([['node-red/current', 'dev:1', before]], start + 2 * MIN), null);
+    assert.equal(first.checkpoint.anchored, false);
+    assert.equal(first.checkpoint.broken, 'deploy-marker-missing');
+    assert.ok(first.checkpoint.frontier);
+
+    const nextDeployment = { id: 21, sha: 'b'.repeat(40), d: 'd#323', i: 'i#171', at: start + 10 * MIN };
+    const nextApplied = { sha: nextDeployment.sha, d: nextDeployment.d, i: nextDeployment.i };
+    const afterTransition = before + line(nextDeployment.at + MIN, '[info] Started modified nodes') +
+        line(nextDeployment.at + 2 * MIN, '[error] new deployment fault');
+    const poll15 = advance(capture([['node-red/current', 'dev:1', afterTransition]], nextDeployment.at + 15 * MIN),
+        first.checkpoint, deployment, nextApplied);
+    assert.ok(poll15.checkpoint.transition);
+    const poll30 = advance(capture([['node-red/current', 'dev:1', afterTransition +
+        line(nextDeployment.at + 29 * MIN, '[info] pending poll')]], nextDeployment.at + 30 * MIN),
+    poll15.checkpoint, deployment, nextApplied);
+    const finalContent = afterTransition + line(nextDeployment.at + 29 * MIN, '[info] pending poll') +
+        line(nextDeployment.at + 38 * MIN, '[info] artifact validated');
+    const recovered = advance(capture([['node-red/current', 'dev:1', finalContent]], nextDeployment.at + 39 * MIN),
+        poll30.checkpoint, nextDeployment, nextApplied);
+    assert.equal(recovered.complete, true);
+    assert.equal(recovered.checkpoint.counts.errors, 1, 'new deployment counts do not inherit old checkpoint totals');
+});
+
+test('a transition marker retained in the rotated frontier can anchor recovery', () => {
+    const original = line(start, '[info] Started flows');
+    const first = advance(capture([['node-red/current', 'dev:1', original]], start + MIN), null);
+    const nextDeployment = { id: 21, sha: 'b'.repeat(40), d: 'd#323', i: 'i#171', at: start + 10 * MIN };
+    const nextApplied = { sha: nextDeployment.sha, d: nextDeployment.d, i: nextDeployment.i };
+    const rotated = rotatedName(nextDeployment.at + 15 * MIN);
+    const rotatedLogs = original + line(nextDeployment.at + MIN, '[info] Started modified nodes') +
+        line(nextDeployment.at + 2 * MIN, '[error] rotated transition fault');
+    const poll15 = advance(capture([[rotated, 'dev:1', rotatedLogs],
+        ['node-red/current', 'dev:2', line(nextDeployment.at + 14 * MIN, '[info] current after rotation')]],
+    nextDeployment.at + 15 * MIN), first.checkpoint, deployment, nextApplied);
+    const poll30 = advance(capture([[rotated, 'dev:1', rotatedLogs],
+        ['node-red/current', 'dev:2', line(nextDeployment.at + 14 * MIN, '[info] current after rotation') +
+            line(nextDeployment.at + 29 * MIN, '[info] pending poll')]], nextDeployment.at + 30 * MIN),
+    poll15.checkpoint, deployment, nextApplied);
+    const recovered = advance(capture([[rotated, 'dev:1', rotatedLogs],
+        ['node-red/current', 'dev:2', line(nextDeployment.at + 14 * MIN, '[info] current after rotation') +
+            line(nextDeployment.at + 29 * MIN, '[info] pending poll')]], nextDeployment.at + 39 * MIN),
+    poll30.checkpoint, nextDeployment, nextApplied);
+    assert.equal(recovered.complete, true);
+    assert.equal(recovered.checkpoint.counts.errors, 1);
+});
+
+test('an unanchored checkpoint-missing state recovers only from a fresh post-boundary marker', () => {
+    const before = line(start - 30 * MIN, '[info] Started flows');
+    const first = advance(capture([['node-red/current', 'dev:1', before]], start + 2 * MIN), null);
+    const old = { ...first.checkpoint, broken: 'checkpoint-missing' };
+    const nextDeployment = { id: 21, sha: 'b'.repeat(40), d: 'd#323', i: 'i#171', at: start + 10 * MIN };
+    const nextApplied = { sha: nextDeployment.sha, d: nextDeployment.d, i: nextDeployment.i };
+    const transition = before + line(nextDeployment.at + MIN, '[info] Started flows');
+    const pending = advance(capture([['node-red/current', 'dev:1', transition]], nextDeployment.at + 15 * MIN),
+        old, deployment, nextApplied);
+    const later = advance(capture([['node-red/current', 'dev:1', transition +
+        line(nextDeployment.at + 29 * MIN, '[info] second pending poll')]], nextDeployment.at + 30 * MIN),
+    pending.checkpoint, deployment, nextApplied);
+    const recovered = advance(capture([['node-red/current', 'dev:1', transition +
+        line(nextDeployment.at + 29 * MIN, '[info] second pending poll')]], nextDeployment.at + 39 * MIN),
+    later.checkpoint, nextDeployment, nextApplied);
+    assert.equal(recovered.complete, true);
+
+    const oldOnly = advance(capture([['node-red/current', 'dev:1', before]], nextDeployment.at + 39 * MIN),
+        old, nextDeployment, nextApplied);
+    assert.equal(oldOnly.complete, false);
+    assert.ok(oldOnly.reasons.includes('deploy-marker-missing'));
+});
+
+test('transport failure latches a pending transition against later recovery', () => {
+    const original = line(start, '[info] Started flows');
+    const first = advance(capture([['node-red/current', 'dev:1', original]], start + MIN), null);
+    const nextDeployment = { id: 21, sha: 'b'.repeat(40), d: 'd#323', i: 'i#171', at: start + 10 * MIN };
+    const nextApplied = { sha: nextDeployment.sha, d: nextDeployment.d, i: nextDeployment.i };
+    const transition = original + line(nextDeployment.at + MIN, '[info] Started modified nodes');
+    const pending = advance(capture([['node-red/current', 'dev:1', transition]], nextDeployment.at + 15 * MIN),
+        first.checkpoint, deployment, nextApplied);
+    const interrupted = breakLogCheckpoint(pending.checkpoint, 'capture-failed', deployment, true);
+    assert.equal(interrupted.transition.blocked, 'capture-failed');
+    const invalidated = advance(capture([['node-red/current', 'dev:1', transition +
+        line(nextDeployment.at + 20 * MIN, '[info] prior report failure')]], nextDeployment.at + 21 * MIN),
+    pending.checkpoint, deployment, nextApplied, { invalidCheckpoint: 'capture-failed' });
+    assert.equal(invalidated.checkpoint.transition.blocked, 'capture-failed');
+    const resumed = advance(capture([['node-red/current', 'dev:1', transition +
+        line(nextDeployment.at + 38 * MIN, '[info] artifact visible')]], nextDeployment.at + 39 * MIN),
+    interrupted, nextDeployment, nextApplied);
+    assert.equal(resumed.complete, false);
+    assert.ok(resumed.reasons.includes('capture-failed'));
+    assert.equal(breakLogCheckpoint(pending.checkpoint, 'revision-change', deployment, true)
+        .transition.blocked, 'revision-change');
+});
+
+test('a new live revision replaces an unrelated same-runtime transition boundary', () => {
+    const original = line(start, '[info] Started flows');
+    const first = advance(capture([['node-red/current', 'dev:1', original]], start + MIN), null);
+    const unrelatedRestart = original + line(start + 4 * MIN, '[info] Started modified nodes');
+    const preseeded = advance(capture([['node-red/current', 'dev:1', unrelatedRestart]], start + 5 * MIN),
+        first.checkpoint);
+    assert.equal(preseeded.checkpoint.transition.runtime.sha, deployment.sha);
+
+    const nextDeployment = { id: 21, sha: 'b'.repeat(40), d: 'd#323', i: 'i#171', at: start + 10 * MIN };
+    const nextApplied = { sha: nextDeployment.sha, d: nextDeployment.d, i: nextDeployment.i };
+    const changed = unrelatedRestart + line(nextDeployment.at + MIN, '[info] Started flows');
+    const poll15 = advance(capture([['node-red/current', 'dev:1', changed]], nextDeployment.at + 15 * MIN),
+        preseeded.checkpoint, deployment, nextApplied);
+    assert.equal(poll15.checkpoint.transition.runtime.sha, nextDeployment.sha);
+    assert.equal(poll15.checkpoint.transition.boundary.observed[0].observedSize,
+        Buffer.byteLength(unrelatedRestart));
+    const poll30Content = changed + line(nextDeployment.at + 29 * MIN, '[info] pending poll');
+    const poll30 = advance(capture([['node-red/current', 'dev:1', poll30Content]], nextDeployment.at + 30 * MIN),
+        poll15.checkpoint, deployment, nextApplied);
+    const recovered = advance(capture([['node-red/current', 'dev:1', poll30Content]], nextDeployment.at + 39 * MIN),
+        poll30.checkpoint, nextDeployment, nextApplied);
+    assert.equal(recovered.complete, true);
+});
+
+test('same-SHA reapply recovery requires a startup marker newer than the verified apply', () => {
+    const original = line(start, '[info] Started flows');
+    const first = advance(capture([['node-red/current', 'dev:1', original]], start + MIN), null);
+    const nextDeployment = { ...deployment, id: 21, at: start + 10 * MIN };
+    const nextApplied = { sha: nextDeployment.sha, d: nextDeployment.d, i: nextDeployment.i };
+    const content = original + line(start + 4 * MIN, '[info] Started modified nodes') +
+        line(nextDeployment.at + MIN, '[info] Started modified nodes');
+    const pending = advance(capture([['node-red/current', 'dev:1', content]], nextDeployment.at + 15 * MIN),
+        first.checkpoint);
+    const later = advance(capture([['node-red/current', 'dev:1', content +
+        line(nextDeployment.at + 29 * MIN, '[info] pending poll')]], nextDeployment.at + 30 * MIN), pending.checkpoint);
+    const finalContent = content + line(nextDeployment.at + 29 * MIN, '[info] pending poll');
+    const recovered = advance(capture([['node-red/current', 'dev:1', finalContent]], nextDeployment.at + 39 * MIN),
+        later.checkpoint, nextDeployment, nextApplied);
+    assert.equal(recovered.complete, true);
+
+    const noNewMarker = advance(capture([['node-red/current', 'dev:1', original]], nextDeployment.at + 39 * MIN),
+        first.checkpoint, nextDeployment, nextApplied);
+    assert.equal(noNewMarker.complete, false);
+    assert.ok(noNewMarker.reasons.includes('deploy-marker-missing'));
+});
+
+test('version 4 checkpoints migrate without losing their existing frontier', () => {
+    const original = line(start, '[info] Started flows');
+    const first = advance(capture([['node-red/current', 'dev:1', original]], start + MIN), null);
+    const legacy = { ...first.checkpoint, version: 4 };
+    delete legacy.transition;
+    const migrated = advance(capture([['node-red/current', 'dev:1', original +
+        line(start + 2 * MIN, '[info] after migration')]], start + 3 * MIN), legacy);
+    assert.equal(migrated.complete, true);
+    assert.equal(migrated.checkpoint.version, 5);
+    assert.equal(migrated.checkpoint.frontier.identity, 'dev:1');
+});
+
+test('transition recovery rejects consumed, stale, incomplete, missing-frontier and mismatched evidence', () => {
+    const original = line(start, '[info] Started flows') + line(start + MIN, '[info] old frontier');
+    const first = advance(capture([['node-red/current', 'dev:1', original]], start + 2 * MIN), null);
+    const nextDeployment = { id: 21, sha: 'b'.repeat(40), d: 'd#323', i: 'i#171', at: start + 10 * MIN };
+    const nextApplied = { sha: nextDeployment.sha, d: nextDeployment.d, i: nextDeployment.i };
+    const marker = line(nextDeployment.at + MIN, '[info] Started modified nodes');
+    const pending = advance(capture([['node-red/current', 'dev:1', original + marker]], nextDeployment.at + 15 * MIN),
+        first.checkpoint, deployment, nextApplied);
+    const broken = advance(capture([['node-red/current', 'dev:1', original + marker +
+        line(nextDeployment.at + 29 * MIN, '[info] pending poll')]], nextDeployment.at + 30 * MIN),
+    pending.checkpoint, deployment, nextApplied).checkpoint;
+    const pendingWithoutMarker = advance(capture([['node-red/current', 'dev:1', original +
+        line(nextDeployment.at + 14 * MIN, '[info] pending poll')]], nextDeployment.at + 15 * MIN),
+    first.checkpoint, deployment, nextApplied);
+    const brokenWithoutMarker = advance(capture([['node-red/current', 'dev:1', original +
+        line(nextDeployment.at + 14 * MIN, '[info] pending poll') +
+        line(nextDeployment.at + 29 * MIN, '[info] second pending poll')]], nextDeployment.at + 30 * MIN),
+    pendingWithoutMarker.checkpoint, deployment, nextApplied).checkpoint;
+
+    const check = (value, appliedRevision = nextApplied) => advance(value, broken, nextDeployment, appliedRevision);
+    const noFreshMarker = advance(capture([['node-red/current', 'dev:1', original +
+        line(nextDeployment.at + 14 * MIN, '[info] pending poll') +
+        line(nextDeployment.at + 29 * MIN, '[info] second pending poll') +
+        line(nextDeployment.at + 38 * MIN, '[info] no new start')]], nextDeployment.at + 39 * MIN),
+    brokenWithoutMarker, nextDeployment, nextApplied);
+    assert.equal(noFreshMarker.complete, false, 'the consumed old anchor cannot stand in for the new apply marker');
+    assert.ok(noFreshMarker.reasons.includes('deploy-marker-missing'), JSON.stringify(noFreshMarker.reasons));
+
+    const stale = advance(capture([['node-red/current', 'dev:1', original +
+        line(nextDeployment.at + 14 * MIN, '[info] pending poll') +
+        line(nextDeployment.at + 29 * MIN, '[info] second pending poll') +
+        line(nextDeployment.at - MIN, '[info] Started modified nodes')]], nextDeployment.at + 39 * MIN),
+    brokenWithoutMarker, nextDeployment, nextApplied);
+    assert.equal(stale.complete, false);
+    assert.ok(stale.reasons.includes('deploy-marker-missing'), JSON.stringify(stale.reasons));
+
+    const incompleteCapture = capture([['node-red/current', 'dev:1', original + marker]], nextDeployment.at + 39 * MIN,
+        ['node-red/@ffffffffffffffffffffffff.s: EIO']);
+    const incomplete = check(incompleteCapture);
+    assert.equal(incomplete.complete, false);
+    assert.ok(incomplete.reasons.includes('log-capture-incomplete'));
+
+    const missingFrontier = check(capture([['node-red/current', 'dev:2', original + marker]], nextDeployment.at + 39 * MIN));
+    assert.equal(missingFrontier.complete, false);
+    assert.ok(missingFrontier.reasons.includes('missing-file'));
+
+    const mismatched = check(capture([['node-red/current', 'dev:1', original + marker]], nextDeployment.at + 39 * MIN),
+        { ...nextApplied, sha: 'c'.repeat(40) });
+    assert.equal(mismatched.complete, false);
+    assert.ok(mismatched.reasons.includes('revision-change'));
 });
 
 test('a rotated marker without a readable current file is stored as valid but unanchored evidence', () => {
