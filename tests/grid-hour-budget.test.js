@@ -328,3 +328,72 @@ test('first-deploy defaults record measured import without replacing fixed setpo
     assert.equal(outputs[1].payload, 1950);
     assert.equal(outputs[2].payload, 9.5);
 });
+
+function withoutWindowOrder(plan) {
+    const { windowOrder, ...state } = plan;
+    return state;
+}
+
+test('hour-window flag stays OFF by default and ON expires only samples at or before the strict cutoff', () => {
+    const rows = Object.freeze([Object.freeze([0, 100]), Object.freeze([1, 200]),
+        Object.freeze([1, 300]), Object.freeze([2, 400])]);
+    const constants = { ...C, HOUR_BUDGET_LOAD_WINDOW_S: 2, HOUR_BUDGET_GRID_WINDOW_S: 2 };
+    const previous = Object.freeze({ ...planGridHour(null, input, C), second: 2, projectedAt: 2,
+        load: rows, grid: rows });
+    const nextInput = { ...input, second: 3, loadW: 500, measuredW: 600 };
+    const off = planGridHour(previous, nextInput, constants);
+    const on = planGridHour(previous, nextInput, constants, true);
+    assert.equal(previous.windowOrder, undefined);
+    assert.equal(off.windowOrder, undefined);
+    assert.equal(on.windowOrder, true);
+    assert.deepEqual(withoutWindowOrder(on), off);
+    assert.deepEqual(on.load, [[2, 400], [3, 500]]);
+    assert.deepEqual(on.grid, [[2, 400], [3, 600]]);
+    assert.equal(rows.length, 4);
+});
+
+test('ordered hourly windows skip the retained tail without mutating previous state', () => {
+    let reads = 0;
+    const load = Array.from({ length: 600 }, (_, i) => {
+        const row = [i, 800];
+        Object.defineProperty(row, '0', { get() { reads++; return i; } });
+        return Object.freeze(row);
+    });
+    const previous = Object.freeze({ ...planGridHour(null, input, C), second: 599, projectedAt: 599,
+        load: Object.freeze(load), grid: Object.freeze([[480, 250], [481, 300]]), windowOrder: true });
+    const plan = planGridHour(previous, { ...input, second: 600, measuredW: null }, C, true);
+    assert.ok(reads <= 2, 'only inspect the expired prefix and first retained sample');
+    assert.equal(plan.load.length, 600);
+    assert.equal(plan.load[0], load[1]);
+    assert.deepEqual(plan.load.at(-1), [600, 800]);
+    assert.deepEqual(plan.grid, [[481, 300]]);
+    assert.equal(previous.grid.length, 2);
+});
+
+test('restored out-of-order samples and clock rollback retain exact filter semantics', () => {
+    const restored = { ...planGridHour(null, input, C), second: 10, projectedAt: -Infinity,
+        load: [[1, 100], [4, 400], [2, 200]], grid: [[0, 50], [4, 500], [1, 150]], windowOrder: false };
+    for (const second of [5, 4, 11, 12]) {
+        const nextInput = { ...input, second, loadW: 700 + second, measuredW: 900 + second };
+        const expected = planGridHour(restored, nextInput, C);
+        const actual = planGridHour(restored, nextInput, C, true);
+        assert.deepEqual(withoutWindowOrder(actual), expected, `second ${second}`);
+        restored.second = second;
+        restored.load = actual.load;
+        restored.grid = actual.grid;
+        restored.projectedAt = actual.projectedAt;
+        restored.windowOrder = actual.windowOrder;
+    }
+});
+
+test('hour rollover preserves ordered sample state and matches the exact-filter planner', () => {
+    const oldPlan = planGridHour(null, { ...input, second: 3599 }, C, true);
+    const rolled = { ...oldPlan, second: -2, projectedAt: -Infinity, overSince: null,
+        load: oldPlan.load.map(([at, watts]) => [at - 3600, watts]),
+        grid: oldPlan.grid.map(([at, watts]) => [at - 3600, watts]) };
+    const nextInput = { ...input, second: 0, loadW: 1200, measuredW: 350 };
+    const expected = planGridHour(rolled, nextInput, C);
+    const actual = planGridHour(rolled, nextInput, C, true);
+    assert.deepEqual(withoutWindowOrder(actual), expected);
+    assert.equal(actual.windowOrder, true);
+});
