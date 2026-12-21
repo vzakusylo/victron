@@ -502,6 +502,81 @@ test('monitor distinguishes first install from lost continuity state and preserv
     }
 });
 
+test('monitor persists a transition boundary until the matching apply artifact arrives', t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gx-transition-state-test-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const config = { enabled: true, repo: 'example/example', sshHost: 'gx-test', stateDir: dir };
+    const next = { id: 21, at: at + HOUR, sha: 'b'.repeat(40), d: 'd#323', i: 'i#171' };
+    const updatedAt = new Date(next.at + HOUR).toISOString();
+    let capture = fixture();
+    let nextApplyReady = false;
+    const run = (tool, args) => {
+        if (tool === 'ssh') return gzipSync(JSON.stringify(capture));
+        assert.equal(tool, 'gh');
+        if (args[0] === 'api') return JSON.stringify([
+            { id: next.id, updated_at: updatedAt }, { id: deploy.id, updated_at: iso }
+        ]);
+        if (args[1] === 'view') {
+            const ready = Number(args[2]) !== next.id || nextApplyReady;
+            return JSON.stringify({ jobs: [{ name: 'deploy', conclusion: 'success', steps: [
+                { name: 'Monitor post-deploy health', conclusion: ready ? 'success' : 'skipped' }
+            ] }] });
+        }
+        if (args[1] === 'download') {
+            const id = Number(args[2]);
+            const isNext = id === next.id;
+            const artifact = isNext ? next : deploy;
+            const archive = args.at(-1);
+            f(path.join(archive, 'gx-deploy-public-summary.json'), { mode: 'apply', outcome: 'success',
+                commit: artifact.sha, repositoryVersion: { d: artifact.d, i: artifact.i } });
+            f(path.join(archive, 'gx-post-deploy-health.json'), { id: `${id}-1`, commit: artifact.sha,
+                version: artifact.d, startedAt: artifact.at, status: 'OK', finishedAt: artifact.at + HOUR });
+            return '';
+        }
+        throw new Error(`unexpected fake command: ${args.join(' ')}`);
+    };
+    const checkpointFile = path.join(dir, 'node-red-log-checkpoint.json');
+    const nodeLogLevel = result => result.report.checks.find(check => check.id === 'node-log').level;
+    assert.equal(nodeLogLevel(monitor('quick', config, run, capture.at)), 'PASS');
+    const boundarySize = Buffer.byteLength(Buffer.from(capture.files['node-red/current'], 'base64'));
+    let transitionLogs = Buffer.from(capture.files['node-red/current'], 'base64').toString() +
+        log(next.at + MIN, '[info] Started modified nodes') + log(next.at + 2 * MIN, '[info] new runtime');
+    const setCaptureAt = minute => {
+        capture = fixture();
+        capture.at = next.at + minute * MIN;
+        capture.runtime.identity.sha = next.sha;
+        capture.runtime.identity.label = 'd#323 Day / Night Grid Control [i#171]';
+        transitionLogs += log(capture.at - MIN, `[info] pending capture ${minute}`);
+        capture.files['node-red/current'] = encode(transitionLogs);
+        addLogMetadata(capture);
+    };
+
+    setCaptureAt(15);
+    monitor('quick', config, run, capture.at);
+    let checkpoint = JSON.parse(fs.readFileSync(checkpointFile, 'utf8'));
+    assert.equal(checkpoint.broken, 'revision-change');
+    assert.equal(checkpoint.transition.runtime.sha, next.sha);
+    assert.equal(checkpoint.transition.boundary.observed[0].observedSize, boundarySize);
+
+    setCaptureAt(30);
+    monitor('quick', config, run, capture.at);
+    checkpoint = JSON.parse(fs.readFileSync(checkpointFile, 'utf8'));
+    assert.equal(checkpoint.transition.boundary.observed[0].observedSize, boundarySize);
+
+    nextApplyReady = true;
+    setCaptureAt(39);
+    const recovered = monitor('quick', config, run, capture.at);
+    checkpoint = JSON.parse(fs.readFileSync(checkpointFile, 'utf8'));
+    assert.equal(checkpoint.deployment, `${next.sha}/${next.d}/${next.i}/${next.id}/${next.at}`);
+    assert.equal(checkpoint.broken, null);
+    assert.equal(checkpoint.transition, null);
+    assert.equal(nodeLogLevel(recovered), 'PASS');
+    const count = checkpoint.counts.records;
+    monitor('quick', config, run, capture.at);
+    assert.equal(JSON.parse(fs.readFileSync(checkpointFile, 'utf8')).counts.records, count,
+        'a repeated poll does not recount records already replayed during recovery');
+});
+
 test('node-log ignores configured error patterns as warnings only', () => {
     const tuya = '[error] [tuya-smart-device:SA1 power meter (heat pump)] site-specific diagnostic';
     const nodeLogIgnore = ['tuya-smart-device:SA1 power meter \\(heat pump\\)'];

@@ -1,5 +1,5 @@
 {
-  "i": 199,
+  "i": 200,
   "changes": [
     {
       "i": 1,
@@ -1194,6 +1194,12 @@
       "date": "2026-12-20",
       "pr": null,
       "what": "Add gated hourly window optimization"
+    },
+    {
+      "i": 200,
+      "date": "2026-12-20",
+      "pr": null,
+      "what": "Recover verifier checkpoint across apply artifact lag"
     }
   ]
 }
