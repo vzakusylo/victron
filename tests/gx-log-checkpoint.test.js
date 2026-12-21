@@ -300,6 +300,165 @@ test('a transition marker retained in the rotated frontier can anchor recovery',
     assert.equal(recovered.checkpoint.counts.errors, 1);
 });
 
+test('a fresh marker survives fully witnessed rotations during pending recovery', () => {
+    const nextDeployment = { ...deployment, sha: 'b'.repeat(40), id: 21, at: start + 60 * MIN };
+    const nextApplied = { ...applied, sha: nextDeployment.sha };
+    const header = line(start, '[info] Started flows');
+    const logs = [header + line(nextDeployment.at + MIN, '[info] Started modified nodes') +
+        line(nextDeployment.at + 3 * MIN, '[error] witnessed-rotation fault'),
+    line(nextDeployment.at + 15 * MIN, '[error] second witnessed-rotation fault') +
+        line(nextDeployment.at + 18 * MIN, '[info] B'), line(nextDeployment.at + 35 * MIN, '[info] C'),
+    line(nextDeployment.at + 53 * MIN, '[info] D')];
+    const entries = lastIndex => logs.slice(0, lastIndex + 1).map((content, index) => [
+        index === lastIndex ? 'node-red/current' : rotatedName(nextDeployment.at + (8 + index * 21) * MIN),
+        `dev:${index + 1}`, content
+    ]);
+
+    let checkpoint = anchored(header).checkpoint;
+    for (const [minute, lastIndex] of [[12, 1], [27, 1], [42, 2], [57, 3]]) {
+        const poll = advance(capture(entries(lastIndex), nextDeployment.at + minute * MIN), checkpoint,
+            deployment, nextApplied);
+        assert.equal(poll.checkpoint.transition.blocked, null, `continuity at +${minute} minutes`);
+        checkpoint = poll.checkpoint;
+    }
+
+    const finalCapture = capture(entries(3), nextDeployment.at + 63 * MIN);
+    const recovered = advance(finalCapture, checkpoint, nextDeployment, nextApplied);
+    assert.equal(recovered.complete, true);
+    assert.equal(recovered.checkpoint.counts.errors, 2);
+    assert.equal(advance(finalCapture, recovered.checkpoint, nextDeployment, nextApplied)
+        .checkpoint.counts.errors, 2, 'both retained faults are counted once');
+
+    const priorGap = { ...anchored(header).checkpoint, broken: 'unobserved-rotation' };
+    const sameDeployment = advance(capture([['node-red/current', 'dev:1', header]], start + 3 * MIN), priorGap);
+    assert.equal(sameDeployment.complete, false);
+    assert.equal(sameDeployment.checkpoint.broken, 'unobserved-rotation');
+    checkpoint = sameDeployment.checkpoint;
+    for (const [minute, lastIndex] of [[12, 1], [27, 1], [42, 2], [57, 3]]) {
+        checkpoint = advance(capture(entries(lastIndex), nextDeployment.at + minute * MIN), checkpoint,
+            deployment, nextApplied).checkpoint;
+    }
+    const recoveredAfterPriorGap = advance(finalCapture, checkpoint, nextDeployment, nextApplied);
+    assert.equal(recoveredAfterPriorGap.complete, true);
+    assert.equal(recoveredAfterPriorGap.checkpoint.counts.errors, 2);
+});
+
+test('a missed rotation or a disappeared marker blocks old-file recovery', () => {
+    const nextDeployment = { ...deployment, sha: 'b'.repeat(40), id: 21, at: start + 60 * MIN };
+    const nextApplied = { ...applied, sha: nextDeployment.sha };
+    const header = line(start, '[info] Started flows');
+    const logs = [header + line(nextDeployment.at + MIN, '[info] Started modified nodes') +
+        line(nextDeployment.at + 3 * MIN, '[error] fault A'),
+    line(nextDeployment.at + 15 * MIN, '[error] fault B'), line(nextDeployment.at + 35 * MIN, '[info] C'),
+        line(nextDeployment.at + 53 * MIN, '[info] D')];
+    const entries = (lastIndex, omitted = []) => logs.map((content, index) => [
+        index === lastIndex ? 'node-red/current' : rotatedName(nextDeployment.at + (8 + index * 21) * MIN),
+        `dev:${index + 1}`, content
+    ]).filter((_, index) => index <= lastIndex && !omitted.includes(index));
+
+    let checkpoint = anchored(header).checkpoint;
+    for (const [minute, lastIndex] of [[12, 1], [27, 1], [57, 3]]) {
+        checkpoint = advance(capture(entries(lastIndex), nextDeployment.at + minute * MIN), checkpoint,
+            deployment, nextApplied).checkpoint;
+    }
+    const missed = advance(capture(entries(3), nextDeployment.at + 63 * MIN), checkpoint,
+        nextDeployment, nextApplied);
+    assert.equal(missed.complete, false);
+    assert.ok(missed.reasons.includes('unobserved-rotation'));
+
+    checkpoint = anchored(header).checkpoint;
+    for (const [minute, lastIndex] of [[12, 1], [27, 1], [42, 2], [57, 3]]) {
+        checkpoint = advance(capture(entries(lastIndex), nextDeployment.at + minute * MIN), checkpoint,
+            deployment, nextApplied).checkpoint;
+    }
+    const markerLost = advance(capture(entries(3, [0]), nextDeployment.at + 63 * MIN), checkpoint,
+        nextDeployment, nextApplied);
+    assert.equal(markerLost.complete, false);
+    assert.ok(markerLost.reasons.includes('deploy-marker-missing'));
+
+    checkpoint = anchored(header).checkpoint;
+    for (const [minute, lastIndex] of [[12, 1], [27, 1], [42, 2], [57, 3]]) {
+        checkpoint = advance(capture(entries(lastIndex), nextDeployment.at + minute * MIN), checkpoint,
+            deployment, nextApplied).checkpoint;
+    }
+    const missingIntermediate = advance(capture(entries(3, [1]), nextDeployment.at + 63 * MIN), checkpoint,
+        nextDeployment, nextApplied);
+    assert.equal(missingIntermediate.complete, false);
+    assert.ok(missingIntermediate.reasons.includes('missing-file'));
+    assert.equal(missingIntermediate.checkpoint.counts.errors, 1,
+        'the missing rotated file cannot be silently omitted from a passing proof');
+});
+
+test('a missing intermediate rotation stays latched if it returns before the verified apply', () => {
+    const nextDeployment = { ...deployment, sha: 'b'.repeat(40), id: 21, at: start + 4 * MIN };
+    const nextApplied = { ...applied, sha: nextDeployment.sha };
+    const header = line(start, '[info] Started flows');
+    const rotatedA = rotatedName(start + 7 * MIN);
+    const rotatedB = rotatedName(start + 8 * MIN);
+    const marker = line(nextDeployment.at + MIN, '[info] Started modified nodes');
+    const a = header + marker + line(nextDeployment.at + 2 * MIN, '[error] fault A');
+    const b = line(nextDeployment.at + 3 * MIN, '[error] fault B');
+    const c = line(nextDeployment.at + 5 * MIN, '[info] C');
+    const laterMarker = line(nextDeployment.at + 7 * MIN, '[info] Started modified nodes');
+    let checkpoint = anchored(header).checkpoint;
+    const firstPoll = advance(capture([['node-red/current', 'dev:1', a]], start + 6 * MIN), checkpoint,
+        deployment, nextApplied);
+    checkpoint = firstPoll.checkpoint;
+    const secondPoll = advance(capture([[rotatedA, 'dev:1', a], ['node-red/current', 'dev:2', b]],
+        start + 7 * MIN), checkpoint, deployment, nextApplied);
+    checkpoint = secondPoll.checkpoint;
+    const thirdPoll = advance(capture([[rotatedA, 'dev:1', a], [rotatedB, 'dev:2', b],
+        ['node-red/current', 'dev:3', c]], start + 8 * MIN), checkpoint, deployment, nextApplied);
+    checkpoint = thirdPoll.checkpoint;
+    const gap = advance(capture([[rotatedA, 'dev:1', a], ['node-red/current', 'dev:3', c]],
+        start + 9 * MIN), checkpoint, deployment, nextApplied);
+    assert.equal(gap.checkpoint.transition.blocked, 'missing-file');
+    const returned = advance(capture([[rotatedA, 'dev:1', a], [rotatedB, 'dev:2', b],
+        ['node-red/current', 'dev:3', c]], start + 10 * MIN), gap.checkpoint, deployment, nextApplied);
+    assert.equal(returned.checkpoint.transition.blocked, 'missing-file');
+
+    const result = advance(capture([[rotatedA, 'dev:1', a], [rotatedB, 'dev:2', b],
+        ['node-red/current', 'dev:3', c + laterMarker]], start + 12 * MIN), returned.checkpoint,
+    nextDeployment, nextApplied);
+    assert.equal(result.complete, false);
+    assert.ok(result.reasons.includes('missing-file'));
+});
+
+test('a marker in an older rotation still needs pending continuity proof', () => {
+    const header = line(start, '[info] Started flows');
+    const first = anchored(header);
+    const nextDeployment = { ...deployment, sha: 'b'.repeat(40), id: 21, at: start + 10 * MIN };
+    const nextApplied = { ...applied, sha: nextDeployment.sha };
+    const entries = [header + line(nextDeployment.at + MIN, '[info] Started modified nodes'),
+        line(nextDeployment.at + 12 * MIN, '[info] B'), line(nextDeployment.at + 20 * MIN, '[info] C'),
+        line(nextDeployment.at + 28 * MIN, '[info] D')].map((content, index) => [
+        index === 3 ? 'node-red/current' : rotatedName(nextDeployment.at + (8 + index * 8) * MIN),
+        `dev:${index + 1}`, content
+    ]);
+    const result = advance(capture(entries, nextDeployment.at + 30 * MIN), first.checkpoint,
+        nextDeployment, nextApplied);
+    assert.equal(result.complete, false);
+    assert.ok(result.reasons.includes('unobserved-rotation'));
+});
+
+test('unrelated older log aging before the transition frontier does not break recovery', () => {
+    const older = rotatedName(start - MIN);
+    const header = line(start, '[info] Started flows');
+    const first = advance(capture([[older, 'dev:0', line(start - MIN, '[info] prior log')],
+        ['node-red/current', 'dev:1', header]], start + MIN), null);
+    const nextDeployment = { ...deployment, sha: 'b'.repeat(40), id: 21, at: start + 5 * MIN };
+    const nextApplied = { ...applied, sha: nextDeployment.sha };
+    const fresh = header + line(nextDeployment.at + MIN, '[info] Started modified nodes') +
+        line(nextDeployment.at + 2 * MIN, '[error] post-apply fault');
+    const pending = advance(capture([['node-red/current', 'dev:1', fresh]], nextDeployment.at + 3 * MIN),
+        first.checkpoint, deployment, nextApplied);
+    assert.equal(pending.checkpoint.transition.blocked, null);
+    const recovered = advance(capture([['node-red/current', 'dev:1', fresh]], nextDeployment.at + 4 * MIN),
+        pending.checkpoint, nextDeployment, nextApplied);
+    assert.equal(recovered.complete, true);
+    assert.equal(recovered.checkpoint.counts.errors, 1);
+});
+
 test('an unanchored checkpoint-missing state recovers only from a fresh post-boundary marker', () => {
     const before = line(start - 30 * MIN, '[info] Started flows');
     const first = advance(capture([['node-red/current', 'dev:1', before]], start + 2 * MIN), null);
