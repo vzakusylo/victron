@@ -346,6 +346,65 @@ test('transport failure latches a pending transition against later recovery', ()
         .transition.blocked, 'revision-change');
 });
 
+test('a fresh same-SHA apply marker can reanchor after a failed pending transition', () => {
+    const original = line(start, '[info] Started flows');
+    const first = advance(capture([['node-red/current', 'dev:1', original]], start + MIN), null);
+    const unrelatedRestart = original + line(start + 4 * MIN, '[info] Started modified nodes');
+    const pending = advance(capture([['node-red/current', 'dev:1', unrelatedRestart]], start + 5 * MIN),
+        first.checkpoint);
+    const interrupted = breakLogCheckpoint(pending.checkpoint, 'capture-failed', deployment, true);
+    const nextDeployment = { ...deployment, id: 21, at: start + 10 * MIN };
+    const freshContent = unrelatedRestart + line(nextDeployment.at + MIN, '[info] Started modified nodes') +
+        line(nextDeployment.at + 2 * MIN, '[error] fresh deployment fault');
+    const recovered = advance(capture([['node-red/current', 'dev:1', freshContent]], nextDeployment.at + 3 * MIN),
+        interrupted, nextDeployment, applied);
+    assert.equal(recovered.complete, true);
+    assert.equal(recovered.checkpoint.counts.errors, 1);
+});
+
+test('a fresh same-SHA anchor cannot reuse an old marker or bytes already observed during recovery', () => {
+    const original = line(start, '[info] Started flows');
+    const first = advance(capture([['node-red/current', 'dev:1', original]], start + MIN), null);
+    const unrelatedRestart = original + line(start + 4 * MIN, '[info] Started modified nodes');
+    const pending = advance(capture([['node-red/current', 'dev:1', unrelatedRestart]], start + 5 * MIN),
+        first.checkpoint);
+    const interrupted = breakLogCheckpoint(pending.checkpoint, 'capture-failed', deployment, true);
+    const nextDeployment = { ...deployment, id: 21, at: start + 10 * MIN };
+    const freshMarker = line(nextDeployment.at + MIN, '[info] Started modified nodes');
+    const observedMarker = advance(capture([['node-red/current', 'dev:1', unrelatedRestart + freshMarker]],
+        nextDeployment.at + 2 * MIN), interrupted);
+    const consumed = advance(capture([['node-red/current', 'dev:1', unrelatedRestart + freshMarker]],
+        nextDeployment.at + 3 * MIN), observedMarker.checkpoint, nextDeployment, applied);
+    assert.equal(consumed.complete, false);
+    assert.ok(consumed.reasons.includes('capture-failed'));
+
+    const oldMarkerOnly = advance(capture([['node-red/current', 'dev:1', unrelatedRestart]],
+        nextDeployment.at + 3 * MIN), interrupted, nextDeployment, applied);
+    assert.equal(oldMarkerOnly.complete, false);
+    assert.ok(oldMarkerOnly.reasons.includes('capture-failed'));
+});
+
+test('a fresh same-SHA fallback anchor still requires a complete capture and current continuity', () => {
+    const original = line(start, '[info] Started flows');
+    const first = advance(capture([['node-red/current', 'dev:1', original]], start + MIN), null);
+    const unrelatedRestart = original + line(start + 4 * MIN, '[info] Started modified nodes');
+    const pending = advance(capture([['node-red/current', 'dev:1', unrelatedRestart]], start + 5 * MIN),
+        first.checkpoint);
+    const interrupted = breakLogCheckpoint(pending.checkpoint, 'capture-failed', deployment, true);
+    const nextDeployment = { ...deployment, id: 21, at: start + 10 * MIN };
+    const freshContent = unrelatedRestart + line(nextDeployment.at + MIN, '[info] Started modified nodes');
+    const incompleteCapture = capture([['node-red/current', 'dev:1', freshContent]], nextDeployment.at + 2 * MIN,
+        ['node-red/@ffffffffffffffffffffffff.s: EIO']);
+    const incomplete = advance(incompleteCapture, interrupted, nextDeployment, applied);
+    assert.equal(incomplete.complete, false);
+    assert.ok(incomplete.reasons.includes('log-capture-incomplete'));
+
+    const discontinuous = advance(capture([['node-red/current', 'dev:2', freshContent]], nextDeployment.at + 2 * MIN),
+        interrupted, nextDeployment, applied);
+    assert.equal(discontinuous.complete, false);
+    assert.ok(discontinuous.reasons.includes('missing-file'));
+});
+
 test('a new live revision replaces an unrelated same-runtime transition boundary', () => {
     const original = line(start, '[info] Started flows');
     const first = advance(capture([['node-red/current', 'dev:1', original]], start + MIN), null);

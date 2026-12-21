@@ -298,15 +298,26 @@ function advanceLogCheckpoint(capture, deployment, applied, previous, options = 
 
     let recoveryMarker = null;
     let recoveryFailure = null;
+    let recoveredFromLatestBoundary = false;
     if (recoveryCandidate) {
         const continuity = checkContinuity(recoveryCandidate, files);
-        recoveryFailure = recoveryCandidate.transition.blocked || captureProblem || continuity ||
-            (!revisionMatches(recoveryCandidate.transition.runtime, applied) ? 'revision-change' : null);
+        recoveryFailure = captureProblem || continuity ||
+            (!revisionMatches(recoveryCandidate.transition.runtime, applied) ? 'revision-change' : null) ||
+            recoveryCandidate.transition.blocked;
         if (!recoveryFailure) {
             recoveryMarker = markerRecord(files, deployment.at,
                 { observed: recoveryCandidate.transition.boundary.observed }, deployment.at, deployment.at + 15 * 60000);
             if (!recoveryMarker) recoveryFailure = 'deploy-marker-missing';
             else if (recoveryMarker.fileIndex < files.length - 2) recoveryFailure = 'unobserved-rotation';
+        }
+        if (recoveryFailure && !invalid && !captureProblem && !continuity && current) {
+            const freshMarker = markerRecord(files, deployment.at, previousForMarker,
+                deployment.at, deployment.at + 15 * 60000);
+            if (freshMarker && freshMarker.fileIndex >= files.length - 2) {
+                recoveryMarker = freshMarker;
+                recoveryFailure = null;
+                recoveredFromLatestBoundary = true;
+            }
         }
     }
     const recovered = Boolean(recoveryCandidate && !invalid && !recoveryFailure && recoveryMarker);
@@ -351,7 +362,7 @@ function advanceLogCheckpoint(capture, deployment, applied, previous, options = 
     }
 
     if (pendingTransition?.blocked) reasons.push(pendingTransition.blocked);
-    const priorObservations = recovered ?
+    const priorObservations = recovered && !recoveredFromLatestBoundary ?
         new Map(recoveryCandidate.transition.boundary.observed.map(file => [file.identity, file])) :
         sameDeployment ? new Map(old.observed.map(file => [file.identity, file])) : new Map();
     const seenRecords = new Set();
