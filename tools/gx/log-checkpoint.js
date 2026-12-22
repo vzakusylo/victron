@@ -192,7 +192,7 @@ function countFaults(checkpoint, record, deploymentAt, captureAt, ignorePatterns
     if (/\[warn\]/i.test(record.line)) checkpoint.counts.warnings++;
 }
 
-function checkContinuity(checkpoint, files) {
+function checkContinuity(checkpoint, files, chainStartIdentity) {
     if (!checkpoint.frontier) return 'missing-file';
     const previous = new Map(checkpoint.observed.map(file => [file.identity, file]));
     const current = new Map(files.map(file => [file.identity, file]));
@@ -222,6 +222,20 @@ function checkContinuity(checkpoint, files) {
     }
     const unexpectedRotation = files.some(file => rotatedName.test(file.name) && !previous.has(file.identity));
     if (unexpectedRotation) return 'unobserved-rotation';
+    if (chainStartIdentity) {
+        const startIndex = Math.max(0, checkpoint.observed.findIndex(file => file.identity === chainStartIdentity));
+        const positions = new Map(files.map((file, index) => [file.identity, index]));
+        const retained = checkpoint.observed.map((file, index) => ({ index, position: positions.get(file.identity) }))
+            .filter(item => item.index >= startIndex && item.position !== undefined);
+        if (retained.length) {
+            for (let index = retained[0].index; index <= retained.at(-1).index; index++) {
+                if (!positions.has(checkpoint.observed[index].identity)) return 'missing-file';
+            }
+            for (let index = 1; index < retained.length; index++) {
+                if (retained[index].position <= retained[index - 1].position) return 'truncated-or-replaced';
+            }
+        }
+    }
     if (!['node-red/current'].includes(frontier.name) && !rotatedName.test(frontier.name)) return 'missing-file';
     return null;
 }
@@ -277,16 +291,16 @@ function advanceLogCheckpoint(capture, deployment, applied, previous, options = 
     const invalidTransitionReason = invalid === 'capture-failed' || invalid === 'revision-change' ? invalid : null;
     if (sameDeployment && old.transition && !revisionMatches(old.transition.runtime, applied) &&
         !trustedApply && validRevision(applied)) {
-        const continuity = checkContinuity(old, files);
+        const continuity = checkContinuity(old, files, old.frontier?.identity);
         pendingTransition = { runtime: { sha: applied.sha, d: applied.d, i: applied.i },
             boundary: { observed: old.observed, frontier: old.frontier }, blocked: captureProblem || continuity || invalidTransitionReason };
     } else if (sameDeployment && old.transition) {
-        const continuity = checkContinuity(old, files);
+        const continuity = checkContinuity(old, files, old.transition.boundary.frontier.identity);
         pendingTransition = { ...old.transition, blocked: old.transition.blocked || captureProblem || continuity ||
             invalidTransitionReason || (!revisionMatches(old.transition.runtime, applied) ? 'revision-change' : null) };
     } else if (sameDeployment && validRevision(applied) && old.frontier &&
-        [null, 'checkpoint-missing', 'deploy-marker-missing', 'revision-change'].includes(old.broken)) {
-        const continuity = checkContinuity(old, files);
+        [null, 'checkpoint-missing', 'deploy-marker-missing', 'revision-change', 'unobserved-rotation'].includes(old.broken)) {
+        const continuity = checkContinuity(old, files, old.frontier.identity);
         const freshMarker = trustedApply && markerRecord(files, capture.at,
             { observed: old.observed }, capture.at - 15 * 60000, capture.at);
         if (!trustedApply || freshMarker) pendingTransition = {
@@ -300,7 +314,8 @@ function advanceLogCheckpoint(capture, deployment, applied, previous, options = 
     let recoveryFailure = null;
     let recoveredFromLatestBoundary = false;
     if (recoveryCandidate) {
-        const continuity = checkContinuity(recoveryCandidate, files);
+        const continuity = checkContinuity(recoveryCandidate, files,
+            recoveryCandidate.transition.boundary.frontier.identity);
         recoveryFailure = captureProblem || continuity ||
             (!revisionMatches(recoveryCandidate.transition.runtime, applied) ? 'revision-change' : null) ||
             recoveryCandidate.transition.blocked;
@@ -308,9 +323,11 @@ function advanceLogCheckpoint(capture, deployment, applied, previous, options = 
             recoveryMarker = markerRecord(files, deployment.at,
                 { observed: recoveryCandidate.transition.boundary.observed }, deployment.at, deployment.at + 15 * 60000);
             if (!recoveryMarker) recoveryFailure = 'deploy-marker-missing';
-            else if (recoveryMarker.fileIndex < files.length - 2) recoveryFailure = 'unobserved-rotation';
         }
-        if (recoveryFailure && !invalid && !captureProblem && !continuity && current) {
+        const captureOnlyBlock = ['capture-failed', 'log-capture-incomplete']
+            .includes(recoveryCandidate.transition.blocked);
+        if (recoveryFailure && (!recoveryCandidate.transition.blocked || captureOnlyBlock) &&
+            !invalid && !captureProblem && !continuity && current) {
             const freshMarker = markerRecord(files, deployment.at, previousForMarker,
                 deployment.at, deployment.at + 15 * 60000);
             if (freshMarker && freshMarker.fileIndex >= files.length - 2) {
