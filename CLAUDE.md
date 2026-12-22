@@ -95,7 +95,8 @@ node tools/test-gx/run-scenarios.js --file heating-review.yml   # scenarios of o
 For hands-on work on the GX, its network or connected devices, record each action in the private task log in the same
 session: what was connected to what, why, the exact terminal commands, measurements (including failed ones), the result
 and how to undo it. Save reusable commands as scripts next to the log and update the task status. This repository is
-public: never put addresses, network names, passwords, tokens or raw captures here.
+public: never put addresses, network names, passwords, tokens or raw captures here. Addresses and secrets that the
+work needs may be recorded in the private repository only.
 
 ## Agents
 
