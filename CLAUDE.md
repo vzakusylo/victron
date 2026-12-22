@@ -90,6 +90,13 @@ node tools/test-gx/run-scenarios.js --file heating-review.yml   # scenarios of o
     bump `i#`. `sync` still changes only `d#`. If a concurrent bump lands, merge master, keep its ledger history,
     and regenerate your single bump.
 
+## Record every action
+
+For hands-on work on the GX, its network or connected devices, record each action in the private task log in the same
+session: what was connected to what, why, the exact terminal commands, measurements (including failed ones), the result
+and how to undo it. Save reusable commands as scripts next to the log and update the task status. This repository is
+public: never put addresses, network names, passwords, tokens or raw captures here.
+
 ## Agents
 
 Claude plans, reviews and may implement when the owner asks; GitHub Copilot CLI implements from a brief file.
