@@ -377,7 +377,8 @@ and samples every five minutes. It ends as soon as every check has stayed at the
 for 15 minutes without another flow restart, or immediately on FAIL. The monitor is capped at an hour; a check still waiting at the
 deadline is a failure. Dry runs, no-ops, and applies that did not verify the target are
 not monitored. [`config/health-checks.json`](../config/health-checks.json) defines the sources, conditions,
-severity, thresholds, and per-restart grace. The curve check skips DHW and defrost/recovery and accepts an
+severity, thresholds, and per-restart grace. The tick check accepts a fresh `dhwView` while the DHW controller
+is Off, because the DHW tick time is not updated then. The curve check skips DHW and defrost/recovery and accepts an
 intentional heating override only when both reported coefficients match the controller's command.
 A separate check compares the actual pump and owner targets at the current outdoor average against
 the controller's configured total curve rise, even if the override was acknowledged.

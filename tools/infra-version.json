@@ -1,5 +1,5 @@
 {
-  "i": 203,
+  "i": 204,
   "changes": [
     {
       "i": 1,
@@ -1218,6 +1218,12 @@
       "date": "2026-12-22",
       "pr": null,
       "what": "Allow addresses and secrets in the private action log only"
+    },
+    {
+      "i": 204,
+      "date": "2026-12-22",
+      "pr": null,
+      "what": "Post-deploy tick check accepts DHW controller Off"
     }
   ]
 }

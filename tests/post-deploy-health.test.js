@@ -31,10 +31,31 @@ function check(id, values, state = {}, previous) {
 
 test('tick freshness requires a post-restart tick and becomes a failure after grace', () => {
     const restartedAt = now - MIN;
-    assert.equal(check('tick', [now - 1000], { restartedAt }).level, 'OK');
-    assert.equal(check('tick', [restartedAt - 1], { restartedAt }).level, 'WAIT');
-    assert.equal(check('tick', [now - 2 * MIN - 1]).level, 'FAIL');
-    assert.equal(check('tick', [now + 1]).level, 'FAIL');
+    assert.equal(check('tick', [{ tickAt: now - 1000 }, view], { restartedAt }).level, 'OK');
+    assert.equal(check('tick', [{ tickAt: restartedAt - 1 }, view], { restartedAt }).level, 'WAIT');
+    assert.equal(check('tick', [{ tickAt: now - 2 * MIN - 1 }, view]).level, 'FAIL');
+    assert.equal(check('tick', [{ tickAt: now + 1 }, view]).level, 'FAIL');
+});
+
+test('tick accepts a fresh view only while the DHW controller is Off', () => {
+    const stale = { tickAt: startedAt - 60 * MIN };
+    const off = { ...view, mode: 'off' };
+    for (const dhw of [stale, {}]) assert.equal(check('tick', [dhw, off]).level, 'OK');
+    for (const mode of ['live', 'dry', undefined]) assert.equal(check('tick', [stale, { ...view, mode }]).level, 'FAIL');
+    for (const at of [now - 2 * MIN - 1, now + 1, undefined]) assert.equal(check('tick', [stale, { ...off, at }]).level, 'FAIL');
+    assert.equal(check('tick', [stale, { ...off, at: now - MIN - 1 }], { restartedAt: now - MIN }).level, 'WAIT');
+    assert.equal(check('tick', [stale, undefined]).level, 'FAIL');
+});
+
+test('tick check matches the heat pump node: DHW Off publishes a view without stamping tickAt', () => {
+    const node = loadNode('40 Heat pump automations.js');
+    node.run({ topic: 'load', payload: '{}' }, { now });
+    node.run({ topic: 'tick' }, { now });
+    const dhw = node.context.get('dhw'), published = node.flow.get('dhwView');
+    assert.equal(published.mode, 'off');
+    assert.equal(published.at, now);
+    assert.equal(dhw.tickAt, undefined);
+    assert.equal(check('tick', [dhw, published]).level, 'OK');
 });
 
 test('outdoor recovery accepts freezing temperatures and fails at the configured grace boundary', () => {
