@@ -154,8 +154,11 @@ function observedCurve(check, view, hp, state) {
 }
 
 const conditions = {
-    fresh(check, [at], state) {
-        return fresh(at, check.maxAgeMin, state) ? ok('Tick is fresh') : failed(check, 'Tick is missing or stale');
+    automationTick(check, [dhw, view], state) {
+        if (fresh(dhw?.tickAt, check.maxAgeMin, state)) return ok('Tick is fresh');
+        // dhwTick() returns before it stamps tickAt while the DHW controller is Off; the node still publishes the view each tick.
+        return view?.mode === 'off' && fresh(view.at, check.maxAgeMin, state)
+            ? ok('Tick is fresh (DHW controller Off)') : failed(check, 'Tick is missing or stale');
     },
     finite(check, [view], state) {
         return fresh(view?.at, check.maxAgeMin, state) && Number.isFinite(view[check.field])
@@ -373,13 +376,13 @@ function validate(config) {
         config.stableMin > config.durationMin || config.stableMin % config.intervalMin ||
         config.durationMin % config.intervalMin || !Number.isSafeInteger(config.historyLimit) || config.historyLimit < 1 ||
         !Array.isArray(config.checks) || !config.checks.length) throw new Error('Invalid health monitor schedule or history');
-    const conditionsWithAges = ['fresh', 'finite', 'ownerCurve', 'curveOffset', 'confirmed', 'watchdogOk', 'meterOnline'];
+    const conditionsWithAges = ['automationTick', 'finite', 'ownerCurve', 'curveOffset', 'confirmed', 'watchdogOk', 'meterOnline'];
     const logConditions = ['ownedErrors', 'stoppedTime', 'startCount'];
     const ids = new Set();
     for (const check of config.checks) {
         if (!/^[\w-]+$/.test(check.id || '') || ids.has(check.id) || typeof check.name !== 'string' ||
             !Object.hasOwn(conditions, check.condition) || !['FAIL', 'WARN'].includes(check.severity) || !minutes(check.graceMin) ||
-            sources(check).length !== (check.condition === 'ownerCurve' ? 3 : check.condition === 'curveOffset' ? 2 : 1) ||
+            sources(check).length !== (check.condition === 'ownerCurve' ? 3 : ['automationTick', 'curveOffset'].includes(check.condition) ? 2 : 1) ||
             sources(check).some(source => typeof source !== 'string' ||
                 !(logConditions.includes(check.condition) ? source === 'log' : CONTEXT.test(source) || DBUS.test(source))) ||
             (conditionsWithAges.includes(check.condition) && !minutes(check.maxAgeMin)) ||
