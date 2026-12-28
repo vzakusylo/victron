@@ -1181,6 +1181,38 @@ test('verified logs warn on SA1 connectivity errors but fail on unrelated errors
     }
 });
 
+test('verified logs warn on the 4-433 short frame pair but fail on near misses', () => {
+    const name = 'node-red/current';
+    const sensor = '[error] [tuya-smart-device:4-433]';
+    const wrapper = 'Error from tuyaDevice. shouldTryReconnect = true, error  = {"code":"ERR_OUT_OF_RANGE"}';
+    const frame = 'RangeError [ERR_OUT_OF_RANGE]: The value of "offset" is out of range. It must be >= 0 and <= 6. Received 10';
+    const result = lines => {
+        const capture = fixture();
+        capture.files[name] = encode(Buffer.from(capture.files[name], 'base64').toString() +
+            lines.map(line => log(at, line)).join('\n'));
+        return quickReport(capture, deploy).checks.find(row => row.id === 'node-log');
+    };
+    const pair = result([`${sensor} ${wrapper}`, `${sensor} ${frame}`]);
+    assert.equal(pair.level, 'WARN');
+    assert.match(pair.detail, /^0 unclassified errors, 2 known errors,/);
+    assert.equal(result([`${sensor} ${frame.replace('Received 10', 'Received 8')}`]).level, 'WARN');
+    const other = result([`${sensor} ${wrapper}`, `${sensor} ${frame.replace('Received 10', 'Received 12')}`]);
+    assert.equal(other.level, 'FAIL');
+    assert.match(other.detail, /^1 unclassified errors, 1 known errors,/);
+    for (const line of [
+        `${sensor} ${frame.replace('<= 6', '<= 60')}`,
+        `${sensor} ${frame.replace('Received 10', 'Received 100')}`,
+        `[error] [tuya-smart-device:Heating pump] ${wrapper}`,
+        `[error] [tuya-smart-device:Heating pump] ${frame}`,
+        `[error] [tuya-smart-device:4-4330] ${frame}`,
+        `[error] [function:Battery + Grid Controller] ${frame}`,
+        `[fatal] [tuya-smart-device:4-433] ${frame}`,
+        `${sensor} ${frame}; invalid session key`,
+        `${sensor} ${frame.replace('"offset"', '"length"')}`,
+        `${sensor} ${wrapper.replace('}', ',"text":"other"}')}`
+    ]) assert.equal(result([line]).level, 'FAIL', line);
+});
+
 test('node-log reports contain only counts and allowlisted known classifications', () => {
     const capture = fixture();
     const name = 'node-red/current';
