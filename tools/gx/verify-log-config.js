@@ -15,7 +15,8 @@ function tuyaConnectivity(message) {
 }
 
 // A truncated frame from this sensor breaks one parse; the device node logs this pair and reconnects.
-const tuyaShortFrame = /^(?:Error from tuyaDevice\. shouldTryReconnect = true, error\s*= \{"code":"ERR_OUT_OF_RANGE"\}|RangeError \[ERR_OUT_OF_RANGE\]: The value of "offset" is out of range\. It must be >= 0 and <= \d+\. Received \d+)$/;
+// Each line is matched alone: a different error after the wrapper is still unclassified and fails.
+const tuyaShortFrame = /^(?:Error from tuyaDevice\. shouldTryReconnect = true, error\s*= \{"code":"ERR_OUT_OF_RANGE"\}|RangeError \[ERR_OUT_OF_RANGE\]: The value of "offset" is out of range\. It must be >= 0 and <= 6\. Received (?:8|10))$/;
 
 const brokerRefusal = new RegExp(String.raw`^(?:Connection refused|(?:Error: )?connect ECONNREFUSED(?: ${socketAddress})?)$`, 'i');
 

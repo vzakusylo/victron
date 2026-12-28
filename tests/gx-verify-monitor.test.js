@@ -1195,7 +1195,13 @@ test('verified logs warn on the 4-433 short frame pair but fail on near misses',
     const pair = result([`${sensor} ${wrapper}`, `${sensor} ${frame}`]);
     assert.equal(pair.level, 'WARN');
     assert.match(pair.detail, /^0 unclassified errors, 2 known errors,/);
+    assert.equal(result([`${sensor} ${frame.replace('Received 10', 'Received 8')}`]).level, 'WARN');
+    const other = result([`${sensor} ${wrapper}`, `${sensor} ${frame.replace('Received 10', 'Received 12')}`]);
+    assert.equal(other.level, 'FAIL');
+    assert.match(other.detail, /^1 unclassified errors, 1 known errors,/);
     for (const line of [
+        `${sensor} ${frame.replace('<= 6', '<= 60')}`,
+        `${sensor} ${frame.replace('Received 10', 'Received 100')}`,
         `[error] [tuya-smart-device:Heating pump] ${wrapper}`,
         `[error] [tuya-smart-device:Heating pump] ${frame}`,
         `[error] [tuya-smart-device:4-4330] ${frame}`,
