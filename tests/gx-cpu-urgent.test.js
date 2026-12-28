@@ -179,10 +179,41 @@ test('host CPU counter gaps, resets, duplicate and stale samples clear the windo
     assert.equal(state.reason, 'reset');
     assert.deepEqual(state.samples, []);
     assert.equal(sample(15, 9, at + 4000).idlePct, 70);
-    assert.equal(sample(25, 17, at + 100000), null);
+    assert.equal(sample(25, 17, at + 94001), null);
     assert.equal(state.reason, 'gap');
     assert.deepEqual(state.samples, []);
     assert.equal(sample(35, 24, at + 101000).idlePct, 70);
+});
+
+test('host CPU sample timing excludes variable process enumeration after aggregate counters', async () => {
+    const { readGxCpu, recordGxCpu } = helper('gx-cpu-health.js', 'readGxCpu, recordGxCpu');
+    let now = at, scans = 0, scanDelay = 23000;
+    const fakeFs = {
+        async readFile(filename) {
+            if (filename === '/proc/stat') {
+                scans++;
+                const total = scans * 600;
+                return `cpu ${total / 2} 0 0 ${total / 2} 0 0 0 0\n`;
+            }
+            now += scanDelay;
+            return `42 (node-red) R ${Array(10).fill(0).join(' ')} ${scans * 20} 0 0 0 0 0 0 0 ${scans}`;
+        },
+        async readdir() { return ['42']; }
+    };
+    const state = {};
+    const first = await readGxCpu(fakeFs, () => now);
+    assert.equal(first.at, at);
+    assert.equal(recordGxCpu(state, first, first.at), null);
+    assert.equal(state.reason, 'baseline');
+    assert.equal(now, at + 23000, 'process enumeration completes after the counter sample');
+
+    now = at + 60000;
+    scanDelay = 58000;
+    const second = await readGxCpu(fakeFs, () => now);
+    assert.equal(second.at, at + 60000);
+    assert.equal(now, at + 118000);
+    assert.equal(recordGxCpu(state, second, second.at).idlePct, 50);
+    assert.equal(state.reason, null, 'the 60-second counter interval is not rejected as a 95-second gap');
 });
 
 test('invalid host counters cannot seed the next utilization delta', () => {
