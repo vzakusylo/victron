@@ -5,6 +5,9 @@
 // Node load: sample runtime-only counters and bounded memory hints; never send context values.
 const now = Date.now();
 const enabled = env.get('PERF_NODES_ENABLED') !== 'false';
+const cpuSampleIntervalMs = 60000;
+const cpuSampleEarlyMs = 5000;
+// Absorb tick jitter; recordGxCpu still rejects counter gaps over 90 seconds.
 if (msg.topic === 'perf-reset') {
     delete __perfProcess.perfNodes;
     delete __perfProcess.perfStalls;
@@ -19,12 +22,13 @@ if (msg.socketid || msg.topic !== 'health') {
 const state = __perfProcess.perfNodes?.version === 2 ? __perfProcess.perfNodes
     : (__perfProcess.perfNodes = { version: 2, since: now, nodes: Object.create(null) });
 const cpu = __perfProcess.gxCpuHealth ??= {};
-if (typeof fs.promises?.readdir === 'function' && !cpu.pending && (cpu.at === undefined || now - cpu.at >= 60000)) {
+if (typeof fs.promises?.readdir === 'function' && !cpu.pending &&
+    (cpu.at === undefined || now - cpu.at >= cpuSampleIntervalMs - cpuSampleEarlyMs)) {
     cpu.at = now;
     cpu.pending = true;
     cpu.pendingAt = now;
     readGxCpu(fs.promises).then(counters => {
-        cpu.result = recordGxCpu(cpu, counters, Date.now());
+        cpu.result = recordGxCpu(cpu, counters, counters.at);
         if (cpu.result) {
             cpu.lastRejection = null;
             cpu.lastRejectionAt = undefined;

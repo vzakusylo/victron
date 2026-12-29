@@ -1,5 +1,5 @@
 {
-  "i": 205,
+  "i": 206,
   "changes": [
     {
       "i": 1,
@@ -1230,6 +1230,12 @@
       "date": "2026-12-28",
       "pr": null,
       "what": "Classify the 4-433 short frame error as known"
+    },
+    {
+      "i": 206,
+      "date": "2026-12-28",
+      "pr": null,
+      "what": "Timestamp GX CPU samples at counter read"
     }
   ]
 }

@@ -1,5 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -290,6 +291,81 @@ test('normal-cadence perf snapshots retain a completed CPU rejection through ret
     assert.equal(recovered.cpuDiagnostic.reason, null);
     assert.equal(recovered.cpuDiagnostic.rejectionAt, null);
     assert.equal(recovered.cpuDiagnostic.pending, true);
+});
+
+test('Health CPU sampling tolerates jitter in 30-second ticks without overlap or relaxing gap rejection', async () => {
+    const base = Date.UTC(2026, 11, 5);
+    let now = base, reads = 0, releaseFirst;
+    class MutableDate extends Date {
+        constructor(...args) { super(...(args.length ? args : [now])); }
+        static now() { return now; }
+    }
+    const missing = () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }); };
+    const fakeFs = {
+        ...fs,
+        promises: {
+            readdir: async () => [],
+            readFile(filename) {
+                if (filename !== '/proc/stat') return Promise.reject(Object.assign(new Error('missing'), { code: 'ENOENT' }));
+                const sample = ++reads;
+                const text = `cpu ${sample * 50} 0 0 ${sample * 50} 0 0 0 0\n`;
+                if (sample === 1) return new Promise(resolve => { releaseFirst = () => resolve(text); });
+                return Promise.resolve(text);
+            }
+        },
+        lstatSync: () => undefined,
+        statSync: missing,
+        readFileSync: missing
+    };
+    const proc = {};
+    const nodeEvents = new EventEmitter();
+    const node = { on: nodeEvents.on.bind(nodeEvents), warn() {}, error() {} };
+    const context = { get: () => undefined, set() {} };
+    const flow = { keys: () => [], get: () => undefined };
+    const env = { get: key => key === 'PERF_NODES_ENABLED' ? 'false' : undefined };
+    const gridClock = { hrtime: { bigint: () => BigInt(now) * 1000000n }, uptime: () => now / 1000 };
+    const handler = new Function('msg', 'node', 'context', 'flow', 'global', 'env', 'Date', 'Buffer',
+        'setTimeout', 'clearTimeout', 'gridClock', 'globalThis', 'fs', '__perfProcess',
+        readSource('66 Read deploy health.js'));
+    const call = topic => handler({ topic }, node, context, flow, flow, env, MutableDate, Buffer,
+        () => {}, () => {}, gridClock, {}, fakeFs, proc);
+    const flush = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
+
+    call('health');
+    await flush();
+    assert.equal(reads, 1);
+    assert.equal(proc.gxCpuHealth.pending, true);
+    now = base + 15000;
+    call('perf-reset');
+    nodeEvents.emit('close');
+    assert.equal(proc.gxCpuHealth.pending, true, 'reset and close leave the in-flight process-level read intact');
+    now = base + 30000;
+    call('health');
+    assert.equal(reads, 1, 'a pending read prevents overlap');
+    releaseFirst();
+    await flush();
+    assert.equal(proc.gxCpuHealth.pending, false);
+
+    const tick = async elapsed => {
+        now = base + elapsed;
+        const result = call('health').payload.perf;
+        await flush();
+        return result;
+    };
+    await tick(60000);
+    assert.equal(reads, 2);
+    await tick(90001);
+    assert.equal(reads, 2);
+    await tick(119999);
+    assert.equal(reads, 3, 'a tick just under 60 seconds is accepted with schedule tolerance');
+    const at150 = await tick(150002);
+    assert.ok(at150.cpu, 'the prior good sample is still within its 90-second validity window');
+    assert.equal(at150.cpu.at, base + 119999);
+    await tick(180002);
+    assert.equal(reads, 4);
+    const at210 = await tick(210002);
+    assert.ok(at210.cpu);
+    assert.equal(at210.cpu.at, base + 180002);
 });
 
 test('live stage timers survive the performance JSONL writer and interval reader', () => {
