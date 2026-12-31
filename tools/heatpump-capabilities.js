@@ -82,9 +82,9 @@ function numeric(values, key) {
     const text = String(value).trim();
     if (!DECIMAL.test(text)) return NaN;
     // Reject precision that could round an invalid readback onto a valid boundary.
-    if (['125', '132', '15'].includes(key) && text.includes('.')) {
+    if (text.includes('.')) {
         const fraction = text.split('.')[1].replace(/0+$/, '');
-        if (fraction.length > (key === '125' ? 10 : 0)) return NaN;
+        if (fraction.length > (['15', '132'].includes(key) ? 0 : 10)) return NaN;
     }
     const parsed = Number(text);
     return Number.isFinite(parsed) && !(parsed === 0 && /[1-9]/.test(text)) ? parsed : NaN;
