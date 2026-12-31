@@ -486,3 +486,16 @@ test('storage failures log exactly once with the flag ID and stay visible on das
     const page = readSource('80 Feature flags page.html');
     assert.match(page, /Last write error[\s\S]*\{\{msg\.payload\.lastWriteError\.message\}\}/);
 });
+
+test('external curve commissioning lock blocks both enable paths, never disable', async () => {
+    const f = fixture();
+    assert.deepEqual(await f.boot(), []);
+    const request = { id: 'hp-external-curves', enabled: true, reason: 'Commissioning' };
+    const before = f.journal();
+    assert.match((await f.owner(request, true)).error, /verified pump handover/);
+    const response = await f.write(request, now + 2 * day);
+    assert.equal(response.isError, true);
+    assert.match(response.content[0].text, /verified pump handover/);
+    assert.equal(f.journal(), before);
+    assert.equal((await f.write({ ...request, enabled: false }, now + 2 * day)).isError, false);
+});
