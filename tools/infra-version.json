@@ -1,5 +1,5 @@
 {
-  "i": 206,
+  "i": 207,
   "changes": [
     {
       "i": 1,
@@ -1236,6 +1236,12 @@
       "date": "2026-12-28",
       "pr": null,
       "what": "Timestamp GX CPU samples at counter read"
+    },
+    {
+      "i": 207,
+      "date": "2026-12-31",
+      "pr": null,
+      "what": "Audit heat pump samples offline and reserve locked curve flag"
     }
   ]
 }
