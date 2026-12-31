@@ -112,7 +112,7 @@ test('numeric readbacks require finite decimal syntax, integer fault bits, and a
     const underflow = '0.' + '0'.repeat(400) + '1';
     for (const [key, value] of [
         ['125', '0xFF'], ['15', '1e-999'], ['125', underflow], ['125', '14'], ['125', '56'], ['132', '2'],
-        ['125', '55.000000000000001'], ['132', '1.00000000000000001'], ['115', '30.000000000000001'], ['15', '0.5'], ['15', '9007199254740992']
+        ['125', '55.000000000000001'], ['132', '1.00000000000000001'], ['115', '30.000000000000001'], ['115', '10000000.0000000001'], ['15', '0.5'], ['15', '9007199254740992']
     ]) {
         const result = analyzeText(flat([flatRow(0, { [key]: value })]));
         assert.equal(result.exclusions.invalid_values, 1, `${key}=${value.slice(0, 16)}`);

@@ -87,7 +87,8 @@ function numeric(values, key) {
         if (fraction.length > (['15', '132'].includes(key) ? 0 : 10)) return NaN;
     }
     const parsed = Number(text);
-    return Number.isFinite(parsed) && !(parsed === 0 && /[1-9]/.test(text)) ? parsed : NaN;
+    const normalized = text.includes('.') ? text.replace(/0+$/, '').replace(/\.$/, '') : text;
+    return Number.isFinite(parsed) && String(parsed) === normalized ? parsed : NaN;
 }
 
 function binary(values, key) {
